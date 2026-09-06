@@ -1,0 +1,271 @@
+{
+ "kernel": "fasternet64",
+ "variant": "FasterNetBlock<64,2>",
+ "version": "1.0.0",
+ "provenance": {
+  "breakdown_pdf": "fsr-4-breakdown.pdf Appendix Pass7/8 pp3-4",
+  "hlsli": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FasterNetBlock.hlsli: numFeatures==64 numGroups==2 branch (1690-2200)",
+  "passes_hlsl": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/passes_1080.hlsl:fsr4_model_v07_i8_pass7 (0.0191...) and pass8 (0.0212...)",
+  "pass_config": "bench/src/pass_config.h: pass7 dispatch 4x135x1 numthreads 64x1x1 slice_14 @14515200, pass8 ping-pong @12441600",
+  "scratch_size": 20880256,
+  "oracle_dxbc": "bench/shaders/pass7_stock.dxbc sha256 2c68057a1b05c1debaf59503f2cefb0fd3e1ad8b12fc97f0643fdf0a054c3a74, pass8_stock 346ae00e418ed9f180a84c78d792532ccd3f7c0efe7d96b87e369cb3525cc6db",
+  "initializer": "bench/data/initializers_quality.bin offsets 18048/22656/30848 for pass7, 39040/43648/51840 for pass8",
+  "bias_embedded": "passes_1080.hlsl embedded_bottleneck_ResidualBlock_0_*_bias_dwords (pass7) and _1_* (pass8) \u2014 Tensor1h half ConstantBuffer"
+ },
+ "operator_family": "FasterNetBlock",
+ "dimensions": {
+  "W": 240,
+  "H": 135,
+  "C": 64,
+  "Cm": 128,
+  "Cp": 32,
+  "layout": "NHWC",
+  "input_elements": 2073600,
+  "output_elements": 2073600,
+  "input_bytes": 2073600,
+  "output_bytes": 2073600
+ },
+ "threading": {
+  "numthreads": [
+   64,
+   1,
+   1
+  ],
+  "dispatch": [
+   4,
+   135,
+   1
+  ],
+  "workPerTick": [
+   1,
+   1,
+   64
+  ],
+  "groupSlice": [
+   64,
+   1,
+   64
+  ]
+ },
+ "storage": {
+  "scratch_arena_bytes": 20880256,
+  "input": {
+   "role": "I[240,135,64] int8 packed",
+   "logicalSize": [
+    240,
+    135,
+    64
+   ],
+   "storageSize": [
+    240,
+    135,
+    64
+   ],
+   "storageByteStrides": [
+    64,
+    15360,
+    1
+   ],
+   "threadGroupStorageByteOffset_pass7": 12441600,
+   "threadGroupStorageByteOffset_pass8": 14515200,
+   "dtype": "int8",
+   "packing": "int8_t4_packed uint32 4x int8 LE"
+  },
+  "output": {
+   "role": "O[240,135,64] int8 packed",
+   "logicalSize": [
+    240,
+    135,
+    64
+   ],
+   "storageSize": [
+    240,
+    135,
+    64
+   ],
+   "storageByteStrides": [
+    64,
+    15360,
+    1
+   ],
+   "threadGroupStorageByteOffset_pass7": 14515200,
+   "threadGroupStorageByteOffset_pass8": 12441600,
+   "dtype": "int8",
+   "packing": "int8_t4_packed"
+  },
+  "weights": {
+   "w0_spatial": {
+    "logicalSize": [
+     3,
+     3,
+     16,
+     32
+    ],
+    "effective": "[3,3,32,32] groups=2 each 16->16",
+    "storage": "BufferStorage InitializerBuffer offset 18048 (pass7) 39040 (pass8)",
+    "storageByteStrides": [
+     16,
+     48,
+     1,
+     144
+    ],
+    "dtype": "int8",
+    "quantizationScale_pass7": 0.005512189585715532,
+    "quantizationScale_pass8": 0.0033285829704254866,
+    "dwords": 1152,
+    "bytes": 4608
+   },
+   "w1_expand": {
+    "logicalSize": [
+     1,
+     1,
+     64,
+     128
+    ],
+    "storage": "BufferStorage InitializerBuffer offset 22656 (pass7) 43648 (pass8)",
+    "storageByteStrides": [
+     64,
+     64,
+     1,
+     64
+    ],
+    "dtype": "int8",
+    "quantizationScale_pass7": 0.005283745471388102,
+    "quantizationScale_pass8": 0.005735259968787432,
+    "dwords": 2048,
+    "bytes": 8192
+   },
+   "w2_contract": {
+    "logicalSize": [
+     1,
+     1,
+     128,
+     64
+    ],
+    "storage": "BufferStorage InitializerBuffer offset 30848 (pass7) 51840 (pass8)",
+    "storageByteStrides": [
+     128,
+     128,
+     1,
+     128
+    ],
+    "dtype": "int8",
+    "quantizationScale_pass7": 0.005271106027066708,
+    "quantizationScale_pass8": 0.005727430339902639,
+    "dwords": 2048,
+    "bytes": 8192
+   }
+  },
+  "bias": {
+   "note": "Tensor1h half ConstantBufferStorage \u2014 2B stride, half float, added as float in residual requant after Load4hA",
+   "b0": {
+    "size": 32,
+    "storage": "ConstantBufferStorage<16>",
+    "dtype": "float16 half",
+    "stride": 2,
+    "dwords": 16,
+    "bytes": 64
+   },
+   "b1": {
+    "size": 128,
+    "storage": "ConstantBufferStorage<64>",
+    "dtype": "float16 half",
+    "stride": 2,
+    "dwords": 64,
+    "bytes": 256
+   },
+   "b2": {
+    "size": 64,
+    "storage": "ConstantBufferStorage<32>",
+    "dtype": "float16 half",
+    "stride": 2,
+    "dwords": 32,
+    "bytes": 128
+   }
+  },
+  "quant_scales_pass7_quality1080": {
+   "quantScale0": 0.019169600680470467,
+   "quantScale1": 0.028077777475118637,
+   "activationScaleFactor": 0.02192646823823452,
+   "quantOutputScale0": 0.021226389333605766,
+   "quantOutputScale1": 0.03648017346858978
+  },
+  "quant_scales_pass8_quality1080": {
+   "quantScale0": 0.021226389333605766,
+   "quantScale1": 0.03648017346858978,
+   "activationScaleFactor": 0.029691703617572784,
+   "quantOutputScale0": 0.020896881818771362,
+   "quantOutputScale1": 0.03844049945473671
+  }
+ },
+ "compute": {
+  "partial_conv": {
+   "kernel": [
+    3,
+    3
+   ],
+   "stride": 1,
+   "channels_in": 32,
+   "channels_out": 32,
+   "groups": 2,
+   "group_channels_in": 16,
+   "group_channels_out": 16,
+   "accumulator": "int32",
+   "boundary": "ValidPosition skip OOB (no zero pad arithmetic)",
+   "dot": "dot4add_i8packed signed int8x4 + int32 acc",
+   "grouping": "f in [0,15] uses vs[0..3] (first 16 ch), f in [16,31] uses vs[4..7] (next 16 ch); weightsOffset per group with OffsetOf(kx,ky,c,f) and vs staging via (f>=16?4:0)",
+   "requant": "round((acc * quantScale0 * w0Scale + Load4hA(bias0,f)) * (1/quantScale1)) -> pack_clamp_s8"
+  },
+  "concat": "conv_result[0..7]=requant_partial(32ch), conv_result[8..15]=B passthrough (32ch) => 64ch packed as 16 dwords",
+  "pw_expand": {
+   "kernel": [
+    1,
+    1
+   ],
+   "in": 64,
+   "out": 128,
+   "groups": 1,
+   "activation": "Relu after requant (clamp 0..127)",
+   "requant": "round((acc * quantScale1 * w1Scale + Load4hA(bias1)) * (1/activationScaleFactor)) -> pack_s8(ReluClamp)"
+  },
+  "pw_contract": {
+   "kernel": [
+    1,
+    1
+   ],
+   "in": 128,
+   "out": 64,
+   "accumulator": "int32",
+   "bias_handling": "bias added later in residual float stage (Load4hA), not here"
+  },
+  "residual": {
+   "formula_lower_0_15": "output[0:15] = round((acc3[0:15]*w2Scale*actScale + Load4hA(bias2,0:15) + unpack_s8s32(preloaded[0:15])*quantScale0)*(1/quantOutputScale0))->pack",
+   "formula_lower_16_31": "output[16:31] = round((acc3[16:31]*w2Scale*actScale + Load4hA(bias2,16:31) + unpack_s8s32(preloaded[16:31])*quantScale0)*(1/quantOutputScale0))->pack",
+   "formula_upper_32_47": "output[32:47] = round((acc3[32:47]*w2Scale*actScale + Load4hA(bias2,32:47) + unpack_s8s32(conv_result[8:11])*quantScale1)*(1/quantOutputScale1))->pack",
+   "formula_upper_48_63": "output[48:63] = round((acc3[48:63]*w2Scale*actScale + Load4hA(bias2,48:63) + unpack_s8s32(conv_result[12:15])*quantScale1)*(1/quantOutputScale1))->pack",
+   "stores": "4x Store4 16ch each at offsets 0,16,32,48 (each 4 dwords)",
+   "unpack": "unpack_s8s32(uint32) -> int4 sign extend",
+   "pack": "pack_clamp_s8(int4) clamp [-128,127] pack 4x int8 LE",
+   "rounding": "HLSL round = RoundEven (rint) ties to even, via libdevice rint; oracle authoritative",
+   "activation_after_add": "none"
+  }
+ },
+ "numeric": {
+  "input_dtype": "int8 signed",
+  "weight_dtype": "int8 signed",
+  "packed": "int8_t4_packed uint32 4x int8 LE",
+  "accumulator": "int32 signed",
+  "float_residual": "float32",
+  "dot_semantics": "dot4add_i8packed(a,b,acc)=acc+sum_i int8(a_i)*int8(b_i) signed",
+  "saturation": "pack_clamp_s8 saturates to [-128,127]",
+  "rounding": "round() before pack, tie to even via rint, oracle DXBC is authority"
+ },
+ "unknowns": [
+  "HLSL round tie-breaking \u2014 assumed RoundEven rint, matches CUDA rintf and triton libdevice.rint",
+  "bias exact half handling \u2014 as half Load4hA float, not int32 quantized",
+  "dot overflow fits int32 (max 32*9*127*127~4.6M safe)",
+  "groupshared/staged w0 not used for pass7/8 (MLSR_PASS_4 only)"
+ ],
+ "optimization_guard": "Implementation and scheduling choices are not part of the semantic contract. The contract describes what is computed.",
+ "verification": "Byte-identical 2073600 B output for each fixture vs HLSL DXBC oracle bench/shaders/pass7_stock.dxbc via fsr4bench.exe micro pass7 (pass8 ping-pong alternative at 346ae00e). Use harness evaluate.py --kernel fasternet64 --backend hlsl|cuda|triton"
+}

@@ -1,0 +1,29 @@
+{
+ "created": "2026-08-31T02:30:00Z",
+ "available": false,
+ "reason": "Project-local uv .venv py3.12 with torch 2.13.0+cpu + numpy 2.5.2 ready; triton build still needs ninja/llvm (cmake failed). Triton-turing inspected depth1 1678 files.",
+ "target": "sm_75",
+ "gpu": "NVIDIA GeForce GTX 1650 Mobile (TU117, sm_75, NO Tensor Cores, DP4A only)",
+ "python": "3.12.13 (uv venv bench/kernel_harness/environments/triton/.venv)",
+ "uv_env": "bench/kernel_harness/environments/triton/.venv",
+ "torch_version": "2.13.0+cpu",
+ "numpy_version": "2.5.2",
+ "triton_fork": "https://github.com/Chennesxu/triton-turing",
+ "triton_fork_commit": "HEAD 2026-08-31 depth1 (1678 files)",
+ "triton_inspection": {
+  "status": "inspected, build failed (cmake)",
+  "findings": "Fork is Tensor-Core-centric (m8n8k16 int8 MMA, m8n8k32 int4, FlashAttention, software pipeline via cp.async replacement) \u2014 all target sm75 Tensor Cores (RTX 2080 Ti, Titan RTX). TU117 GTX 1650 has NO Tensor Cores, so MMA path unavailable. Generic SM75 support limited to pipeline; DP4A SIMT is relevant for FSR4 INT8 body.",
+  "generic_vs_tensor": "Generic pipeline could be reused, but Tensor-Core kernels not applicable. For fasternet32, use SIMT DP4A via __dp4a / inline PTX, not mma.sync.",
+  "recommendation": "For TU117, prefer upstream Triton generic sm75 + custom dp4a_i8x4 helper (tl.inline_asm_elementwise DP4A) rather than fork MMA. Verify PTX for IDP.4A, not HMMA."
+ },
+ "cuda_toolkit": "13.2 nvcc 13.2.78 driver 610.62 UMD 13.3",
+ "cuda_runtime": null,
+ "sm75_confirmed": true,
+ "tensor_core_avoided": true,
+ "dp4a_strategy": "dp4a_i8x4 via __dp4a / tl.inline_asm_elementwise dp4a.s32.s32 (SIMT), not mma.sync; CUDA SASS 1088 IDP.4A 0 HMMA verifies; Triton helper same PTX hiding",
+ "notes": [
+  "Torch CPU installed via uv pip install torch --index-url https://download.pytorch.org/whl/cpu (116MB) + numpy 2.5.2",
+  "Triton build failed: cmake -G Ninja -DLLVM_ENABLE_WERROR=ON etc -> subprocess CalledProcessError (needs ninja/llvm, Windows MSVC) \u2014 documented blocker",
+  "Until triton built, backend detect() correctly returns unavailable; DP4A helper for Triton: @triton.jit def dp4a_i8x4(a,b,acc): return tl.inline_asm_elementwise('dp4a.s32.s32 $0, $1, $2, $3;', '=r,r,r,r', [a,b,acc], dtype=tl.int32, is_pure=True)"
+ ]
+}

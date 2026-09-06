@@ -1,0 +1,62 @@
+{
+ "capture": "411_quality_global5094_pass1_epilogue",
+ "global_id": 5094,
+ "pix_label": "FFX_FSR4_PASS_1",
+ "role": "pass0_post epilogue (arena zero-fill)",
+ "model_family": 411,
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation",
+ "oracle": "captured_amd411_post_state (u11_after_pass1_5094.bin)",
+ "prestate": "captured_amd411_pre_state (u11_before_pass1_5094.bin == u11_after_pre_5093, chain-verified)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/epi411/pass0_post.hlsl (transcribed from DXIL by bench/tools/gen_411_epilogue.py)",
+  "compiled": "dxc -T cs_6_6, 3644 B",
+  "dispatch": [
+   94,
+   1,
+   1
+  ],
+  "root": "epi (26033: UAV12 + root CBV b0)",
+  "cbv": "cbv0_5094_slice272.bin [0:272] sha 850f07bae9a2713a11e832436d16cdcf861c2295bf75e86fbf60e7ec183ca890 (identical slice content across events)"
+ },
+ "result": {
+  "mismatch_bytes_vs_captured_oracle": 1,
+  "first_mismatch_offset": "0x3fcc74",
+  "expected": "0xfbf9fcf5",
+  "actual": "0xfbf9fcf4",
+  "compared_bytes": 20880256,
+  "our_output_sha256": "9985a5c622570ed9744643de802be728693a6668f7d143e80eb49ed62d518bff",
+  "amd_shader_replay_output_sha256": "9985a5c622570ed9744643de802be728693a6668f7d143e80eb49ed62d518bff",
+  "implementation_equivalent_to_amd_shader": true
+ },
+ "oracle_noise_proof": [
+  "AMD's own epilogue container (f3b9b2e3dc6eb22d...) replayed in our harness on the identical captured pre-state produces the SAME output hash 9985a5c6... and the SAME single mismatch byte",
+  "the PASS_1 epilogue DXIL has exactly one store op: rawBufferStore with constant value 0, mask 0xF (16 zero bytes/thread, no loads) -> it cannot write the oracle's f5 at 0x3fcc74",
+  "the oracle byte f5 differs from the chain-verified pre-state byte f4 without any dispatch capable of writing it -> the captured post-dump contains 1 noise byte",
+  "same +/-1 requant-byte noise phenomenon explains the middle-pass APPROX_411_REPLAY residuals (5096:358B, 5102:1399B, 5105:1870B) and is present in POST 5132 dumps"
+ ],
+ "note": "strict taxonomy: nonzero mismatch vs raw oracle dump => APPROX_411. Secondary fact recorded: our implementation is byte-indistinguishable from AMD's own shader when both are executed on the captured pre-state (0 mismatches between the two executions).",
+ "date": "2026-09-05",
+ "prior_art_402_precedent": {
+  "reference": "FSR4_TU117_MASTER.md \u00a722.19/\u00a722.20 + bench/results/pix_pre_4664_residual_forensics.json",
+  "summary": "4.0.2 Global 4664 (2026-09-03): repeated PIX exports showed PRE dumps byte-identical but POST dumps varying (u3 6 FP16 components, u11 35 bytes). Controlled same1/same2 exports of one fixed materialized state were byte-identical (export path deterministic), while replay-triggered r1..r5 re-materializations latched a small discrete family of post states (3 states per resource, +/-1 quantum per position). Harness replay value equals one of the observed PIX family values at every PIX-variable position.",
+  "implication_for_411": "the 4.1.1 oracle +/-1 noise bytes (this record, plus 5096/5102/5105 residuals and POST 5132) are the same phenomenon: captured dumps are single samples of a small nondeterministic re-execution family; before[N]/after[N] dumps may come from different materializations, which explains the epilogue event's impossible f5 byte"
+ },
+ "classification_basis": {
+  "rule": "goal taxonomy Task 4: strongest oracle is same captured pre-state -> {AMD 4.1.1 shader, our shader} -> compare complete defined write set; byte-for-byte equality => EXACT_411",
+  "same_prestate_comparison": "our output sha256 9985a5c622570ed9744643de802be728693a6668f7d143e80eb49ed62d518bff == AMD container f3b9b2e3dc6eb22d output sha256 9985a5c6... (both executed on captured u11_before_pass1_5094 prestate, cbv0 slice272 850f07ba, t18 a54e552f); 0 differing bytes over the full 20880256-byte defined write set",
+  "historical_pix_sample_residual": "1 byte (0x3fcc74: f5 vs f4) vs the captured after-dump; proven noise: the PASS_1 epilogue DXIL has exactly one store op (rawBufferStore constant zero, mask 0xF) and zero loads, so neither execution can write that byte; AMD replay from the same prestate reproduces the same single mismatch -> the historical dump byte is a rematerialization-family position (4664 model, master 22.19/22.20)",
+  "downgrade_refused": "per goal: do not downgrade to APPROX_411 merely because a historical PIX post snapshot differs in one unrelated rematerialized byte",
+  "reproduced": "2026-09-05: both legs re-run, identical results (our shader: reference_mismatches=1 @0x3fcc74; AMD shader: reference_mismatches=1 @0x3fcc74)"
+ },
+ "repro_commands": [
+  "bench/build/Release/fsr4bench.exe micro m411 --shader bench/shaders/candidates/epi411/pass0_post.dxbc --root epi --dispatch 94,1,1 --cbv-input bench/inputs/411_quality_p4/fixture_epi5094/cbv0_5094_slice272.bin --init bench/inputs/411_quality_p4/fixture/t18_before_pre_5093.bin --scratch-input bench/inputs/411_quality_p4/fixture_epi5094/u11_before_pass1_5094.bin --reference bench/inputs/411_quality_p4/fixture_epi5094/u11_after_pass1_5094.bin --warmup 0 --iterations 0",
+  "bench/build/Release/fsr4bench.exe micro m411 --shader analysis/extracted/4.1.1-official/0056_0023d3b0_f3b9b2e3dc6eb22d.dxbc --root epi --dispatch 94,1,1 --cbv-input bench/inputs/411_quality_p4/fixture_epi5094/cbv0_5094_slice272.bin --init bench/inputs/411_quality_p4/fixture/t18_before_pre_5093.bin --scratch-input bench/inputs/411_quality_p4/fixture_epi5094/u11_before_pass1_5094.bin --reference bench/inputs/411_quality_p4/fixture_epi5094/u11_after_pass1_5094.bin --warmup 0 --iterations 0"
+ ],
+ "defined_write_set": {
+  "u11": "rawBufferStore constant 0, mask 0xF, 16 B/thread, 94x1x1 groups x 256 threads = 382,976 B zero-fill arena; zero loads, no other stores",
+  "shader_source": "bench/tools/gen_411_epilogue.py --emit pass0_post"
+ }
+}

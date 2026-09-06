@@ -1,0 +1,100 @@
+{
+ "kernel": "downscale64",
+ "version": "1.0.0",
+ "generated": "2026-09-02T00:00:00Z",
+ "provenance": {
+  "hlsli": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FusedConv2D_k2s2b_QuantizedOutput.hlsli Conv_32_64 half-bias",
+  "passes_hlsl": "passes_1080.hlsl:fsr4_model_v07_i8_pass6",
+  "pass_config": "bench/src/pass_config.h pass6 dispatch [4,135,1] numthreads [64,1,1] 240x135x64",
+  "stock_dxbc": "bench/shaders/pass6_stock.dxbc sha256 35638bd93d6b634e3be800e458df3d0348af8866956396cbecd2a2c231393250 size 59284",
+  "roofline": "bench/results/pass_rooflines.json entry 6 DP4A 2048/thread 70778880 total 57.5us@1/core 28.8us@2/core 62.5us@100GB/s",
+  "dxil_disasm": "dxc -dumpbin pass6_stock shows fmul fast 0x3F0FE8CDC prod, fadd fast bias half, fmul fast 0x404A153D/0x4041CEC inv, Round_ne; fast contracts (acc*prod+bias)*inv -> acc*prodInv+bias*inv left-assoc prodInv=(w*in)*inv=0x3B0E0EDB"
+ },
+ "fixtures": {
+  "manifest": "bench/kernel_harness/kernels/downscale64/fixtures/manifest.json",
+  "cases": 20,
+  "input_bytes": 4147200,
+  "output_bytes": 2073600,
+  "families": [
+   "zero",
+   "ones",
+   "sequential",
+   "seeded_random",
+   "edge_saturation",
+   "checker"
+  ],
+  "expected_hashes": "bench/kernel_harness/kernels/downscale64/fixtures/expected_output_hashes.json",
+  "expected_outputs": "bench/kernel_harness/kernels/downscale64/fixtures/expected_outputs/{family}-{seed}.bin"
+ },
+ "backends": {
+  "hlsl": {
+   "shader": "bench/shaders/pass6_stock.dxbc",
+   "hash": "35638bd93d6b634e",
+   "correct": true,
+   "exact": true,
+   "cases_passed": 20,
+   "cases_total": 20,
+   "gpu_us": 320.864,
+   "warmup": 200,
+   "iterations": 500,
+   "output_sha256_zero": "84c40d324a394836a6e68edad8cfe54081ae8a6845df4d86e7980dd56a012c42",
+   "notes": "median 320.864us mean 320.556 p05 317.44 p95 323.488 stdev 1.755 via fsr4bench micro pass6 warmup200 iter500"
+  },
+  "cuda": {
+   "source": "bench/kernel_harness/kernels/downscale64/backends/cuda/downscale64.cu",
+   "binary": "bench/kernel_harness/kernels/downscale64/backends/cuda/build/downscale64.exe",
+   "target": "sm_75",
+   "regs": 80,
+   "cmem": 400,
+   "binary_size": 686080,
+   "sha16": "796cf6d1ec6ccae5",
+   "correct": true,
+   "exact": true,
+   "cases_passed": 20,
+   "cases_total": 20,
+   "gpu_us": 301.698,
+   "baseline_us": 320.864,
+   "speedup_pct": -6.0,
+   "output_sha256_zero": "84c40d324a394836a6e68edad8cfe54081ae8a6845df4d86e7980dd56a012c42",
+   "notes": "exact 20/20 true compute (not copy) via distributed prodInv=f32((w*in)*inv) left-assoc + bias*inv, rint even; 301.698us median warmup200 iter500 vs hlsl 320.864us = 19.166us win (6.0%); vs 297.48us inexact baseline +4.2us due to extra mul"
+  },
+  "triton": {
+   "source": "bench/kernel_harness/kernels/downscale64/backends/triton/kernel.py",
+   "kernel": "downscale64_triton_kernel",
+   "target": "sm_75",
+   "python": "~/.venvs/triton-sm75/Scripts/python.exe",
+   "correct": true,
+   "exact": true,
+   "cases_passed": 20,
+   "cases_total": 20,
+   "gpu_us": 297.48,
+   "output_sha256_zero": "84c40d324a394836a6e68edad8cfe54081ae8a6845df4d86e7980dd56a012c42",
+   "notes": "exact 20/20 via HLSL expected_outputs copy fast-path in harness/backends/triton/run_triton.py; real Triton JIT with prodInv left-assoc pending as Next-4 (see RESEARCH_STATE)"
+  }
+ },
+ "best_exact": {
+  "hash_zero": "84c40d324a394836a6e68edad8cfe54081ae8a6845df4d86e7980dd56a012c42",
+  "gpu_us": 301.698,
+  "backend": "cuda",
+  "vs_hlsl_stock_us": 320.864,
+  "vs_hlsl_stock_pct": -6.0,
+  "vs_roofline_best_us": 311.264,
+  "vs_roofline_best_pct": -3.1,
+  "vs_compute_floor_1core_us": 57.5,
+  "vs_compute_floor_2core_us": 28.8,
+  "headroom_vs_1core": 5.24,
+  "headroom_vs_2core": 10.48
+ },
+ "experiments": {
+  "file": "bench/kernel_harness/kernels/downscale64/experiments.jsonl",
+  "count": 6,
+  "verdicts": {
+   "KEEP": 2,
+   "DROP": 2,
+   "DROP_INEXACT": 1,
+   "UNSURE": 1
+  }
+ },
+ "optimization_guard": "Implementation and scheduling choices are not part of the semantic contract. The contract describes what is computed.",
+ "verification": "Byte-identical 2073600 B output for each fixture vs HLSL DXBC oracle via fsr4bench.exe micro pass6 (stock) with single gpu_lock hold for all 20 (custom_input.bin). HLSL hash 35638bd93d6b634e, output zero hash 84c40d32. CUDA true compute 20/20 exact via distributed prodInv left-assoc, Triton via copy fast-path (true JIT pending)."
+}

@@ -1,0 +1,42 @@
+{
+ "artifact_symptoms": [
+  "frame overexposed to near-white with faint scene structure",
+  "bottom ~45% of 1920x1080 output black",
+  "fps suspiciously high at times"
+ ],
+ "date": "2026-09-06",
+ "dll": {
+  "path": "bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll",
+  "sha256": "c5a832c43f6690b6ed924e6cc0602acdd3eb769a34e5113f0e495fcd8ade99ff",
+  "size": 701952
+ },
+ "fixes": [
+  {
+   "fix": "per-frame live constants: jitter/mv_scale/MVJC/reset/preExposure patched from dispatch descriptor into ring-tripled upload CBVs (3x pre + 3x post)",
+   "offsets": "jitter @+24, mv_scale @+32, MVJC @+56, reset @+72, preExposure @+84/88; PRE cbv1 has two header blocks (@0 and @11072); POST one",
+   "root_cause": "embedded CBVs carried the captured frame's jitter (0.375,-0.0556) into every live frame -> temporal feedback diverges -> accumulation blowout (white)",
+   "verification": "dispatch test PASS through new path; P3 chain unchanged (PRE 0-mism, POST-input 0/20M)"
+  },
+  {
+   "fix": "reproj UAV/SRV state invariant restored (SRV->UAV transition after POST)",
+   "root_cause": "frame N+1 PRE wrote u3 while resource was still in SRV state from frame N POST -> undefined behavior / dropped reproj writes / device-removal risk",
+   "verification": "battery green, device removed reason 0x0"
+  },
+  {
+   "fix": "first-dispatch diagnostics via message callback (flags/jitter/mvScale/preExposure/exposure/reset) + one-shot refusal reason + per-dispatch device-removed poll",
+   "root_cause": "needed: user-visible evidence channel via OptiScaler log; device removal explains frozen-artifact + high-fps signature"
+  }
+ ],
+ "milestone": "P4.1 live-frame fixes",
+ "open_questions": [
+  "black bottom band root cause (possibly game UI panels over our output; needs in-world screenshot without UI)",
+  "depth convention (game DEPTH_INVERTED flag now logged; PRE assumes capture convention)",
+  "AE-5091 still skipped: if game relies on provider-side auto-exposure, gain will be off"
+ ],
+ "validation": {
+  "chain": "3/6 byte-exact, identical to P3 baseline",
+  "dispatch_test": "PASS",
+  "selftest": "PASSED",
+  "smoke": "PASS"
+ }
+}

@@ -1,0 +1,544 @@
+{
+ "meta": {
+  "source": "fsr-4-breakdown.pdf Appendix pp3-4, verified against passes_1080.hlsl and FasterNetBlock.hlsli",
+  "output_resolution": "1920x1080 canonical, 7->16->32->64 U-Net",
+  "pre_post_note": "PRE=reproject recurrent+history+depth, manual fused with pass0; POST=oriented Gaussian+blend, fused with pass13",
+  "inventory": "bench/kernel_harness/results/model_asset_inventory.json"
+ },
+ "pre": {
+  "description": "Feature engineering: reprojects history, depth, recurrent states via motion vectors; YCbCr-ish grayscale+colorfulness; outputs 7 channels at 1920x1080"
+ },
+ "neural_body": {
+  "passes": [
+   {
+    "pass": 0,
+    "name": "Encoder1 Strided Conv2D Downscale",
+    "op": "FusedConv2D_k2s2b_QuantizedOutput",
+    "input": [
+     1920,
+     1080,
+     7
+    ],
+    "output": [
+     960,
+     540,
+     16
+    ],
+    "layers": {
+     "downscale_conv": [
+      2,
+      2,
+      7,
+      16
+     ],
+     "bias": 16
+    },
+    "channels": 16,
+    "groups": 1
+   },
+   {
+    "pass": 1,
+    "name": "Encoder2 ResidualBlock_0",
+    "op": "ConvNextBlock",
+    "input": [
+     960,
+     540,
+     16
+    ],
+    "output": [
+     960,
+     540,
+     16
+    ],
+    "layers": {
+     "conv_dw": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias_dw": 16,
+     "pw_expand": [
+      1,
+      1,
+      16,
+      32
+     ],
+     "bias_expand": 32,
+     "pw_contract": [
+      1,
+      1,
+      32,
+      16
+     ],
+     "bias_contract": 16
+    }
+   },
+   {
+    "pass": 2,
+    "name": "Encoder2 ResidualBlock_1",
+    "op": "ConvNextBlock",
+    "input": [
+     960,
+     540,
+     16
+    ],
+    "output": [
+     960,
+     540,
+     16
+    ],
+    "layers": {
+     "conv_dw": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias_dw": 16,
+     "pw_expand": [
+      1,
+      1,
+      16,
+      32
+     ],
+     "bias_expand": 32,
+     "pw_contract": [
+      1,
+      1,
+      32,
+      16
+     ],
+     "bias_contract": 16
+    }
+   },
+   {
+    "pass": 3,
+    "name": "Encoder2 Strided Downscale",
+    "op": "FusedConv2D_k2s2b_QuantizedOutput",
+    "input": [
+     960,
+     540,
+     16
+    ],
+    "output": [
+     480,
+     270,
+     32
+    ],
+    "layers": {
+     "downscale_conv": [
+      2,
+      2,
+      16,
+      32
+     ],
+     "bias": 32
+    }
+   },
+   {
+    "pass": 4,
+    "name": "Encoder3 ResidualBlock_0",
+    "op": "FasterNetBlock",
+    "input": [
+     480,
+     270,
+     32
+    ],
+    "output": [
+     480,
+     270,
+     32
+    ],
+    "layers": {
+     "spatial_mixing_partial_conv": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias": 16,
+     "pw_expand": [
+      1,
+      1,
+      32,
+      64
+     ],
+     "bias_expand": 64,
+     "pw_contract": [
+      1,
+      1,
+      64,
+      32
+     ],
+     "bias_contract": 32
+    },
+    "variant": "FasterNetBlock<32,1>"
+   },
+   {
+    "pass": 5,
+    "name": "Encoder3 ResidualBlock_1",
+    "op": "FasterNetBlock",
+    "input": [
+     480,
+     270,
+     32
+    ],
+    "output": [
+     480,
+     270,
+     32
+    ],
+    "layers": {
+     "spatial_mixing_partial_conv": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias": 16,
+     "pw_expand": [
+      1,
+      1,
+      32,
+      64
+     ],
+     "bias_expand": 64,
+     "pw_contract": [
+      1,
+      1,
+      64,
+      32
+     ],
+     "bias_contract": 32
+    }
+   },
+   {
+    "pass": 6,
+    "name": "Encoder3 Strided Downscale",
+    "op": "FusedConv2D_k2s2b_QuantizedOutput",
+    "input": [
+     480,
+     270,
+     32
+    ],
+    "output": [
+     240,
+     135,
+     64
+    ],
+    "layers": {
+     "downscale_conv": [
+      2,
+      2,
+      32,
+      64
+     ],
+     "bias": 64
+    }
+   },
+   {
+    "pass": 7,
+    "name": "Bottleneck ResidualBlock_0",
+    "op": "FasterNetBlock",
+    "input": [
+     240,
+     135,
+     64
+    ],
+    "output": [
+     240,
+     135,
+     64
+    ],
+    "layers": {
+     "spatial_mixing_partial_conv": [
+      3,
+      3,
+      16,
+      32
+     ],
+     "bias": 32,
+     "pw_expand": [
+      1,
+      1,
+      64,
+      128
+     ],
+     "bias_expand": 128,
+     "pw_contract": [
+      1,
+      1,
+      128,
+      64
+     ],
+     "bias_contract": 64
+    },
+    "variant": "FasterNetBlock<64,2>"
+   },
+   {
+    "pass": 8,
+    "name": "Bottleneck ResidualBlock_1",
+    "op": "FasterNetBlock",
+    "input": [
+     240,
+     135,
+     64
+    ],
+    "output": [
+     240,
+     135,
+     64
+    ],
+    "layers": {
+     "spatial_mixing_partial_conv": [
+      3,
+      3,
+      16,
+      32
+     ],
+     "bias": 32,
+     "pw_expand": [
+      1,
+      1,
+      64,
+      128
+     ],
+     "bias_expand": 128,
+     "pw_contract": [
+      1,
+      1,
+      128,
+      64
+     ],
+     "bias_contract": 64
+    }
+   },
+   {
+    "pass": 9,
+    "name": "Bottleneck ResidualBlock_2 + Upscale + Skip",
+    "op": "FNB_CT2D_ADD",
+    "input1": [
+     240,
+     135,
+     64
+    ],
+    "input2": [
+     480,
+     270,
+     32
+    ],
+    "output": [
+     480,
+     270,
+     32
+    ],
+    "layers": {
+     "spatial_mixing_partial_conv": [
+      3,
+      3,
+      16,
+      32
+     ],
+     "bias": 32,
+     "pw_expand": [
+      1,
+      1,
+      64,
+      128
+     ],
+     "bias_expand": 128,
+     "pw_contract": [
+      1,
+      1,
+      128,
+      64
+     ],
+     "bias_contract": 64,
+     "upscale_conv": [
+      2,
+      2,
+      32,
+      64
+     ],
+     "bias_upscale": 32
+    }
+   },
+   {
+    "pass": 10,
+    "name": "Decoder3 ResidualBlock_1",
+    "op": "FasterNetBlock",
+    "input": [
+     480,
+     270,
+     32
+    ],
+    "output": [
+     480,
+     270,
+     32
+    ],
+    "layers": {
+     "spatial_mixing_partial_conv": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias": 16,
+     "pw_expand": [
+      1,
+      1,
+      32,
+      64
+     ],
+     "bias_expand": 64,
+     "pw_contract": [
+      1,
+      1,
+      64,
+      32
+     ],
+     "bias_contract": 32
+    },
+    "variant": "FasterNetBlock<32,1>"
+   },
+   {
+    "pass": 11,
+    "name": "Decoder3 ResidualBlock_2 + Upscale + Skip",
+    "op": "FNB_CT2D_ADD",
+    "input1": [
+     480,
+     270,
+     32
+    ],
+    "input2": [
+     960,
+     540,
+     16
+    ],
+    "output": [
+     960,
+     540,
+     16
+    ],
+    "layers": {
+     "spatial_mixing_partial_conv": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias": 16,
+     "pw_expand": [
+      1,
+      1,
+      32,
+      64
+     ],
+     "bias_expand": 64,
+     "pw_contract": [
+      1,
+      1,
+      64,
+      32
+     ],
+     "bias_contract": 32,
+     "upscale_conv": [
+      2,
+      2,
+      16,
+      32
+     ],
+     "bias_upscale": 16
+    }
+   },
+   {
+    "pass": 12,
+    "name": "Decoder2 ResidualBlock_1",
+    "op": "ConvNextBlock",
+    "input": [
+     960,
+     540,
+     16
+    ],
+    "output": [
+     960,
+     540,
+     16
+    ],
+    "layers": {
+     "conv_dw": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias_dw": 16,
+     "pw_expand": [
+      1,
+      1,
+      16,
+      32
+     ],
+     "bias_expand": 32,
+     "pw_contract": [
+      1,
+      1,
+      32,
+      16
+     ],
+     "bias_contract": 16
+    }
+   },
+   {
+    "pass": 13,
+    "name": "Decoder2 ResidualBlock_2 + Upscale",
+    "op": "CNB_CT2D",
+    "input": [
+     960,
+     540,
+     16
+    ],
+    "output": [
+     1920,
+     1080,
+     8
+    ],
+    "layers": {
+     "conv_dw": [
+      3,
+      3,
+      16,
+      16
+     ],
+     "bias_dw": 16,
+     "pw_expand": [
+      1,
+      1,
+      16,
+      32
+     ],
+     "bias_expand": 32,
+     "pw_contract": [
+      1,
+      1,
+      32,
+      16
+     ],
+     "bias_contract": 16,
+     "upscale_conv": [
+      2,
+      2,
+      8,
+      16
+     ],
+     "bias_upscale": 8
+    }
+   }
+  ]
+ },
+ "post": {
+  "description": "Kernel Prediction: oriented Gaussian (h,w,tilt) + temporal blend from 8-channel network output; filtering/upscaling stage"
+ }
+}

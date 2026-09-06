@@ -1,0 +1,53 @@
+{
+ "capture": "411_quality_global5102_pass6_neural",
+ "global_id": 5102,
+ "pix_label": "FFX_FSR4_PASS_6",
+ "role": "logical compute pass 3 (DownscaleStridedConv2x2 16->32, RE 4.1.0 tensor-map analogue)",
+ "model_family": 411,
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation",
+ "oracle": "captured_amd411_post_state (u11_after_pass6_5102.bin)",
+ "prestate": "captured_amd411_pre_state (u11_before_pass6_5102.bin)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass3_411/reimpl_pass3.hlsl",
+  "compiled": "dxc -T cs_6_6 -E reimpl_pass3, 17796 B DXBC, 8x packMode-2 packs (matches container)",
+  "dispatch": [
+   8,
+   270,
+   1
+  ],
+  "root": "nocbv (26044: UAV12 + SRV19, no CBV param)",
+  "container_decoded": "f790b1105a76694849f031061e5eab7388ad492b1a34e71223a0f37554ab7ecd (30068 B)"
+ },
+ "decoded_contract": {
+  "operator": "DownscaleStridedConv2x2 16ch -> 32ch /2 spatial (2048 B weights = [2,2,16,32] per RE 4.1.0 blob-format)",
+  "weights_runtime": "t18@8576: tile(tap p, out-dword-group g) = 16 dwords at 8576 + 512*p + 64*g; iteration i, input dword k uses tile dword 4*i+k (unlike passes 1-2 whose weights are DXIL constants)",
+  "bias": "t18@10624 i32[32] (tz-sliced 128 B in container)",
+  "input": "2x2 window of 16-ch pixels from plane at scratch base 0 (pass2 output): rows 2*ty+1..2*ty+2, byte cols 32*tx+16..32*tx+32, stride 15392; tap order (dy,dx) row-major",
+  "accumulate": "slot[4g+i] = bias[4g+i] + sum_p sum_k dot4(in_p.dword[k], tile(p,g).dword[4i+k]); 32 dot blocks = 4 taps x 8 groups, 4 iterations each",
+  "tail": "out byte = s8clamp(i16wrap(round_ne(slot * 2^-7))), 8 pack4x8 mode-2 dwords",
+  "output": "TWO 16-ch half-res planes at 8342464 and 10440128 (=+272*7712), row stride 7712, pixel (ty+1, tx+1), 4 mask-1 dword stores each; exactly the 5103 epilogue arena deltas",
+  "guard": "tx>479||ty>269 early return; out-of-range select stores 0"
+ },
+ "result": {
+  "mismatch_bytes_vs_captured_oracle": 1399,
+  "our_output_sha256": "4e6634d018600c8951107cdb0d8ceb233c06f8730dcab27b241032431bbf2890",
+  "amd_container_output_sha256": "4e6634d018600c8951107cdb0d8ceb233c06f8730dcab27b241032431bbf2890",
+  "offline_numpy_sim_output_sha256": "4e6634d018600c8951107cdb0d8ceb233c06f8730dcab27b241032431bbf2890",
+  "triple_convergence": "offline sim == our GPU kernel == AMD container, byte-identical over the full 20880256 B arena",
+  "our_dxbc_sha256": "0e1353a0b7401918712a39ec126ddeacbd2a33c90f858e4be2f582edf7bf7bea",
+  "amd_dxbc_sha256": "f790b1105a76694849f031061e5eab7388ad492b1a34e71223a0f37554ab7ecd"
+ },
+ "classification_basis": {
+  "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD shader, our shader} -> compare complete defined write sets byte-for-byte",
+  "same_prestate_comparison": "both legs on captured u11_before_pass6_5102 + t18_before_pass6_5102, root nocbv, dispatch 8,270,1; outputs byte-identical",
+  "historical_pix_sample_residual": "1399 bytes vs the captured after-dump, identical on both legs = the established 5102 rematerialization-family residual (also seen on the AMD-replay record)",
+  "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+ },
+ "repro_commands": [
+  "bench/build/Release/fsr4bench.exe micro m411 --root nocbv --dispatch 8,270,1 --init D:/fsr/4.1.1_quality/pix_grabs/5102_pass6/t18_before_pass6_5102.bin --scratch-input D:/fsr/4.1.1_quality/pix_grabs/5102_pass6/u11_before_pass6_5102.bin --reference D:/fsr/4.1.1_quality/pix_grabs/5102_pass6/u11_after_pass6_5102.bin --warmup 0 --iterations 0 --shader bench/shaders/candidates/pass3_411/reimpl_pass3.dxbc"
+ ],
+ "date": "2026-09-05"
+}

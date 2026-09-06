@@ -1,0 +1,48 @@
+{
+ "capture": "411_quality_global5108_pass10_neural",
+ "global_id": 5108,
+ "pix_label": "FFX_FSR4_PASS_10",
+ "role": "logical compute pass 5 (FasterNetBlock numFeatures=32)",
+ "model_family": 411,
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation",
+ "oracle": "captured_amd411_post_state (u11_after_pass10_5108.bin)",
+ "prestate": "captured_amd411_pre_state (u11_before_pass10_5108.bin)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass5_411/reimpl_pass5.hlsl",
+  "compiled": "dxc -T cs_6_6 -E reimpl_pass5, 28x packMode-2 packs (matches container)",
+  "dispatch": [
+   8,
+   270,
+   1
+  ],
+  "root": "compute (26039)",
+  "container_decoded": "d071612eb9273498d7f5a0b7f5599fa1ad8e83699a81b7795a14d783722e8350 (67928 B)"
+ },
+ "decoded_contract": {
+  "operator": "FasterNetBlock numFeatures=32 \u2014 same skeleton as pass4 (36+32+32 dot blocks, 16-dword literal tiles), differences:",
+  "planes": "input = pass4's outputs at 12537792/14635456; output = RECYCLED pass3 planes at 8342464/10440128 (pass5_post epilogue deltas)",
+  "biases_t18": "bias0 i32[16] @19968, bias1 i32[64] @22144, bias2 i32[32] @24448",
+  "requant": "(>>8,+127) for BOTH stages (80 lanes; pass4's stage0 was (>>7,+63))",
+  "tail": "round_ne((s8(resid)*rscale + s8(acc2)*2^-13) * 32) \u2014 final x32 BOTH planes; rscale 2^-6 plane0 / 2^-5 plane1 (DXIL select)"
+ },
+ "result": {
+  "mismatch_bytes_vs_captured_oracle": 0,
+  "our_output_sha256": "0392ddb97d558fd6878e6fc42da42cca125b2553997f6f652f46c59dc9eccbaf",
+  "amd_container_output_sha256": "0392ddb97d558fd6878e6fc42da42cca125b2553997f6f652f46c59dc9eccbaf",
+  "offline_numpy_sim_output_sha256": "0392ddb97d558fd6878e6fc42da42cca125b2553997f6f652f46c59dc9eccbaf",
+  "triple_convergence": "offline sim == our GPU kernel == AMD container == captured oracle dump itself (0 mismatches anywhere \u2014 this event's dumps share our materialization state)",
+  "our_dxbc_sha256": "a740926c72500befddc665a854095269d25af7afba1f2bcda60f6dbb35b5a734",
+  "amd_dxbc_sha256": "d071612eb9273498d7f5a0b7f5599fa1ad8e83699a81b7795a14d783722e8350"
+ },
+ "classification_basis": {
+  "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD shader, our shader} -> byte-for-byte over complete defined write set",
+  "same_prestate_comparison": "both legs on captured u11_before_pass10_5108 + t18_before_pass10_5108 + cbv0_5108_slice272, root compute, dispatch 8,270,1; outputs byte-identical AND equal to the historical after-dump (0 residual)"
+ },
+ "repro_commands": [
+  "bench/build/Release/fsr4bench.exe micro m411 --root compute --dispatch 8,270,1 --cbv-input D:/fsr/4.1.1_quality/pix_grabs/5108_pass10/cbv0_5108_slice272.bin --init D:/fsr/4.1.1_quality/pix_grabs/5108_pass10/t18_before_pass10_5108.bin --scratch-input D:/fsr/4.1.1_quality/pix_grabs/5108_pass10/u11_before_pass10_5108.bin --reference D:/fsr/4.1.1_quality/pix_grabs/5108_pass10/u11_after_pass10_5108.bin --warmup 0 --iterations 0 --shader bench/shaders/candidates/pass5_411/reimpl_pass5.dxbc"
+ ],
+ "date": "2026-09-05"
+}

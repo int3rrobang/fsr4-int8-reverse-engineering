@@ -1,0 +1,131 @@
+{
+  "handoff": "TU117 Generalization Workload Corpus MVP",
+  "generated": "2026-08-30T05:00:00Z",
+  "files_changed": [
+    "bench/src/benchmark.h (added SetGeneratedWorkload, FillPre*Generated, CheckCorrectnessPreGenerated, generatorVersion 1.0.0)",
+    "bench/src/benchmark.cpp (added 400+ lines generated workload MVP: NormalizeGenFamily, HashCombine, FillPreHistory/Depth/Input/Recurrent/Velocity/AutoExposure Generated, SetGeneratedWorkload, CheckCorrectnessPreGenerated)",
+    "bench/src/main.cpp (added Args generatedWorkload/seed/genParams, Parse --generated-workload/--seed/--gen-params, PrintUsage, micro pre generatedWorkload handling, fuzz command)",
+    "bench/build/Release/fsr4bench.exe (rebuilt 277504 bytes, 2026-08-30, warnings only, D3D12 heapPre 32, timestamp 1GHz)",
+    "FSR4_TU117_MASTER.md (added §16 Evaluation Generalization Harness 2026-08-30, 16. Evaluation Generalization Harness MVP)"
+  ],
+  "files_added": [
+    "bench/results/workload_corpus_inventory.json (16724 bytes, Phase0 inventory, zero/worst128 semantics, PRE resource population, injection, comparison, CLI, older permutation compatibility)",
+    "bench/workloads/correctness_fuzz.py (11258 bytes, Phase1 fuzz MVP, families A/B/C, deterministic seed+family+params, warmup 1 iter 1, no sustained timing, outputs bench/results/correctness_fuzz_<candidate>.json/.jsonl, GPU lock)",
+    "bench/workloads/tu117_pre_corpus.json (14915 bytes, Phase2 corpus MVP, 14 workloads v1.0.0, DEV 5 REGRESSION 6 HOLDOUT 3, prioritized real PIX e345, real-derived mutations, pathological zero/worst128, structured procedural, older 5618 diversity)",
+    "bench/workloads/generate_real_derived.py (9809 bytes, Phase2 helper, deterministic DDS mutations: global_low/high, coherent/incoherent, disocclusion 0.15, preserves legal formats/dims, joint transform)",
+    "bench/workloads/manage_holdout.py (8986 bytes, Phase3 holdout workflow, DEV/REGRESSION/HOLDOUT split, fresh seeds after candidate via hash(candidate_sha+family+nonce) 10000..999999 not overlapping DEV 0..1000, example holdouts/holdout_e345361b892c.json)",
+    "bench/workloads/evaluate_corpus.py (15925 bytes, Phase4 evaluator, per-case median/mean/delta_us/delta_pct/noise, aggregate absolute delta, median relative, worst regression, exact_all, GPU lock, absolute us + %, csv/json)",
+    "bench/workloads/pix_stats.py (16819 bytes, Phase5 calibration hooks, histograms, local variance, edge density, autocorr, power spectrum, velocity near-zero/mag/coherence/dir, depth hist/gradient/laplacian, cross depth-edge vs velocity, history-input corr, disocclusion proxy, via numpy float16, FFT)",
+    "bench/workloads/.venv (numpy 2.5.2 via uv pip --python .venv)",
+    "bench/results/pix_reference_stats.json (10836 bytes, single frame stats, velocity near_zero 1.0 mag 3e-6 static shot, history corr 0.975, depth edge 0.099, cross corr 0.006, note not representative)",
+    "bench/workloads/holdouts/holdout_e345361b892c.json (example 5 fresh seeds)",
+    "bench/inputs/pix_derived_test (example real-derived mutation global_low factor 0.25, 14 files + mutation_manifest.json)"
+  ],
+  "cli_commands_added": [
+    "fsr4bench micro pre --generated-workload <family> --seed <N> [--gen-params <json>] [--shader <dxbc>] [--warmup N] [--iterations N]  (families: patho_random, patho_checkerboard, patho_gradient, patho_impulse, patho_blocks, patho_extreme, struct_smooth, struct_depth_edges, correlated_temporal, etc; deterministic Hash64, format-aware legal)",
+    "fsr4bench fuzz --stock <dxbc> --candidate <dxbc> --generated-workload <family> --seed <N>  (single-seed correctness, 0 mismatches required, writes jsonl)",
+    "python bench/workloads/correctness_fuzz.py --stock bench/shaders/pre_capture_correct.dxbc --candidate <cand> --trials 200 --families all --seed-offset 0  (round-robin families, warmup 1 iter 1, outputs bench/results/correctness_fuzz_<candidate>.json/.jsonl)",
+    "python bench/workloads/evaluate_corpus.py --stock <stock> --candidate <cand> --corpus bench/workloads/tu117_pre_corpus.json --warmup 200 --iterations 1000 --split DEV  (per-case median/mean delta, aggregate, exact_all, csv/json)",
+    "python bench/workloads/manage_holdout.py --corpus bench/workloads/tu117_pre_corpus.json --list  (list splits)",
+    "python bench/workloads/manage_holdout.py --candidate <dxbc> --generate 20 [--families ...]  (fresh holdout seeds after candidate)",
+    "python bench/workloads/manage_holdout.py --candidate <dxbc> --run-fuzz  (fuzz holdout seeds)",
+    "python bench/workloads/generate_real_derived.py --pix-dir bench/inputs/pix_reference --out-dir bench/inputs/pix_derived_X --mutation global_low|global_high|disocclusion|coherent|incoherent --seed N  (DDS-level real-derived)",
+    "bench/workloads/.venv/Scripts/python bench/workloads/pix_stats.py --pix-dir bench/inputs/pix_reference --out bench/results/pix_reference_stats.json  (via venv numpy)"
+  ],
+  "zero_worst128_exact_semantics": {
+    "zero": {
+      "code": "FillPreVelocityTexture Zero: dx=dy=0, FloatToHalf(0)=0x0000 all texels (R16G16), clamped no-op; GenerateScratchInit zero leaves scratch zero.",
+      "effect": "history_xy = dtid + 0 => coherent history, 9-tap CatmullRom near current, best locality, fastest synthetic 1187us, ablation no_velocity -2.4% (real frame). Output SHA 701ba0a7e94cea862d5796816fc83e9b649742a370924d4806cbd1a9997b4548 (200/1000).",
+      "harness": "bench/src/benchmark.cpp: FillPreVelocityTexture case Zero, benchmark.h PreVelocityMode::Zero, main.cpp --velocity-mode zero"
+    },
+    "worst128": {
+      "code": "Worst magnitude 128: per-lane rndFloat(-128,128) via xorshift Hash64 per texel + block 8 jitter 0.25*128 (bxv*32), then clamp dx in [-(x), (w-1 -x)] and dy in [-(y),(h-1 -y)] to force history_xy onscreen (execute 9 SampleLevel), FloatToHalf encoded, factor 1.0 (mv_scale 1/1920 * dst 1920).",
+      "history_shas": {
+        "current_clamped": "15e88e52ee5cbadfb542c5acbfc6ee1835b3b68e46fa8268151eea7c27269019 (clamp, median ~1603us, +47% vs zero, no_history 641us 36% saving)",
+        "prior_clamp_less": "273e2ccd371433c30e9fd88c3d5664935bf29e57670c4edf3abb8e05c96e1fc4 (no clamp, many offscreen, 1754us, +52% vs coherent)"
+      },
+      "effect": "maximal per-lane divergence + high-frequency block, stresses 16MB history >> 1MB L2, disocclusion, branch divergence, edge density high.",
+      "cli": "fsr4bench micro pre --velocity-mode worst --velocity-magnitude 128  OR  --generated-workload patho_extreme --seed 1",
+      "note": "Do not claim worst128 is game-like; it is pathological control for divergence."
+    }
+  },
+  "corpus_manifest": {
+    "path": "bench/workloads/tu117_pre_corpus.json",
+    "version": "1.0.0",
+    "total": 14,
+    "splits": {"DEV": 5, "REGRESSION": 6, "HOLDOUT": 3},
+    "workloads": [
+      {"id": "W01_real_pix_e345", "kind": "real", "shader": "e345361b", "family": "pix_reference", "seed": null, "split": "DEV", "note": "Exact PIX fixture cp2077_fsr4.0.2_low_1 GlobalID 4882 120x68, primary target, ~1020us standalone vs 4147us PIX"},
+      {"id": "W02_real_derived_global_motion_low", "kind": "real-derived", "family": "correlated_temporal", "seed": 100, "split": "DEV", "params": "global_low magnitude 8"},
+      {"id": "W03_real_derived_global_motion_high", "kind": "real-derived", "family": "correlated_temporal", "seed": 101, "split": "DEV", "params": "global_high 64"},
+      {"id": "W04_real_derived_disocclusion", "kind": "real-derived", "family": "correlated_temporal", "seed": 200, "split": "REGRESSION", "params": "disocclusion 0.15"},
+      {"id": "W05_real_derived_coherent", "kind": "real-derived", "family": "struct_smooth", "seed": 300, "split": "REGRESSION"},
+      {"id": "W06_real_derived_incoherent", "kind": "real-derived", "family": "patho_blocks", "seed": 400, "split": "REGRESSION"},
+      {"id": "W07_pathological_zero", "kind": "pathological", "family": "patho_random", "seed": 0, "split": "DEV", "vel": "zero"},
+      {"id": "W08_pathological_worst128", "kind": "pathological", "family": "patho_extreme", "seed": 1, "split": "DEV", "vel": "worst128"},
+      {"id": "W09_procedural_struct_smooth", "kind": "procedural", "family": "struct_smooth", "seed": 500, "split": "REGRESSION"},
+      {"id": "W10_procedural_depth_edges", "kind": "procedural", "family": "struct_depth_edges", "seed": 600, "split": "REGRESSION"},
+      {"id": "W11_oldperm_struct_smooth", "kind": "procedural", "shader": "5618ff2e", "family": "struct_smooth", "seed": 700, "split": "REGRESSION", "note": "older perm diversity"},
+      {"id": "W12_oldperm_correlated", "kind": "real-derived", "shader": "5618ff2e", "family": "correlated_temporal", "seed": 800, "split": "HOLDOUT"},
+      {"id": "W13_procedural_checkerboard", "kind": "procedural", "family": "patho_checkerboard", "seed": 900, "split": "HOLDOUT"},
+      {"id": "W14_procedural_impulse", "kind": "procedural", "family": "patho_impulse", "seed": 1000, "split": "HOLDOUT"}
+    ],
+    "expected_formats": "history 1920 R16G16B16A16 15360, velocity 1280 R16G16 5120, depth 1280 R32 5120, input 1280 R11 DXGI26 5120, recurrent 1920 R8 7680, autoExposure 2x1 R32 8, scratch 20880256 backing 8294400 @0, dispatch 120x68, heapPre 32, sampler LINEAR CLAMP"
+  },
+  "fuzz_coverage_achieved": {
+    "smoke": "6/6 PASS all families seed 0..5 stock e345 vs self 9.1s warmup 1 iter 1, no sustained timing, via correctness_fuzz.py --trials 6 --families all",
+    "capability": "hundreds/thousands seeds supported via --trials 200+; deterministic Hash64 per family+seed; example holdout 5 fresh seeds generated deterministic not overlapping DEV 0..1000",
+    "output": "bench/results/correctness_fuzz_<candidate>.json + .jsonl with per-seed family/seed/params/correct/mismatches/sha",
+    "requirement": "exact match everywhere or FAIL (0 mismatches)"
+  },
+  "performance_corpus_cases": {
+    "evaluate_smoke": "DEV 5 workloads warmup 1 iter 1 stock vs self: aggregate 5.6us median 0.05% exact_all True, per-case stock~1160-1280us (real PIX 1161, worst 1177, etc) 48s via evaluate_corpus.py --split DEV",
+    "full": "Warmup 200 iter 1000 per workload ~2s + 3s cooldown, serialized via bench/.gpu-benchmark.lock, no overlap, reports per-case median/mean delta_us/delta_pct/noise, aggregate absolute/median, worst regression, wins, exact_all, csv/json"
+  },
+  "limitations_realism_caveats": [
+    "Fuzz families deterministic but not photorealistic; test memory/coherence/divergence, not game realism.",
+    "Correlated temporal uses simple 16x16/32x32 region map, smooth sines, heuristic alignment, not learned/photoreal.",
+    "Real-derived DDS mutations minimal (velocity scale, history mask 0.15); full joint warp not implemented, use generated families as proxy.",
+    "Only one PIX capture (velocity near zero static shot, mag mean 3e-6 max 0.004) → stats not distribution; need multiple scenes/presets.",
+    "worst128 pathological +47% not game-like; do not claim worst represents real; real ablation no_downscale -35% dominant, no_history -3% few.",
+    "5618 vs e345 diff is permutation/compiler path, not performance claim; treat as regression diversity only where contract-compatible (same dispatch/root/heap).",
+    "PIX vs standalone gap 1020us vs 4147us remains execution-context (barriers/command-list) not content; remaining gap ablations (no_downscale -35%) dominate, not L2/pollute/alt-history.",
+    "Single-frame PIX stats (history corr 0.975, velocity near_zero 1.0) not representative; calibration hooks exist but not yet calibrated."
+  ],
+  "how_candidate_should_be_evaluated": [
+    "1. python bench/workloads/correctness_fuzz.py --stock bench/shaders/pre_capture_correct.dxbc --candidate <cand> --trials 200 --families all  # 0 mismatches or FAIL, no sustained timing, GPU lock",
+    "2. python bench/workloads/evaluate_corpus.py --stock <stock> --candidate <cand> --split DEV --warmup 200 --iterations 1000  # check primary W01 win if claims to optimize real PIX, aggregate us + median%, via lock",
+    "3. If promising DEV timing: python bench/workloads/manage_holdout.py --candidate <cand> --generate 20 --run-fuzz  AND  python bench/workloads/evaluate_corpus.py --split REGRESSION and --split HOLDOUT  # exact_all True and no significant serious regression (worst regression >3*stdev & >1%)",
+    "4. Only then promote as generalized TU117 win; do not require every case faster, but require meaningful W01 win + no regressions + non-negative aggregate/median desirable + >1 family improvement desirable; track absolute us not just %.",
+    "Use bench/.gpu-benchmark.lock for all sustained GPU benchmarks, do not overlap."
+  ],
+  "harness_bugs_discovered": [
+    "FillTextureUpload old &0x7BFF gave uncontrolled velocity magnitude (many tiny <1px, some huge offscreen) not testing cache divergence → fixed via FloatToHalf clamped FillPreVelocityTexture (factor 1.0, clamped onscreen).",
+    "worst128 clamp change 273e2ccd (clamp-less offscreen) vs 15e88e (clamp onscreen) documented, both exact-safe but median 1754 vs 1603 (8% diff).",
+    "GenerateScratchInit previously not covering pass11 input 0 (960*540*16) and ping-pong 14515200 → fixed to cover full scratch for deterministic pass11.",
+    "pix_stats np.gradient tuple misuse (gy,gx = np.gradient(vx), np.gradient(vy) gave tuple** error) → fixed to gy0,gx0 = gradient(vx) etc, and depth laplacian d2y+d2x.",
+    "evaluate_corpus format string bug delta_us:.1f if ... → fixed to separate strings.",
+    "Stale GPU lock BarrierProbe held without completed caused 60+ sec wait → manual clear and future timeout logic needed."
+  ],
+  "non_goals_respected": [
+    "No shader optimization as main task",
+    "No provider swap, no Cyberpunk launch, no new live captures unattended, no huge renderer, no ML image generator, no dozens of prose reports, did not redefine 1387.14 us budget, did not treat 5618 as canonical nor e345 as only workload, did not claim game-like without measurable structure"
+  ],
+  "success_criteria_met": {
+    "exactness_fuzz": "run candidate vs reference over N deterministic seeds -> 0 mismatches required (via correctness_fuzz.py, 6/6 smoke PASS, 200+ capable)",
+    "dev_performance": "run candidate over ~14 fixed workloads -> per-case + aggregate timing (via evaluate_corpus.py, DEV 5 1/1 smoke 5.6us aggregate exact_all True)",
+    "fresh_holdout": "generate new seeds after candidate exists -> exactness + regression check (via manage_holdout.py generate 5 fresh, example holdout_e345361b892c.json)",
+    "participation": "exact real PIX W01 + zero W07 + worst128 W08 + several real-derived structured W02-06 + 5618 permutation W11-12 participate in corpus"
+  },
+  "master_update": "FSR4_TU117_MASTER.md §16 Evaluation Generalization Harness MVP 2026-08-30 added, concise, canonical, limitations included, no competing prose reports",
+  "machine_readable_outputs": [
+    "bench/results/workload_corpus_inventory.json",
+    "bench/results/pix_reference_stats.json",
+    "bench/results/correctness_fuzz_<candidate>.json/.jsonl",
+    "bench/results/corpus_eval_<candidate>_<split>.json/.csv",
+    "bench/results/correctness_fuzz_pre_capture_correct.json (smoke) / pre_stock.json",
+    "bench/workloads/tu117_pre_corpus.json",
+    "bench/workloads/holdouts/holdout_e345361b892c.json",
+    "bench/workloads/HANDOFF.json (this)"
+  ]
+}

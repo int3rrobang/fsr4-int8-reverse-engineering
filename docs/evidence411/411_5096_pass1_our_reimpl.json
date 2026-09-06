@@ -1,0 +1,51 @@
+{
+ "capture": "411_quality_global5096_pass2_neural",
+ "global_id": 5096,
+ "pix_label": "FFX_FSR4_PASS_2",
+ "role": "logical compute pass 1 (ConvNextBlock family, 4.0.2 analogue p1)",
+ "model_family": 411,
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation",
+ "oracle": "captured_amd411_post_state (u11_after_pass2_5096.bin)",
+ "prestate": "captured_amd411_pre_state (u11_before_pass2_5096.bin)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass1_411/reimpl_pass1.hlsl (gen_411_pass2_reimpl.py --pass1 params)",
+  "compiled": "dxc -T cs_6_6 -E reimpl_pass1, 25544 B DXBC",
+  "dispatch": [
+   15,
+   540,
+   1
+  ],
+  "root": "compute",
+  "container_decoded": "38eaa0412dcd046b533c6740dfa8a4265336c2079edfc73f4fbf712d5da7dcd0 (38512 B, entry fsr4_model_v07_fp8_no_scale_pass1)"
+ },
+ "decoded_contract": {
+  "topology": "ConvNextBlock: 3x3 dw conv 16->16 -> requant1 -> pw 16->32 + ReLU -> requant2 -> pw 32->16 -> residual tail",
+  "plane_roles_mirrored_vs_5099": "reads NHWC plane at scratch base 0 (PRE output, cleaned by 5094 epilogue), writes plane at 8342464 (pass2/5099 input, cleaned by 5097 epilogue)",
+  "biases_t18": "bias0 i32[16] @3456, bias1 i32[32] @4096, bias2 i32[16] @4736",
+  "requant_constants_swapped_vs_5099": "requant1 (>>7,+63) 16 lanes, requant2 (>>8,+127) 32 lanes after IMax(acc,0); DXIL-counted 16x(+63)/32x(+127) + 32 IMax ops vs 5099's 16x(+127)/32x(+63)",
+  "tail": "round_ne((s8(center)*2^-6 + acc3*2^-12) * 64) fptosi i16-wrap, per-dword masked stores, out-of-range sink offset 134217728, guard cbuffer reg2",
+  "weights": "52 DP4A blocks (36 W1 + 8 W2 + 8 W3) extracted from DXIL literal stores in CFG first-visit order, phi-init validated -> bench/inputs/411_quality_p4/disasm/pass1_weights.json"
+ },
+ "result": {
+  "mismatch_bytes_vs_captured_oracle": 358,
+  "our_output_sha256": "9b761a9d65ba547af76a43e6a8e70bd6c4f4be96602343102a8372b9524d6798",
+  "amd_container_output_sha256": "9b761a9d65ba547af76a43e6a8e70bd6c4f4be96602343102a8372b9524d6798",
+  "offline_numpy_sim_output_sha256": "9b761a9d65ba547af76a43e6a8e70bd6c4f4be96602343102a8372b9524d6798",
+  "triple_convergence": "offline sim == our GPU kernel == AMD container, byte-identical over the full 20880256 B arena",
+  "our_dxbc_sha256": "113a10b53da66ae9f9c0e342864a5d0e765dd4a7f6d00072f357216ece08aa0e",
+  "amd_dxbc_sha256": "38eaa0412dcd046b533c6740dfa8a4265336c2079edfc73f4fbf712d5da7dcd0"
+ },
+ "classification_basis": {
+  "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD shader, our shader} -> compare complete defined write sets byte-for-byte",
+  "same_prestate_comparison": "both legs executed on captured u11_before_pass2_5096 with cbv0_5096_slice272 + t18_before_pass2_5096, root compute, dispatch 15,540,1; outputs byte-identical (same sha256)",
+  "historical_pix_sample_residual": "358 bytes vs the captured after-dump, identical count on both legs; all +-1-quantum at data positions => rematerialization-family positions (4664 model), matching the established 5096 replay residual (358 B)",
+  "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+ },
+ "repro_commands": [
+  "bench/build/Release/fsr4bench.exe micro m411 --root compute --dispatch 15,540,1 --cbv-input D:/fsr/4.1.1_quality/pix_grabs/5096_pass2/cbv0_5096_slice272.bin --init D:/fsr/4.1.1_quality/pix_grabs/5096_pass2/t18_before_pass2_5096.bin --scratch-input D:/fsr/4.1.1_quality/pix_grabs/5096_pass2/u11_before_pass2_5096.bin --reference D:/fsr/4.1.1_quality/pix_grabs/5096_pass2/u11_after_pass2_5096.bin --warmup 0 --iterations 0 --shader bench/shaders/candidates/pass1_411/reimpl_pass1.dxbc"
+ ],
+ "date": "2026-09-05"
+}

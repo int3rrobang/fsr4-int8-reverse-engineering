@@ -1,0 +1,178 @@
+{
+ "kernel": "downscale64",
+ "variant": "FusedConv2D_k2s2b_QuantizedOutput<32,64>",
+ "version": "1.0.0",
+ "provenance": {
+  "breakdown_pdf": "fsr-4-breakdown.pdf Appendix pass6 pp3-4 (FusedConv2D_k2s2b_QuantizedOutput 32->64)",
+  "hlsli": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FusedConv2D_k2s2b_QuantizedOutput.hlsli (Conv_32_64 half-bias branch)",
+  "passes_hlsl": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/passes_1080.hlsl:fsr4_model_v07_i8_pass6",
+  "pass_config": "bench/src/pass_config.h: pass6 (dispatch [4,135,1] numthreads [64,1,1] output 240x135x64)",
+  "scratch_size": 20880256,
+  "oracle_dxbc": "bench/shaders/pass6_stock.dxbc sha16 35638bd93d6b634e size 59284 \u2014 stock HLSL reference",
+  "oracle_hash_note": "DXBC extracted from published container (SDK) and verified via bench micro pass6; provenance documented in CONTRACT.md"
+ },
+ "operator_family": "FusedConv2D_k2s2b_QuantizedOutput",
+ "dimensions": {
+  "W_in": 480,
+  "H_in": 270,
+  "C_in": 32,
+  "W": 240,
+  "H": 135,
+  "C": 64,
+  "layout": "NHWC",
+  "input_elements": 4147200,
+  "output_elements": 2073600,
+  "input_bytes": 4147200,
+  "output_bytes": 2073600
+ },
+ "threading": {
+  "numthreads": [
+   64,
+   1,
+   1
+  ],
+  "dispatch": [
+   4,
+   135,
+   1
+  ],
+  "workPerTick": [
+   1,
+   1,
+   64
+  ],
+  "groupSlice": [
+   64,
+   1,
+   64
+  ],
+  "total_threads_launched": 34560,
+  "total_output_pixels": 32400,
+  "valid_threads": 32400,
+  "idle_threads": 2160
+ },
+ "storage": {
+  "scratch_arena_bytes": 20880256,
+  "input": {
+   "role": "I[480,270,32] int8 packed",
+   "logicalSize": [
+    480,
+    270,
+    32
+   ],
+   "storageSize": [
+    480,
+    270,
+    32
+   ],
+   "storageByteStrides": [
+    32,
+    15360,
+    1
+   ],
+   "threadGroupStorageByteOffset": 8294400,
+   "dtype": "int8",
+   "packing": "int8_t4_packed uint32 4x int8 LE",
+   "quantizationScale": 0.019347405061125755
+  },
+  "output": {
+   "role": "O[240,135,64] int8 packed",
+   "logicalSize": [
+    240,
+    135,
+    64
+   ],
+   "storageSize": [
+    240,
+    135,
+    64
+   ],
+   "storageByteStrides": [
+    64,
+    15360,
+    1
+   ],
+   "threadGroupStorageByteOffset": 12441600,
+   "dtype": "int8",
+   "packing": "int8_t4_packed"
+  },
+  "weights": {
+   "w_downscale": {
+    "role": "W[2,2,32,64] int8 quantized",
+    "logicalSize": [
+     2,
+     2,
+     32,
+     64
+    ],
+    "storage": "BufferStorage (InitializerBuffer) offset 9856",
+    "storageByteStrides": [
+     32,
+     64,
+     1,
+     128
+    ],
+    "dtype": "int8",
+    "quantizationScale": 0.0031457620207220316,
+    "bytes": 8192,
+    "dwords": 2048
+   }
+  },
+  "bias": {
+   "role": "bias[64] half",
+   "size": 64,
+   "storage": "ConstantBufferStorage<32>",
+   "dtype": "float16 half",
+   "stride": 2,
+   "bytes": 128,
+   "note": "Tensor1h, added after int32 acc scaling: round((acc*inScale*wScale + biasHalf)*1/quantFactor) -> pack_clamp_s8"
+  },
+  "quant_scales_pass6_quality1080": {
+   "inputScale": 0.019347405061125755,
+   "weightScale": 0.0031457620207220316,
+   "quantFactor0": 0.019169600680470467,
+   "quantFactor1": 0.028077777475118637
+  }
+ },
+ "compute": {
+  "kernel": [
+   2,
+   2
+  ],
+  "stride": [
+   2,
+   2
+  ],
+  "channels_in": 32,
+  "channels_out": 64,
+  "groups": 1,
+  "accumulator": "int32",
+  "boundary": "Unpadded exact 2x downscale; no ValidPosition skip \u2014 piBase = poBase.xy * (2,2), input 480x270 exactly 2* output 240x135, all accesses in-bounds",
+  "dot": "dot4add_i8packed signed int8x4 + int32 acc, 2048 DP4A per output pixel (4 kernel positions * 8 packed groups * 64 channels)",
+  "bias_handling": "zero-seeded int32 acc, bias half added after scaling: exact FP is distributed with fast contraction \u2014 float prod=f32(wScale*inScale)=0x387F466E, inv=f32(1/quantFactor) 0x4250A9E9/0x420E7620, prodInv=f32(prod*inv) left-assoc (w*in)*inv=0x3B0E0EDB/0x3B06??, biasInv=f32(bias*inv), q=acc*prodInv + biasInv as f32 RN, then roundEven; equivalent to round((acc*prod + bias)*inv) but fast fuses to distributed left-assoc; proves tie -90.5 -> -90 correct",
+  "requant": "round() = HLSL Round_ne (rint even) on q=acc*prodInv + bias*inv with left-assoc prodInv, then pack_clamp_s8",
+  "store": "4 stores per pixel: Store4(output.OffsetOf(poBase + (0,0,0)), dwords[0..3]) holds ch 0..15 factor0; + (0,0,16) ch 16..31 factor0; + (0,0,32) ch 32..47 factor1; + (0,0,48) ch 48..63 factor1",
+  "no_residual": "single conv, no skip, no activation beyond clamping",
+  "dp4a_total": 70778880,
+  "dp4a_per_thread": 2048
+ },
+ "numeric": {
+  "input_dtype": "int8 signed",
+  "weight_dtype": "int8 signed",
+  "bias_dtype": "float16 half",
+  "packed": "int8_t4_packed uint32 4x int8 LE",
+  "accumulator": "int32 signed (max approx 32*4*127*127 ~ 2M fits 32b)",
+  "float_path": "float32 with fast contraction: prod=f32(w*in), inv=f32(1/q), prodInv=f32(prod*inv) left-assoc, biasInv=f32(bias*inv), q=f32(acc*prodInv + biasInv) RN per FMUL/FADD, then rint even",
+  "dot_semantics": "dot4add_i8packed(a,b,acc)=acc+sum_i int8(a_i)*int8(b_i) signed",
+  "saturation": "pack_clamp_s8 saturates to [-128,127]",
+  "rounding": "round() = Round_ne (rint even) on q=acc*prodInv+bias*inv; tie -90.5 -> -90 exact per DXIL fast (verified 20/20)"
+ },
+ "unknowns": [
+  "Weight packing endian and stride ordering verified via passes_1080.hlsl OffsetOf strides [32,64,1,128] \u2014 direct byte offset mapping validated (no longer unknown)",
+  "Bias half load via legacyF16ToF32->fptrunc->fpext matches half->float RN (verified via DXIL constants 9809/0x2651 etc) \u2014 resolved",
+  "No halo/ValidPosition needed for unpadded 2x exact (480->240) \u2014 ValidPosition always true for canonical dims",
+  "FP association for requant is now resolved as distributed left-assoc prodInv (see compute.bias_handling) \u2014 previously unknown but proven 20/20 via DXBC disasm and brute-force over w*in*inv permutations"
+ ],
+ "optimization_guard": "Implementation and scheduling choices are not part of the semantic contract. The contract describes what is computed.",
+ "verification": "Byte-identical 2073600 B output for each fixture vs HLSL DXBC oracle via fsr4bench.exe generic pass6 harness (micro pass6 --shader stock). Input fixtures are 4147200 B int8 NHWC at scratch offset 8294400; output expected at 12441600 size 2073600."
+}

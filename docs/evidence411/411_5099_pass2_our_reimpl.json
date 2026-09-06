@@ -1,0 +1,55 @@
+{
+ "global_id": 5099,
+ "pix_label": "FFX_FSR4_PASS_4",
+ "semantic_role": "logical neural pass 2: ConvNextBlock (3x3 dw conv 16->16 -> pw 16->32 + ReLU -> pw 32->16 + residual) at 960x540 half-res",
+ "shader_source": "our_reimplementation",
+ "prestate_source": "captured_amd411",
+ "oracle": "historical_pix_post + amd_same_prestate_replay",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass2_411/reimpl_pass2.hlsl",
+  "hlsl_sha256": "d2f27e4f64bc29b78111b528b1d8b39365c18c8641d9ee62dcf434e335281a9a",
+  "dxbc": "bench/shaders/candidates/pass2_411/reimpl_pass2.dxbc",
+  "dxbc_sha256": "4147c120217bccf95626cdd2745f174281cb16cf0c251a1a6a726dccecd179c8",
+  "compiler": "dxc -no-warnings -T cs_6_6 -E reimpl_pass2",
+  "authoring_path": "semantics decoded from container 38bcb476... DXIL + 4.0.2 ML2Code ConvNextBlock topology (ml2code_runtime/operators/int8_NHWC/Fused/ConvNextBlock.hlsli); weight tables (832 u32) extracted from the container's compile-time constants by bench/tools/pass2_reimpl_sim.py; biases read at runtime from the captured initializer t18: bias0 i32[16] @7168, bias1 i32[32] @7808, bias2 i32[16] @8448",
+  "validation_path": "bench/tools/pass2_sim.py (Python reference model) reproduced the AMD oracle byte-exact (sha256 83d9383abefd02ff...) BEFORE the HLSL was authored; the HLSL is a transliteration of the validated model"
+ },
+ "result": {
+  "mismatches": 0,
+  "compared_bytes": 20880256,
+  "comparison_scope": "full scratch resource (superset of the defined write set)",
+  "our_output_sha256": "83d9383abefd02ff9019caa08c39a1bbbee3813c8f71b0987ae62844c45bef58",
+  "amd_container_replay_output_sha256": "83d9383abefd02ff9019caa08c39a1bbbee3813c8f71b0987ae62844c45bef58",
+  "note": "our shader, the AMD container (same pre-state), and the historical capture all agree byte-for-byte"
+ },
+ "decoded_contract": {
+  "geometry": "numthreads 64x1x1, dispatch 15x540x1 -> 960x540 threads; NHWC int8 plane stride 15392 B; input plane base 8342464; output plane base 0; thread (tx,ty) computes output (tx+1, ty+1) from window rows ty..ty+2 x cols tx..tx+2; residual read from input plane at the output position",
+  "stage1": "3x3 dw conv 16ch->16ch: 36 DP4A blocks (4 feature groups x 9 offsets), bias0 i32[16] from t18@7168",
+  "requant1": "(acc + 127 + ((uint(acc)>>8)&1)) >> 8 (round-half-even shift), pack4x8 SClamp",
+  "stage2": "1x1 pw 16->32: 8 DP4A blocks, bias1 i32[32] from t18@7808",
+  "requant2": "ReLU: max(acc,0); (acc + 63 + ((uint(acc)>>7)&1)) >> 7, pack4x8 SClamp",
+  "stage3": "1x1 pw 32->16: 8 DP4A blocks (2 blocks per output group), bias2 i32[16] from t18@8448, raw int32 accumulators",
+  "tail": "out_byte = int16(fptosi(round_ne((s8(center)*0.015625 + acc3*0.000244140625) * 32))) per lane, pack4x8 SClamp, 4 dword stores (mask 1) with cbuffer bounds select; float constants 0x3F30000000000000 = 2^-12 (LLVM double-hex float printing)"
+ },
+ "discoveries": [
+  "dxc BUG (idiom path): a helper function NAMED pack_s8 shadowing the SM 6.6 intrinsic makes dxc lower the whole clamp+compose / pack_clamp_s8 idiom to Pack4x8 packMode 0 (Trunc) instead of SClamp(2); renaming the helper to pack_bytes fixes it. 87-byte residual -> 0.",
+  "Pack4x8 packMode semantics confirmed empirically against the oracle: Trunc=0, UClamp=1, SClamp=2 (DxilConstants.h). The 4.1.1 container uses SClamp everywhere; requant is pure integer round-half-even shifts (the 'no_scale' model: scales baked into weights), tail uses float32 mul/add with Round_ne.",
+  "LLVM prints float constants as double hex of the value: 0x3F30000000000000 = 2^-12 = 0.000244140625 (not 0x3F300000 as float).",
+  "4.1.1 pass2 writes a SEPARATE output plane (scratch base 0) and reads a separate input plane (base 8342464): no intra-dispatch hazard, unlike the 4.0.2 ConvNextBlock source which is in-place."
+ ],
+ "repro_commands": [
+  "python bench/tools/pass2_reimpl_sim.py  # extract weight tables",
+  "python bench/tools/pass2_sim.py --pack-mode ssat  # Python model == oracle byte-exact",
+  "python bench/tools/gen_411_pass2_reimpl.py && dxc -no-warnings -T cs_6_6 -E reimpl_pass2 bench/shaders/candidates/pass2_411/reimpl_pass2.hlsl -Fo bench/shaders/candidates/pass2_411/reimpl_pass2.dxbc",
+  "bench/build/Release/fsr4bench.exe micro m411 --shader bench/shaders/candidates/pass2_411/reimpl_pass2.dxbc --root compute --dispatch 15,540,1 --init D:/fsr/4.1.1_quality/pix_grabs/5099_pass4/t18_before_pass4_5099.bin --scratch-input D:/fsr/4.1.1_quality/pix_grabs/5099_pass4/u11_before_pass4_5099.bin --cbv-input D:/fsr/4.1.1_quality/pix_grabs/5099_pass4/cbv0_5099_slice272.bin --reference D:/fsr/4.1.1_quality/pix_grabs/5099_pass4/u11_after_pass4_5099.bin --warmup 0 --iterations 0"
+ ],
+ "oracle_hashes": {
+  "u11_before_pass4_5099": "fee92802d7138d62cd479f70b1786bbde4c2f141446756a7d8cdefec40a7ff7c",
+  "u11_after_pass4_5099": "83d9383abefd02ff9019caa08c39a1bbbee3813c8f71b0987ae62844c45bef58",
+  "t18_before_pass4_5099": "a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a"
+ },
+ "timing": "not measured (correctness-only run, warmup 0 iterations 0)",
+ "date": "2026-09-05"
+}

@@ -1,0 +1,240 @@
+{
+ "kernel": "fasternet32",
+ "variant": "FasterNetBlock<32,1>",
+ "version": "1.0.0",
+ "provenance": {
+  "breakdown_pdf": "fsr-4-breakdown.pdf Appendix Pass4 pp3-4",
+  "hlsli": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FasterNetBlock.hlsli",
+  "passes_hlsl": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/passes_1080.hlsl:fsr4_model_v07_i8_pass4",
+  "pass_config": "bench/src/pass_config.h: pass4",
+  "scratch_size": 20880256
+ },
+ "operator_family": "FasterNetBlock",
+ "dimensions": {
+  "W": 480,
+  "H": 270,
+  "C": 32,
+  "Cm": 64,
+  "Cp": 16,
+  "layout": "NHWC",
+  "input_elements": 4147200,
+  "output_elements": 4147200,
+  "input_bytes": 4147200,
+  "output_bytes": 4147200
+ },
+ "threading": {
+  "numthreads": [
+   64,
+   1,
+   1
+  ],
+  "dispatch": [
+   8,
+   270,
+   1
+  ],
+  "workPerTick": [
+   1,
+   1,
+   32
+  ],
+  "groupSlice": [
+   64,
+   1,
+   32
+  ]
+ },
+ "storage": {
+  "scratch_arena_bytes": 20880256,
+  "input": {
+   "role": "I[480,270,32] int8 packed",
+   "logicalSize": [
+    480,
+    270,
+    32
+   ],
+   "storageSize": [
+    480,
+    270,
+    32
+   ],
+   "storageByteStrides": [
+    32,
+    15360,
+    1
+   ],
+   "threadGroupStorageByteOffset": 8294400,
+   "dtype": "int8",
+   "packing": "int8_t4_packed uint32 4x int8 LE"
+  },
+  "output": {
+   "role": "O[480,270,32] int8 packed",
+   "logicalSize": [
+    480,
+    270,
+    32
+   ],
+   "storageSize": [
+    480,
+    270,
+    32
+   ],
+   "storageByteStrides": [
+    32,
+    15360,
+    1
+   ],
+   "threadGroupStorageByteOffset": 12441600,
+   "dtype": "int8",
+   "packing": "int8_t4_packed"
+  },
+  "weights": {
+   "w0_spatial": {
+    "logicalSize": [
+     3,
+     3,
+     16,
+     16
+    ],
+    "storage": "ConstantBufferStorage<576>",
+    "storageByteStrides": [
+     16,
+     48,
+     1,
+     144
+    ],
+    "dtype": "int8",
+    "quantizationScale": 0.005027378909289837,
+    "dwords": 576
+   },
+   "w1_expand": {
+    "logicalSize": [
+     1,
+     1,
+     32,
+     64
+    ],
+    "storage": "ConstantBufferStorage<512>",
+    "storageByteStrides": [
+     32,
+     32,
+     1,
+     32
+    ],
+    "dtype": "int8",
+    "quantizationScale": 0.004323530476540327,
+    "dwords": 512
+   },
+   "w2_contract": {
+    "logicalSize": [
+     1,
+     1,
+     64,
+     32
+    ],
+    "storage": "ConstantBufferStorage<512>",
+    "storageByteStrides": [
+     64,
+     64,
+     1,
+     64
+    ],
+    "dtype": "int8",
+    "quantizationScale": 0.004300548229366541,
+    "dwords": 512
+   }
+  },
+  "bias": {
+   "note": "UNKNOWN provenance conflict \u2014 passes_1080.hlsl declares Tensor1h half with stride 2, but HLSLI uses Load4i32 + quantizationScale; treat as int32-accum semantics with half storage for exact oracle",
+   "b0": {
+    "size": 16,
+    "storage": "ConstantBufferStorage<8>",
+    "dtype": "UNKNOWN half vs int32",
+    "stride": 2
+   },
+   "b1": {
+    "size": 64,
+    "storage": "ConstantBufferStorage<32>",
+    "dtype": "UNKNOWN",
+    "stride": 2
+   },
+   "b2": {
+    "size": 32,
+    "storage": "ConstantBufferStorage<16>",
+    "dtype": "UNKNOWN",
+    "stride": 2
+   }
+  },
+  "quant_scales_pass4_quality1080": {
+   "quantScale0": 0.015390855260193348,
+   "quantScale1": 0.018884973600506783,
+   "activationScaleFactor": 0.014567121863365173,
+   "quantOutputScale0": 0.017191138118505478,
+   "quantOutputScale1": 0.021955177187919617
+  }
+ },
+ "compute": {
+  "partial_conv": {
+   "kernel": [
+    3,
+    3
+   ],
+   "stride": 1,
+   "channels_in": 16,
+   "channels_out": 16,
+   "groups": 1,
+   "accumulator": "int32",
+   "boundary": "ValidPosition skip OOB (no zero pad arithmetic)",
+   "dot": "dot4add_i8packed signed int8x4 + int32 acc",
+   "requant": "round(acc * quantScale0 * w0Scale * (1/quantScale1)) -> pack_clamp_s8"
+  },
+  "concat": "conv_result[0..3]=requant_partial(16ch), conv_result[4..7]=B passthrough (16ch) => 32ch",
+  "pw_expand": {
+   "kernel": [
+    1,
+    1
+   ],
+   "in": 32,
+   "out": 64,
+   "activation": "Relu after requant",
+   "requant": "round(acc * quantScale1 * w1Scale * (1/activationScaleFactor)) -> pack_clamp_s8 -> Relu -> pack"
+  },
+  "pw_contract": {
+   "kernel": [
+    1,
+    1
+   ],
+   "in": 64,
+   "out": 32,
+   "accumulator": "int32",
+   "bias_handling": "bias added later in residual float stage, not here"
+  },
+  "residual": {
+   "formula_lower": "output[0:15] = round( (acc3 * w2Scale*actScale + bias2*scale + unpack(input[0:15])*quantScale0) * (1/quantOutputScale0) ) -> clamp",
+   "formula_upper": "output[16:31] = round( (acc3 * w2Scale*actScale + bias2*scale + unpack(conv_result[4..7])*quantScale1) * (1/quantOutputScale1) ) -> clamp",
+   "unpack": "unpack_s8s32(uint32) -> int4 sign extend",
+   "pack": "pack_clamp_s8(int4) clamp [-128,127] pack 4x int8 LE",
+   "rounding": "HLSL round (UNKNOWN tie rule, oracle authoritative)",
+   "activation_after_add": "none"
+  }
+ },
+ "numeric": {
+  "input_dtype": "int8 signed",
+  "weight_dtype": "int8 signed",
+  "packed": "int8_t4_packed uint32 4x int8 LE",
+  "accumulator": "int32 signed",
+  "float_residual": "float32",
+  "dot_semantics": "dot4add_i8packed(a,b,acc)=acc+sum_i int8(a_i)*int8(b_i) signed",
+  "saturation": "pack_clamp_s8 saturates to [-128,127]",
+  "rounding": "round() before pack, tie rule UNKNOWN"
+ },
+ "unknowns": [
+  "bias exact dtype/scale \u2014 Tensor1h half in passes_1080.hlsl vs QuantizedTensor1i32 in generic HLSLI",
+  "HLSL round tie-breaking (ties to even vs away)",
+  "dot overflow defined vs UB (int32 fits: max ~ 16*9*127*127 ~ 2.3M fits 32b but with bias still safe)",
+  "preloadedInputs vs conv_result residual scaling subtlety for upper half",
+  "groupshared usage (pass4 is 0, but template has LDS path not used)"
+ ],
+ "optimization_guard": "Implementation and scheduling choices are not part of the semantic contract. The contract describes what is computed.",
+ "verification": "Byte-identical 4147200 B output for each fixture vs HLSL DXBC oracle via fsr4bench.exe generic pass4 harness."
+}

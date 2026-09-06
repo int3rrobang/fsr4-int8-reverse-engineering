@@ -1,0 +1,8 @@
+{
+ "date": "2026-09-06",
+ "finding": "PRE reads b1 rows {0,1,2,4,5} only; POST reads rows {0,1,4,5} only (cbufferLoadLegacy row = 16B). All landed inside the mapped 104B header; every field in those rows is either static-correct (dims/scales) or live-patched (jitter/mv/reset/preExposure). Row 3 (max_renderSize/MVJC) unread by both. The preCbv1 second header block @11072 is never read by PRE.",
+ "implication": "Frozen-table theory DEAD. No unpatched per-frame CBV input exists in PRE/POST; middle passes read only the static 272B tensor slice. Remaining ghosting bug space: patch VALUE conventions (jitter/MV sign+units, covered by P4.7 bisect) or input-texture content (MV field, depth) or state handling.",
+ "method": "dxc -dumpbin on 0302_008b1250_c15c7bddd277af0e.dxbc (PRE) and 0192_005e7990_f5c9eaf26bba29d7.dxbc (POST); parsed cbufferLoadLegacy row operands",
+ "mvp_note": "Capture depth t2 max 0.011 with no far-plane pixels => reversed-Z (far~0) consistent with live same-game depth; convention treated as inherited-correct pending A/B",
+ "status": "P4.7 A/B awaiting user runs"
+}

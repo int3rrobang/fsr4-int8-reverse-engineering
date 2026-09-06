@@ -1,0 +1,60 @@
+{
+ "capture": "411_quality_global5105_pass8_neural",
+ "global_id": 5105,
+ "pix_label": "FFX_FSR4_PASS_8",
+ "role": "logical compute pass 4 (FasterNetBlock numFeatures=32, 4.0.2 MLSR_PASS_4 analogue)",
+ "model_family": 411,
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation",
+ "oracle": "captured_amd411_post_state (u11_after_pass8_5105.bin)",
+ "prestate": "captured_amd411_pre_state (u11_before_pass8_5105.bin)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass4_411/reimpl_pass4.hlsl",
+  "compiled": "dxc -T cs_6_6 -E reimpl_pass4, 28x packMode-2 packs (matches container)",
+  "dispatch": [
+   8,
+   270,
+   1
+  ],
+  "root": "compute (26039)",
+  "container_decoded": "dafa1819bbf9c84d806948c1979836314ed2f109052d1e4142ed8c32269fa934 (67872 B)"
+ },
+ "decoded_contract": {
+  "operator": "FasterNetBlock numFeatures=32 (4.0.2 FasterNetBlock.hlsli MLSR_PASS_4): partial 3x3 conv 16->16 on channels 0-15 + passthrough 16-31, pw 32->64 + ReLU, pw 64->32, residual tail",
+  "stages": "36 dot blocks stage0 (4 groups x 9 taps, weights W0[g*9+t][4i+c]) + 32 stage1 (16 out dwords x {conv_result, P1 passthrough}) + 32 stage2 (8 out dwords x 4 relu groups); 16-dword literal tiles per block",
+  "biases_t18": "bias0 i32[16] @13056, bias1 i32[64] @15232, bias2 i32[32] @17536 (tz-sliced)",
+  "requant": "stage0 (>>7,+63) no ReLU; stage1 IMax(acc,0) then (>>8,+127); tail out = s8clamp(i16wrap(round_ne((s8(resid)*2^-6 + s8(acc2)*2^-14) * scale))), scale 64 plane0 / 32 plane1 (DXIL select, tz=0)",
+  "tap_validity": "logical tensor = plane rows 1..270, cols 1..480 (row 0 / row 271 / col 481+ are padding); out-of-range taps skipped",
+  "output": "dual 16-ch half-res planes at 12537792 / 14635456 (stride 7712, pixel (ty+1,tx+1)) = pass4_post epilogue deltas",
+  "input": "pass3's dual planes at 8342464 / 10440128"
+ },
+ "result": {
+  "mismatch_bytes_vs_captured_oracle": 1870,
+  "our_output_sha256": "78d5d842b6810def265de13772be43ab5f8adc09af2b0f49c726564a338b25cd",
+  "amd_container_output_sha256": "78d5d842b6810def265de13772be43ab5f8adc09af2b0f49c726564a338b25cd",
+  "offline_numpy_sim_output_sha256": "78d5d842b6810def265de13772be43ab5f8adc09af2b0f49c726564a338b25cd",
+  "quad_convergence": "offline sim == our GPU kernel == AMD container GPU == DXIL literal interpreter, byte-identical over the full 20880256 B arena",
+  "our_dxbc_sha256": "a853256e12d54e3b8c7858e0a28a4603d0c5bb77a43d92008f150351dd981b0f",
+  "amd_dxbc_sha256": "dafa1819bbf9c84d806948c1979836314ed2f109052d1e4142ed8c32269fa934"
+ },
+ "classification_basis": {
+  "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD shader, our shader} -> byte-for-byte over complete defined write set",
+  "same_prestate_comparison": "both legs on captured u11_before_pass8_5105 + t18_before_pass8_5105 + cbv0_5105_slice272, root compute, dispatch 8,270,1; outputs byte-identical",
+  "historical_pix_sample_residual": "1870 bytes vs the captured after-dump, identical on both legs = the established 5105 rematerialization-family residual",
+  "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+ },
+ "decode_notes": [
+  "initial requant mapping from 5099 gave ~10 pct agreement; DXIL constant counts (16x(+63,>>7) stage0, 64x(+127,>>8) stage1 after 64 IMax) pinned the per-stage constants",
+  "interp pack4x8 mode table was inverted (mode1=UClamp, mode2=SClamp per DxilConstants) - fixed in pass4_ir_interp.py",
+  "sim tile index bug (4*g+t vs g*9+t) and pack reshape (16,H,W)->(4,H,W,4) lane-mixing fixed",
+  "edge taps: logical tensor rows 1..270 / cols 1..480 - P0/P1 row 270 carries real pass3 output, not padding; sim <270 bound excluded valid taps causing all edge diffs",
+  "fptosi i16 wraps modulo 2^16 for padding-fed lanes; numpy astype poisons them - explicit wrap in sim",
+  "FMA contraction irrelevant: all tail multiplies are by powers of two (exact)"
+ ],
+ "repro_commands": [
+  "bench/build/Release/fsr4bench.exe micro m411 --root compute --dispatch 8,270,1 --cbv-input D:/fsr/4.1.1_quality/pix_grabs/5105_pass8/cbv0_5105_slice272.bin --init D:/fsr/4.1.1_quality/pix_grabs/5105_pass8/t18_before_pass8_5105.bin --scratch-input D:/fsr/4.1.1_quality/pix_grabs/5105_pass8/u11_before_pass8_5105.bin --reference D:/fsr/4.1.1_quality/pix_grabs/5105_pass8/u11_after_pass8_5105.bin --warmup 0 --iterations 0 --shader bench/shaders/candidates/pass4_411/reimpl_pass4.dxbc"
+ ],
+ "date": "2026-09-05"
+}

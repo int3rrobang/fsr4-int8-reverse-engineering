@@ -1,0 +1,33 @@
+{
+ "ae_kernel": {
+  "source": "bench/shaders/candidates/ae_411/ae.hlsl",
+  "algorithm": "exposure = clamp(0.5/exp(mean(log(lum+1e-4))), 0.25, 4.0), 256-thread single-dispatch groupshared reduction, NaN/Inf-proofed",
+  "blend": null,
+  "bytes_embedded": "bench/provider411/ae_blob.inc",
+  "compile": "dxc ae.hlsl -T cs_6_6 -E main -enable-16bit-types -HV 2021 -O3",
+  "dxbc_sha256": "c5a7b2e887741a773e7a49c610961a04ab6a9c3042cfd9173f0582bed56fb9ba",
+  "exactness": "APPROX (AMD AE-5091 never captured; no oracle). Directionally correct, clamped, poison-proof.",
+  "gate": "runs only when dispatch sets FFX_UPSCALE_ENABLE_AUTO_EXPOSURE, ahead of PRE (AMD order); idle target 1.0; UAV/SRV invariants mirror reproj",
+  "validation": {
+   "ae_black": "4.0 (max clamp, exact)",
+   "ae_fixture": "4.0 == numpy log-average reference 4.0 (dark scene, mean lum 0.056)",
+   "ae_grey": "0.9998 (expect ~1.0; proves math, not saturation)",
+   "device_removed": "0x0 across 5 dispatches (AE + live-depth + jitter paths)"
+  }
+ },
+ "date": "2026-09-06",
+ "declined_with_reason": {
+  "6-12_standalone_decode": "still BLOCKED_HUMAN (needs second-frame capture); composition-validated via chain endpoint",
+  "CAS_sharpening": "not in measured 28-pass graph; accept-ignore stands",
+  "depth_invert_flip_pass": "REJECTED: depth convention is inherited from the CP2077 capture the kernels were validated against (P3 exact with raw depth); a flag-gated flip would break the proven live path. Revisit only for a different engine.",
+  "display_res_MV": "correct to refuse (geometry mismatch)",
+  "reactive_transparency_masks": "ignored by construction (no graph input); cannot inject into fixed kernels"
+ },
+ "dll": {
+  "path": "bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll",
+  "sha256": "2fbf13764a576aa38da2702613898fa23794a8e2b82969e84ed08305c7c8968e",
+  "size": 714752
+ },
+ "live_fire_context": "P4.4 accept-ignore (reactive gate caused 3296/3296 refuses = stale output), P4.5 depth-view crash fix (R32G8X24 declared as R32_FLOAT removed the device), P4.6 AE completes the provider surface behind the AE flag",
+ "milestone": "P4.6 approximate AE"
+}

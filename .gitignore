@@ -1,0 +1,25 @@
+# Ghost LOD files (*.dxbc is source-adjacent staging, never AMD-extracted)
+*.dxbc
+# AMD / game binaries and captures — NEVER commit
+*.dll
+*.pdb
+*.exe
+*.bin
+*.wpix
+*.xls
+inputs/
+extracted/
+fixtures/
+captures/
+results/
+# Python
+__pycache__/
+.venv/
+*.pyc
+# Logs and local notes
+*.log
+# Editor / OS
+.vs/
+.vscode/
+.DS_Store
+Thumbs.db

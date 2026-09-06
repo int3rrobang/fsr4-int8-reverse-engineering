@@ -1,0 +1,377 @@
+{
+ "5097": {
+  "capture": "411_quality_global5097_FFX_FSR4_PASS_3_epilogue",
+  "global_id": 5097,
+  "pix_label": "FFX_FSR4_PASS_3",
+  "role": "pass1_post epilogue (arena zero-fill) after logical pass 1",
+  "shader_source": "our_reimplementation + AMD container cross-leg",
+  "variant": "pass1_post",
+  "implementation": {
+   "hlsl": "bench/shaders/candidates/epi411/pass1_post.hlsl",
+   "amd_container": "analysis/extracted/4.1.1-official/0304_008c4df0_25e5d651fc968bd8.dxbc",
+   "amd_container_sha256": "25e5d651fc968bd8b8f2ab6209754b9d1868cf645268b231ea2953a3d426d1b9",
+   "our_dxbc_sha256": "684e95d26ca90748986f39a155cead115c20d789db209aa2312fcb66841b3453",
+   "dispatch": [
+    94,
+    1,
+    1
+   ],
+   "thread_count_formula_k": 3004,
+   "cbv": "cbv0_5097_slice272.bin sha 850f07bae9a2713a11e832436d16cdcf861c2295bf75e86fbf60e7ec183ca890",
+   "tensorSizes_slot": {
+    "slot": 2,
+    "x": 960,
+    "y": 540
+   }
+  },
+  "result": {
+   "ours_vs_captured_oracle_mismatches": 358,
+   "ours_first_mismatch": null,
+   "ours_output_sha256": "fee92802d7138d62cd479f70b1786bbde4c2f141446756a7d8cdefec40a7ff7c",
+   "amd_vs_captured_oracle_mismatches": 358,
+   "amd_first_mismatch": null,
+   "amd_output_sha256": "fee92802d7138d62cd479f70b1786bbde4c2f141446756a7d8cdefec40a7ff7c",
+   "same_prestate_byte_equal_ours_vs_amd": true
+  },
+  "classification": "EXACT_411",
+  "date": "2026-09-05",
+  "repro_commands": [
+   "<repo>\\bench\\build\\Release\\fsr4bench.exe",
+   "micro",
+   "m411",
+   "--root",
+   "epi",
+   "--dispatch",
+   "94,1,1",
+   "--cbv-input",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture_epi_mid\\cbv0_5097_slice272.bin",
+   "--init",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture\\t18_before_pre_5093.bin",
+   "--scratch-input",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5097_pass3\\u11_before_pass3_5097.bin",
+   "--reference",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5097_pass3\\u11_after_pass3_5097.bin",
+   "--warmup",
+   "0",
+   "--iterations",
+   "0",
+   "--shader",
+   "<repo>\\bench\\shaders\\candidates\\epi411\\pass1_post.dxbc",
+   "--json",
+   "<repo>\\bench\\results\\411_5097_epi_ours.jsonl"
+  ],
+  "residual_analysis": {
+   "before_vs_after_newly_zeroed": 39732,
+   "before_vs_after_newly_nonzero": 7,
+   "before_vs_after_changed_nonzero": 336,
+   "sum_equals_residual": false,
+   "before_equals_after_exact": false
+  },
+  "classification_basis": {
+   "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD 4.1.1 container, our shader} -> byte-for-byte over complete defined write set",
+   "same_prestate_comparison": "our output sha256 fee92802d7138d62cd479f70b1786bbde4c2f141446756a7d8cdefec40a7ff7c == AMD container output sha256 fee92802d7138d62cd479f70b1786bbde4c2f141446756a7d8cdefec40a7ff7c (both on captured u11_before, cbv0 slice272, root epi) -> 0 differing bytes",
+   "historical_pix_sample_residual": "358 bytes vs captured after-dump, identical count and positions on the AMD leg => rematerialization-family positions (4664 model), not implementation differences",
+   "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+  }
+ },
+ "5100": {
+  "capture": "411_quality_global5100_FFX_FSR4_PASS_5_epilogue",
+  "global_id": 5100,
+  "pix_label": "FFX_FSR4_PASS_5",
+  "role": "pass2_post epilogue (arena zero-fill) after logical pass 2",
+  "shader_source": "our_reimplementation + AMD container cross-leg",
+  "variant": "pass2_post",
+  "implementation": {
+   "hlsl": "bench/shaders/candidates/epi411/pass2_post.hlsl",
+   "amd_container": "analysis/extracted/4.1.1-official/0312_0090d6a0_4272bd8b3df3d1c1.dxbc",
+   "amd_container_sha256": "4272bd8b3df3d1c18312960b7aedecd33b3e2515230c6f3c1c8fbf32f95fb28c",
+   "our_dxbc_sha256": "816df43aabc60f3f275d4d065367aabdc973c32264f42aad078261d365ca3ea3",
+   "dispatch": [
+    94,
+    1,
+    1
+   ],
+   "thread_count_formula_k": 3004,
+   "cbv": "cbv0_5100_slice272.bin sha 850f07bae9a2713a11e832436d16cdcf861c2295bf75e86fbf60e7ec183ca890",
+   "tensorSizes_slot": {
+    "slot": 3,
+    "x": 960,
+    "y": 540
+   }
+  },
+  "result": {
+   "ours_vs_captured_oracle_mismatches": 0,
+   "ours_first_mismatch": null,
+   "ours_output_sha256": "d2812dc4885a162690d102371997e4671c83bab9caa14c2f9a23815c177d5c4c",
+   "amd_vs_captured_oracle_mismatches": 0,
+   "amd_first_mismatch": null,
+   "amd_output_sha256": "d2812dc4885a162690d102371997e4671c83bab9caa14c2f9a23815c177d5c4c",
+   "same_prestate_byte_equal_ours_vs_amd": true
+  },
+  "classification": "EXACT_411",
+  "date": "2026-09-05",
+  "repro_commands": [
+   "<repo>\\bench\\build\\Release\\fsr4bench.exe",
+   "micro",
+   "m411",
+   "--root",
+   "epi",
+   "--dispatch",
+   "94,1,1",
+   "--cbv-input",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture_epi_mid\\cbv0_5100_slice272.bin",
+   "--init",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture\\t18_before_pre_5093.bin",
+   "--scratch-input",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5100_pass5\\u11_before_pass5_5100.bin",
+   "--reference",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5100_pass5\\u11_after_pass5_5100.bin",
+   "--warmup",
+   "0",
+   "--iterations",
+   "0",
+   "--shader",
+   "<repo>\\bench\\shaders\\candidates\\epi411\\pass2_post.dxbc",
+   "--json",
+   "<repo>\\bench\\results\\411_5100_epi_ours.jsonl"
+  ],
+  "residual_analysis": {
+   "before_vs_after_newly_zeroed": 0,
+   "before_vs_after_newly_nonzero": 0,
+   "before_vs_after_changed_nonzero": 0,
+   "sum_equals_residual": true,
+   "before_equals_after_exact": true
+  },
+  "classification_basis": {
+   "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD 4.1.1 container, our shader} -> byte-for-byte over complete defined write set",
+   "same_prestate_comparison": "our output sha256 d2812dc4885a162690d102371997e4671c83bab9caa14c2f9a23815c177d5c4c == AMD container output sha256 d2812dc4885a162690d102371997e4671c83bab9caa14c2f9a23815c177d5c4c (both on captured u11_before, cbv0 slice272, root epi) -> 0 differing bytes",
+   "historical_pix_sample_residual": "0 bytes vs captured after-dump, identical count and positions on the AMD leg => rematerialization-family positions (4664 model), not implementation differences",
+   "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+  }
+ },
+ "5103": {
+  "capture": "411_quality_global5103_FFX_FSR4_PASS_7_epilogue",
+  "global_id": 5103,
+  "pix_label": "FFX_FSR4_PASS_7",
+  "role": "pass3_post epilogue (arena zero-fill) after logical pass 3",
+  "shader_source": "our_reimplementation + AMD container cross-leg",
+  "variant": "pass3_post",
+  "implementation": {
+   "hlsl": "bench/shaders/candidates/epi411/pass3_post.hlsl",
+   "amd_container": "analysis/extracted/4.1.1-official/0026_0014bb30_2fb9a90ab5124e4c.dxbc",
+   "amd_container_sha256": "2fb9a90ab5124e4cd61608dd2a805012abd0927b9f78627dc3d312c97cf1227a",
+   "our_dxbc_sha256": "780cafa796fd8699aac6d5dd66841d385b47f7d94e815c3208ff2cbf9013f731",
+   "dispatch": [
+    47,
+    1,
+    1
+   ],
+   "thread_count_formula_k": 1504,
+   "cbv": "cbv0_5103_slice272.bin sha 850f07bae9a2713a11e832436d16cdcf861c2295bf75e86fbf60e7ec183ca890",
+   "tensorSizes_slot": {
+    "slot": 4,
+    "x": 480,
+    "y": 270
+   }
+  },
+  "result": {
+   "ours_vs_captured_oracle_mismatches": 1639,
+   "ours_first_mismatch": null,
+   "ours_output_sha256": "c2df304cb9e84b1fe8fc3450573d440465be853d8b5ee4a7342f3b141acf818b",
+   "amd_vs_captured_oracle_mismatches": 1639,
+   "amd_first_mismatch": null,
+   "amd_output_sha256": "c2df304cb9e84b1fe8fc3450573d440465be853d8b5ee4a7342f3b141acf818b",
+   "same_prestate_byte_equal_ours_vs_amd": true
+  },
+  "classification": "EXACT_411",
+  "date": "2026-09-05",
+  "repro_commands": [
+   "<repo>\\bench\\build\\Release\\fsr4bench.exe",
+   "micro",
+   "m411",
+   "--root",
+   "epi",
+   "--dispatch",
+   "47,1,1",
+   "--cbv-input",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture_epi_mid\\cbv0_5103_slice272.bin",
+   "--init",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture\\t18_before_pre_5093.bin",
+   "--scratch-input",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5103_pass7\\u11_before_pass7_5103.bin",
+   "--reference",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5103_pass7\\u11_after_pass7_5103.bin",
+   "--warmup",
+   "0",
+   "--iterations",
+   "0",
+   "--shader",
+   "<repo>\\bench\\shaders\\candidates\\epi411\\pass3_post.dxbc",
+   "--json",
+   "<repo>\\bench\\results\\411_5103_epi_ours.jsonl"
+  ],
+  "residual_analysis": {
+   "before_vs_after_newly_zeroed": 39331,
+   "before_vs_after_newly_nonzero": 42,
+   "before_vs_after_changed_nonzero": 1548,
+   "sum_equals_residual": false,
+   "before_equals_after_exact": false
+  },
+  "classification_basis": {
+   "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD 4.1.1 container, our shader} -> byte-for-byte over complete defined write set",
+   "same_prestate_comparison": "our output sha256 c2df304cb9e84b1fe8fc3450573d440465be853d8b5ee4a7342f3b141acf818b == AMD container output sha256 c2df304cb9e84b1fe8fc3450573d440465be853d8b5ee4a7342f3b141acf818b (both on captured u11_before, cbv0 slice272, root epi) -> 0 differing bytes",
+   "historical_pix_sample_residual": "1639 bytes vs captured after-dump, identical count and positions on the AMD leg => rematerialization-family positions (4664 model), not implementation differences",
+   "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+  }
+ },
+ "5106": {
+  "capture": "411_quality_global5106_FFX_FSR4_PASS_9_epilogue",
+  "global_id": 5106,
+  "pix_label": "FFX_FSR4_PASS_9",
+  "role": "pass4_post epilogue (arena zero-fill) after logical pass 4",
+  "shader_source": "our_reimplementation + AMD container cross-leg",
+  "variant": "pass4_post",
+  "implementation": {
+   "hlsl": "bench/shaders/candidates/epi411/pass4_post.hlsl",
+   "amd_container": "analysis/extracted/4.1.1-official/0220_0068eeb0_07ab7707e18b6d93.dxbc",
+   "amd_container_sha256": "07ab7707e18b6d93f37b751ab115943fd0a8831bb3f7c41e295ff426cadacd30",
+   "our_dxbc_sha256": "9b8d24891475c9f08cb47e85463202069d276a594889feea39749f9452b9e5af",
+   "dispatch": [
+    47,
+    1,
+    1
+   ],
+   "thread_count_formula_k": 1504,
+   "cbv": "cbv0_5106_slice272.bin sha 850f07bae9a2713a11e832436d16cdcf861c2295bf75e86fbf60e7ec183ca890",
+   "tensorSizes_slot": {
+    "slot": 5,
+    "x": 480,
+    "y": 270
+   }
+  },
+  "result": {
+   "ours_vs_captured_oracle_mismatches": 2734,
+   "ours_first_mismatch": null,
+   "ours_output_sha256": "7ca76323667885f6b96a7a01cef10fde8bc60f290a6037a87d555490ebb963ab",
+   "amd_vs_captured_oracle_mismatches": 2734,
+   "amd_first_mismatch": null,
+   "amd_output_sha256": "7ca76323667885f6b96a7a01cef10fde8bc60f290a6037a87d555490ebb963ab",
+   "same_prestate_byte_equal_ours_vs_amd": true
+  },
+  "classification": "EXACT_411",
+  "date": "2026-09-05",
+  "repro_commands": [
+   "<repo>\\bench\\build\\Release\\fsr4bench.exe",
+   "micro",
+   "m411",
+   "--root",
+   "epi",
+   "--dispatch",
+   "47,1,1",
+   "--cbv-input",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture_epi_mid\\cbv0_5106_slice272.bin",
+   "--init",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture\\t18_before_pre_5093.bin",
+   "--scratch-input",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5106_pass9\\u11_before_pass9_5106.bin",
+   "--reference",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5106_pass9\\u11_after_pass9_5106.bin",
+   "--warmup",
+   "0",
+   "--iterations",
+   "0",
+   "--shader",
+   "<repo>\\bench\\shaders\\candidates\\epi411\\pass4_post.dxbc",
+   "--json",
+   "<repo>\\bench\\results\\411_5106_epi_ours.jsonl"
+  ],
+  "residual_analysis": {
+   "before_vs_after_newly_zeroed": 46706,
+   "before_vs_after_newly_nonzero": 70,
+   "before_vs_after_changed_nonzero": 2583,
+   "sum_equals_residual": false,
+   "before_equals_after_exact": false
+  },
+  "classification_basis": {
+   "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD 4.1.1 container, our shader} -> byte-for-byte over complete defined write set",
+   "same_prestate_comparison": "our output sha256 7ca76323667885f6b96a7a01cef10fde8bc60f290a6037a87d555490ebb963ab == AMD container output sha256 7ca76323667885f6b96a7a01cef10fde8bc60f290a6037a87d555490ebb963ab (both on captured u11_before, cbv0 slice272, root epi) -> 0 differing bytes",
+   "historical_pix_sample_residual": "2734 bytes vs captured after-dump, identical count and positions on the AMD leg => rematerialization-family positions (4664 model), not implementation differences",
+   "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+  }
+ },
+ "5109": {
+  "capture": "411_quality_global5109_FFX_FSR4_PASS_11_epilogue",
+  "global_id": 5109,
+  "pix_label": "FFX_FSR4_PASS_11",
+  "role": "pass5_post epilogue (arena zero-fill) after logical pass 5",
+  "shader_source": "our_reimplementation + AMD container cross-leg",
+  "variant": "pass5_post",
+  "implementation": {
+   "hlsl": "bench/shaders/candidates/epi411/pass5_post.hlsl",
+   "amd_container": "analysis/extracted/4.1.1-official/0085_002fe6a0_b81fd53d8bb52f9f.dxbc",
+   "amd_container_sha256": "b81fd53d8bb52f9fbd3b7d81c486ab04cac46cd3abd12ffd1ba7d0a9849ebd2e",
+   "our_dxbc_sha256": "4de628c5f04445a26be460aa83edfb0b89e0c6c838ab2094a16f1b25d11129f8",
+   "dispatch": [
+    47,
+    1,
+    1
+   ],
+   "thread_count_formula_k": 1504,
+   "cbv": "cbv0_5109_slice272.bin sha 850f07bae9a2713a11e832436d16cdcf861c2295bf75e86fbf60e7ec183ca890",
+   "tensorSizes_slot": {
+    "slot": 6,
+    "x": 480,
+    "y": 270
+   }
+  },
+  "result": {
+   "ours_vs_captured_oracle_mismatches": 4293,
+   "ours_first_mismatch": null,
+   "ours_output_sha256": "0392ddb97d558fd6878e6fc42da42cca125b2553997f6f652f46c59dc9eccbaf",
+   "amd_vs_captured_oracle_mismatches": 4293,
+   "amd_first_mismatch": null,
+   "amd_output_sha256": "0392ddb97d558fd6878e6fc42da42cca125b2553997f6f652f46c59dc9eccbaf",
+   "same_prestate_byte_equal_ours_vs_amd": true
+  },
+  "classification": "EXACT_411",
+  "date": "2026-09-05",
+  "repro_commands": [
+   "<repo>\\bench\\build\\Release\\fsr4bench.exe",
+   "micro",
+   "m411",
+   "--root",
+   "epi",
+   "--dispatch",
+   "47,1,1",
+   "--cbv-input",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture_epi_mid\\cbv0_5109_slice272.bin",
+   "--init",
+   "<repo>\\bench\\inputs\\411_quality_p4\\fixture\\t18_before_pre_5093.bin",
+   "--scratch-input",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5109_pass11\\u11_before_pass11_5109.bin",
+   "--reference",
+   "D:\\fsr\\4.1.1_quality\\pix_grabs\\5109_pass11\\u11_after_pass11_5109.bin",
+   "--warmup",
+   "0",
+   "--iterations",
+   "0",
+   "--shader",
+   "<repo>\\bench\\shaders\\candidates\\epi411\\pass5_post.dxbc",
+   "--json",
+   "<repo>\\bench\\results\\411_5109_epi_ours.jsonl"
+  ],
+  "residual_analysis": {
+   "before_vs_after_newly_zeroed": 119,
+   "before_vs_after_newly_nonzero": 131,
+   "before_vs_after_changed_nonzero": 4043,
+   "sum_equals_residual": true,
+   "before_equals_after_exact": false
+  },
+  "classification_basis": {
+   "rule": "goal taxonomy Task 4: same captured pre-state -> {AMD 4.1.1 container, our shader} -> byte-for-byte over complete defined write set",
+   "same_prestate_comparison": "our output sha256 0392ddb97d558fd6878e6fc42da42cca125b2553997f6f652f46c59dc9eccbaf == AMD container output sha256 0392ddb97d558fd6878e6fc42da42cca125b2553997f6f652f46c59dc9eccbaf (both on captured u11_before, cbv0 slice272, root epi) -> 0 differing bytes",
+   "historical_pix_sample_residual": "4293 bytes vs captured after-dump, identical count and positions on the AMD leg => rematerialization-family positions (4664 model), not implementation differences",
+   "downgrade_refused": "per goal: historical-sample bytes do not downgrade our kernels"
+  }
+ }
+}

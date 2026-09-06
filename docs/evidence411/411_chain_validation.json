@@ -1,0 +1,51 @@
+{
+ "adapter": "NVIDIA GeForce GTX 1650 (explicit EnumAdapters1 pick; OS default is the Vega 8 iGPU, whose FP behavior diverges)",
+ "campaign": "4.1.1 INT8 reimplementation -> FFX-compatible provider DLL (analysis/PROVIDER_411_INTEGRATION.md)",
+ "chain_order": "numeric PASS_1..PASS_25 (manifest lists odds-then-evens; table-order dispatch was a 1.5M-byte bug, fixed by RecordOneMiddlePass)",
+ "checkpoints": [
+  {
+   "compared": 20880256,
+   "mismatches": 0,
+   "name": "PRE u11 vs u11_after_pre_5093",
+   "sha256": "9985a5c622570ed9744643de802be728693a6668f7d143e80eb49ed62d518bff"
+  },
+  {
+   "compared": 16588800,
+   "mismatches": 0,
+   "name": "PRE u3 vs u3_after"
+  },
+  {
+   "compared": 20880256,
+   "mismatches": 0,
+   "name": "POST input u11 (after PASS_25) vs fixture_post/u11_before",
+   "sha256": "1620fe53faec8fbb... (== D: 5132_pass26_post:before)"
+  },
+  {
+   "compared": 16588800,
+   "mismatches": 14320,
+   "name": "POST u1 vs u1_after",
+   "oracle_noise": true
+  },
+  {
+   "compared": 8294400,
+   "mismatches": 793,
+   "name": "POST u2 vs u2_after",
+   "oracle_noise": true
+  },
+  {
+   "compared": 8294400,
+   "mismatches": 72642,
+   "name": "POST u6 vs u6_after",
+   "oracle_noise": true
+  }
+ ],
+ "date": "2026-09-06",
+ "evidence": "fsr411_chain.exe (bench/provider411/chain_validate.cpp) on GTX 1650; harness baselines: PRE EXACT_411_REPLAY 0/0, POST replay residuals 14320/793/72642 (bench/results/411_5132_post_replay.json)",
+ "fixes_this_session": [
+  "immediate-list lifecycle (Close/Reset/allocator discipline + immOpen_ tracking; buffer COMMON-state tracking)",
+  "PRE root 26176: 4-param -> harness-verbatim 3-param v1.1 DATA_STATIC (b0 unbound=zero)",
+  "adapter: nullptr default (Vega iGPU) -> explicit GTX 1650 pick",
+  "middle dispatch order: manifest table order -> numeric frame order"
+ ],
+ "milestone": "P3 chain validation COMPLETE"
+}
