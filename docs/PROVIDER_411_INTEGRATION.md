@@ -126,13 +126,22 @@ deltas measured in this campaign are host-side portable:
 
 ## Known gaps / risks
 
-- AE 5091 (SPD autoexposure) not yet ingested; likely a 4.0.2-family framework
-  container (verify by hash overlap).
+- AE 5091 now has a recovered official container (`ebd1c205…`, 14,952 B),
+  byte-identical to the generated SDK SPD AE shader. Standalone captured replay
+  produces exact exposure/atomic outputs, with one intermediate-mip byte
+  differing by 7 float32 ULPs (stable over three repeats). Full-pass exactness
+  remains unproven; the provider still uses its approximate AE when requested.
+  See `bench/results/411_ae_replay_summary.json` and master §28.7.
 - Logical passes 6..12 semantics undecoded (containers available; no capture
   oracle). Geometry + ReBind structure suggest the same ConvNextBlock family
   at smaller scales plus the pass-12 tail.
 - Dispatch-time values (tensorSizes CBV) are derived from render resolution —
   the manifest pins the Quality-960x540 instance; other presets/resolutions
   need the same transaction capture or selector-source derivation.
+  P4.8 (2026-09-07, `bench/results/411_p48_multires.json`): the PRE/POST
+  resolution header fields are now derived per dispatch (decoded from
+  cbv1.bin); the tensor working class (960x540) and middle dispatches stay
+  fixed. Balanced 1129x635 executes; Performance/UltraPerformance share the
+  path but are not yet executed.
 - t18 runtime composition: which host writes which t18 slice per frame is only
   partially observed (initializer copies retained in the corpus).

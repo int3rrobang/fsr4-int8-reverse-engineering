@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "date": "2026-09-07",
+  "classification": "USER_REPORTED_VISUAL_SMOKE_PASS",
+  "application": "Cyberpunk 2077",
+  "path": "OptiScaler FSR 3.x/4.x integration",
+  "provider_label": "FSR 4.1.1-int8-reimpl-tu117",
+  "user_report": "User reports the result looks great visually after installing the current provider DLL.",
+  "observations": [
+    "Rendered scene is visible and coherent.",
+    "Vehicle, road, buildings, lighting and HUD are present in the supplied screenshot.",
+    "The previously reported severe ghosting is not apparent in the supplied still image."
+  ],
+  "ui_note": "The supplied OptiScaler panel displays FSR4 Preset as Failed to hook; this is recorded as an integration-status note, not interpreted as a rendering failure.",
+  "evidence": {
+    "kind": "user_supplied_screenshots_and_report",
+    "archived_screenshot_path": null,
+    "quantitative_frame_comparison": false,
+    "temporal_motion_test": false,
+    "fresh_dispatch_log": false,
+    "official_ab_comparison": false
+  },
+  "scope": "Visual smoke confirmation only; does not establish measured performance, temporal correctness, strict pixel identity, or OptiScaler-free operation.",
+  "artifact_under_test": {
+    "path": "bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll",
+    "sha256": "c4750438ec9e667c91c1897027da47f7cb30a29ab62f71c3672c7b0db0c4f2ce",
+    "size_bytes": 869888
+  }
+}

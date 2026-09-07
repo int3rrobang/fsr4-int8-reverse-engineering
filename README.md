@@ -14,17 +14,23 @@ can read, use, or contribute to exactly one of them.
 This is an **independent research project**. Not affiliated with, endorsed
 by, or supported by AMD, NVIDIA, or CD PROJEKT RED.
 
-## Status: research preview, not a working upscaler
+## Status: research preview with a user-reported clean live run
 
 - The eleven `reimpl411` kernels are byte-exact against AMD's containers
   **in offline replay** (same pre-state → identical bytes; see
   `docs/evidence411/`).
-- The assembled end-to-end chain does **not** currently produce correct live
-  output: in-game testing shows severe temporal ghosting (master §28.5).
-  Root cause is open — a jitter/motion-vector convention bisect is underway.
-- Do not ship this, install it into games, or present it as an FSR
-  replacement. If you assemble a DLL from these kernels today, expect a
-  broken image until the live-chain issue is resolved.
+- The assembled end-to-end chain now has a **user-reported visually-clean
+  live run**: Quality, Balanced, and Performance all render without the
+  earlier severe ghosting or the off-contract corruption (master §§28.5–28.8,
+  `docs/evidence411/411_p48_multires.json`). The fix was host-side —
+  a resolution-parametric dispatch contract derived from the AMD sample's
+  semantics plus a decode of the captured constant-buffer header — not new
+  kernels. This is a visual smoke report from one machine, not a pixel-level
+  proof against AMD's output and not a performance measurement.
+- Still do not ship this, install it into games, or present it as an FSR
+  replacement. What you can build from these kernels is research-grade:
+  exact offline, visually clean live in one user's testing, with open items
+  (passes 6–12 uncaptured, official A/B unconverged) tracked in the docs.
 
 ## Track 2: the automatic optimization loop (30-second version)
 

@@ -1,0 +1,30 @@
+{
+  "date": "2026-09-07",
+  "scope": "Fresh single capture-seeded frame, correctness only; no performance claims",
+  "exit_code": 0,
+  "gpu_serialized": true,
+  "device_removed_hresult": 0,
+  "comparisons": [
+    {
+      "stage": 0,
+      "actual": "bench\\oracle_stage\\stage_verified\\stage0_f0.bin",
+      "reference": "bench/inputs/411_quality_p4/fixture/u11_after_pre_5093.bin",
+      "bytes": 20880256,
+      "byte_mismatches": 0,
+      "sha256": "9985a5c622570ed9744643de802be728693a6668f7d143e80eb49ed62d518bff"
+    },
+    {
+      "stage": 1,
+      "actual": "bench\\oracle_stage\\stage_verified\\stage1_f0.bin",
+      "reference": "bench/inputs/411_quality_p4/fixture_post/u11_before.bin",
+      "bytes": 20880256,
+      "byte_mismatches": 0,
+      "sha256": "1620fe53faec8fbb63d25e1f8ddecc2508378c5113acc0c0e12f73e0c402336f"
+    }
+  ],
+  "log": "bench/results/411_oracle_stage_verified.log",
+  "limitations": [
+    "Does not establish multi-frame official A/B convergence or resolve Cyberpunk ghosting",
+    "POST output equality was not checked by this run"
+  ]
+}

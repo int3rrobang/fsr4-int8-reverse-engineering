@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "date": "2026-09-07",
+  "classification": "EXPOSURE_EXACT_INTERMEDIATE_RESIDUAL",
+  "full_pass_byte_exact": false,
+  "shader_sha256": "ebd1c205f6480548b3a039abd3c63b909ff61b2e51d96ccc5068eca11817105d",
+  "contract": "bench/results/411_ae_contract.json",
+  "command": [
+    "bench/provider411/build/Release/ae411_replay.exe",
+    "bench/inputs/411_quality_p4/fixture_ae/ae_5091_exact.dxbc",
+    "D:\\fsr\\4.1.1_quality\\pix_grabs\\5091_ae",
+    "0",
+    "20",
+    "12",
+    "bench/results/411_ae_replay.json"
+  ],
+  "gpu_serialized": true,
+  "timing_collected": false,
+  "exit_code": 1,
+  "comparisons": [
+    {
+      "slot": "u0",
+      "bytes": 4,
+      "byte_mismatches": 0,
+      "actual_file": "bench/results/411_ae_replay.json.u0.bin",
+      "actual_sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+      "reference_payload_sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+    },
+    {
+      "slot": "u1",
+      "bytes": 14400,
+      "byte_mismatches": 1,
+      "actual_file": "bench/results/411_ae_replay.json.u1.bin",
+      "actual_sha256": "0adbbb12cca8e12b4e272b20d7a2e73cdfecf275b8a7f6d9706155186114e73b",
+      "reference_payload_sha256": "227f9c589f9d01ad5134cfb0b934bfe4cbab55f65682096dfb3a57cc3cd6f573"
+    },
+    {
+      "slot": "u2",
+      "bytes": 8,
+      "byte_mismatches": 0,
+      "actual_file": "bench/results/411_ae_replay.json.u2.bin",
+      "actual_sha256": "506d02fcd4353e99345d27952be125528689900e83b938d542b345d352b887ea",
+      "reference_payload_sha256": "506d02fcd4353e99345d27952be125528689900e83b938d542b345d352b887ea"
+    }
+  ],
+  "repeatability": {
+    "fresh_process_runs": 3,
+    "records": [
+      "bench/results/411_ae_replay_repeat0.json",
+      "bench/results/411_ae_replay_repeat1.json",
+      "bench/results/411_ae_replay_repeat2.json"
+    ],
+    "all_output_hashes_stable": true
+  },
+  "mip_residual": {
+    "byte_offset": 1648,
+    "xy": [
+      12,
+      5
+    ],
+    "actual_float32": -1.3350136280059814,
+    "reference_float32": -1.3350127935409546,
+    "actual_u32_hex": "bfaae1ba",
+    "reference_u32_hex": "bfaae1b3",
+    "ulp_difference": 7,
+    "absolute_difference": 8.344650268554688e-07,
+    "high_precision_captured_input_tile_mean": -1.3350137674227014,
+    "interpretation": "Stable residual on the exact official shader. CPU mean is diagnostic only (different reduction/transcendental implementation), not an exactness oracle. Cause is unproven; do not relabel as capture noise or waive the mismatch."
+  },
+  "exposure_actual_float32": [
+    1.1948975324630737,
+    1.1970983743667603
+  ],
+  "verification": {
+    "release_build": "PASS",
+    "dds_one_row_dx10_import": "PASS: DDS Texture1D payload imported as one-row 2D per shader binding",
+    "misaligned_cbv_offset": "PASS: nonzero exit and no GPU dispatch",
+    "strict_mismatch_gate": "PASS: nonzero exit retained for single-byte residual"
+  },
+  "provider_integration": "UNCHANGED: approximate AE still installed in provider; standalone replay only",
+  "remaining_prerequisite": "An independently rematerialized coherent capture or in-PIX comparison of AE input/mip output is needed to distinguish historical capture discrepancy from execution-context floating-point differences before full-pass exactness can be claimed."
+}

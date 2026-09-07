@@ -1,0 +1,59 @@
+{
+ "schema_version": 1,
+ "date": "2026-09-07",
+ "classification": "USER_REPORTED_QUALITY_ONLY",
+ "application": "Cyberpunk 2077",
+ "provider_label": "FSR 4.1.1-int8-reimpl-tu117",
+ "reports": {
+  "quality": {
+   "status": "visually_good",
+   "artifacts": "not reported in supplied update"
+  },
+  "balanced": {
+   "status": "same_artifacts_as_prior_runs",
+   "image_description": "severe bright/black corruption with sparse surviving HUD/UI regions"
+  },
+  "performance": {
+   "status": "same_artifacts_as_prior_runs",
+   "image_description": "same class of severe corruption as Balanced"
+  }
+ },
+ "evidence": {
+  "kind": "user_supplied_screenshot_and_report_plus_local_dispatch_log",
+  "archived_screenshot_path": null,
+  "quantitative_comparison": false,
+  "dispatch_log_attached": true,
+  "dispatch_log": "%TEMP%/fsr411_dispatch.log",
+  "balanced_log_entry": {
+   "render": [
+    1129,
+    635
+   ],
+   "upscale": [
+    1920,
+    1080
+   ],
+   "color_format": "f16",
+   "depth_format": "f28",
+   "motion_vectors_format": "f18",
+   "output_format": "f16",
+   "provider_action": "refused_before_graph_recording",
+   "reason": "shape is not the measured Quality contract (1280x720 -> 1920x1080)"
+  }
+ },
+ "interpretation": {
+  "validated_contract": "Quality only: 1280x720 render to 1920x1080 output",
+  "balanced_performance_contract": "outside measured fixed-resolution provider contract",
+  "clean_refusal_confirmed": false,
+  "possible_failure_modes": [
+   "provider refusal leaves stale or partially written output",
+   "off-contract dimensions enter fixed-resolution bindings or constants",
+   "OptiScaler preset/selection hook uses an incompatible dispatch path"
+  ]
+ },
+ "artifact_under_test": {
+  "path": "bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll",
+  "sha256": "c4750438ec9e667c91c1897027da47f7cb30a29ab62f71c3672c7b0db0c4f2ce",
+  "size_bytes": 869888
+ }
+}
