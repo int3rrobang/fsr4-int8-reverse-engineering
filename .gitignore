@@ -23,3 +23,5 @@ __pycache__/
 .vscode/
 .DS_Store
 Thumbs.db
+# Local CMake build trees (see bench/provider411, bench/)
+build/

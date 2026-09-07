@@ -1,0 +1,22 @@
+{
+ "schema": "411_public_dll_build_v1",
+ "date": "2026-09-08",
+ "classification": "MEASURED",
+ "artifact_under_test": {
+  "path": "bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll (public-tree build, local only)",
+  "sha256": "7f6f5c000848b8e9feb51772802f6b540dc46247f55b6302cb05154eebd34378",
+  "size_bytes": 870912,
+  "toolchain": "Visual Studio 18 2026 (MSVC), Ninja NOT used; MinGW explicitly refused (libgcc/libstdc++ deps)"
+ },
+ "inputs": {
+  "kernels": "11x public bench/shaders/reimpl411/*.hlsl, dxc cs_6_6/HV2021/O3, byte-identical to validated blobs 11/11",
+  "containers": "16x carved from official DLL by SHA-256 (all pins hit, sizes match embedded)",
+  "t18": "carved by content hash a54e55ff..., 131072 B, byte-identical",
+  "tensor_slice": "synthesized 17x(w,h,0,0), byte-identical to measured 272 B",
+  "cbv_templates": "zero-filled 35584/24576 B (all shader-read bytes patched per-frame)",
+  "ae": "compiled from public ae.hlsl (5168 B; private 5176 B blob is stale, same source)"
+ },
+ "smoke": "ffx411_smoke PASS (5 exports @1-5, GET_VERSIONS=1, ratio=1.5, unknown query refused)",
+ "dispatch": "private ffx411_dispatch_test vs public DLL: PASS (create, 28 PSOs, off-contract refuse, 2 dispatches, 3 AE dispatches, no device removal, output 8294400/8294400 nonzero, destroy)",
+ "scope": "correctness-only runs, no timing claims; game/OpsScaler-free operation unchanged"
+}

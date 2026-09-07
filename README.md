@@ -91,6 +91,12 @@ kernels carrying AMD's notice. See `bench/shaders/reimpl411/README.md` and
   autoexposure kernel (approximate, research-grade).
 - `bench/shaders/reimpl411/` — eleven byte-exact 4.1.1 kernels + dispatch
   manifest (see its README for provenance, evidence, and build commands).
+- `bench/provider411/` — FFX-compatible provider host code + a
+  bring-your-own-DLL build: supply the official 4.1.1 DLL, and
+  `bench/tools/build_411_dll.py` carves the 16 non-reimplemented containers
+  + t18 out of it (hash-verified), compiles our kernels, synthesizes the
+  constant buffers, and links a working DLL locally. See its README.
+  No AMD bytes vendored; the built DLL stays on your machine.
 - `docs/evidence411/` — per-kernel validation records (oracle SHAs,
   cross-leg hashes, chain checks).
 - `bench/tools/correctness_taxonomy.py` — shared correctness classifier used
@@ -124,6 +130,9 @@ kernels carrying AMD's notice. See `bench/shaders/reimpl411/README.md` and
 - Windows 10/11, Visual Studio Build Tools (MSVC v143+), Windows SDK, DXC
 - Your own checkout of FidelityFX-SDK (the `tools/Build-FSR4Int8Provider.ps1`
   flow expects it; nothing from it is vendored here)
+- Your own official 4.1.1 provider DLL — only for the
+  `bench/provider411` DLL build, which carves its non-reimplemented
+  containers out of it at build time (hash-verified, never vendored)
 - A Turing-class (or newer) NVIDIA GPU for the timing work; the static
   analysis runs anywhere Python 3 runs
 - Optionally: your own PIX captures + a test game for the
@@ -153,6 +162,9 @@ python analysis/verify_outputs.py --help
 # 6. Compile a reimplemented 4.1.1 kernel (no proprietary input needed):
 #      dxc bench/shaders/reimpl411/reimpl_pass1.hlsl -T cs_6_6 -E reimpl_pass1 -HV 2021 -O3 -Fo reimpl_pass1.dxbc
 #    (neural passes use -E reimpl_passN; the six passN_post epilogues use -E main)
+# 7. (Needs your official 4.1.1 DLL + SDK checkout) Build a working provider DLL:
+#      python bench/tools/build_411_dll.py --dll <official amd_fidelityfx_upscaler_dx12.dll> --ffx-sdk-root <SDK> --smoke
+#    (see bench/provider411/README.md for what comes from where; output is local-only)
 ```
 
 ## Contributing / red lines
