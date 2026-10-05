@@ -1,0 +1,39 @@
+{
+ "capture": "synthetic_2160_deterministic_prng",
+ "global_id_1080_analogue": 5096,
+ "pix_label": "FFX_FSR4_PASS_2",
+ "role": "logical compute pass 1 (ConvNextBlock family) at 2160 class",
+ "model_family": 411,
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation_2160",
+ "prestate": "bench/inputs/2160_synth/pass1_2160_u11_pre.bin (83232256 B, numpy default_rng seed 41121601; t18 = 1080-capture bytes, class-invariant; cbv = captured ladder x2 where applicable)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass1_411/reimpl_pass1_2160.hlsl",
+  "compiled": "dxc -T cs_6_6 -E reimpl_pass1_2160, 25568 B DXBC",
+  "dispatch": [
+   30,
+   1080,
+   1
+  ],
+  "root": "compute",
+  "container_decoded": "bb2d3f210a38e89d9de77fece4abb49d9ed30e0c7549b04e3747571926ae58bd (38512 B, analysis/extracted/4.1.1-official/0273_007de1d0_bb2d3f210a38e89d.dxbc)",
+  "geometry_2160": "guards 1919/1079, full-res stride 30752, read base 0, write base 33273664"
+ },
+ "result": {
+  "mismatches": 0,
+  "compared_bytes": 83232256,
+  "comparison_scope": "full 2160 scratch resource, ours-2160 vs AMD-2160-container on identical prestate",
+  "our_output_sha256": "ae8491659a0147e504668ba2b393dc2c3474982c8687da9f992d1f71491d03b3",
+  "amd_container_output_sha256": "ae8491659a0147e504668ba2b393dc2c3474982c8687da9f992d1f71491d03b3",
+  "our_dxbc_sha256": "24aebd6b6c08c8ef47efc679767eb65f98f7c804484b07dd18679d768605d07b",
+  "amd_dxbc_sha256": "bb2d3f210a38e89d9de77fece4abb49d9ed30e0c7549b04e3747571926ae58bd"
+ },
+ "repro_commands": [
+  "python bench/tools/gen_2160_prestates_A.py  # seed 41121601",
+  "bench/build/Release/fsr4bench.exe micro m411 --shader <repo>/bench\\shaders\\candidates\\pass1_411\\reimpl_pass1_2160.dxbc --root compute --dispatch 30,1080,1 --scratch-size 83232256 --init bench/inputs/2160_synth/pass1_2160_t18.bin --scratch-input bench/inputs/2160_synth/pass1_2160_u11_pre.bin --cbv-input bench/inputs/2160_synth/pass1_2160_cbv_slice272.bin --warmup 0 --iterations 0 --save-output <out> --json <out.jsonl>"
+ ],
+ "timing": "not measured (correctness-only run, warmup 0 iterations 0)",
+ "date": "2026-09-08"
+}

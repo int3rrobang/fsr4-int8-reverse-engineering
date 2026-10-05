@@ -1,0 +1,59 @@
+{
+  "capture": "synthetic_2160 (no captures exist at this class)",
+  "classification": "EXACT_411",
+  "classification_basis": {
+    "rule": "goal taxonomy Task 4 adapted: same synthetic pre-state -> {AMD 2160 container, our shader} -> byte-for-byte over the full 83232256 B scratch arena",
+    "same_prestate_comparison": "both legs on synthetic prestate_seed4112160.bin (numpy default_rng(4112160), sha d7d4447e...) + t18 static a54e552ff69a + doubled cbv slice272, root compute, dispatch 15,540,1; outputs byte-identical (0 residual); numpy sim agrees (triple convergence)"
+  },
+  "container_sha256": "87c71ef38d429551d35fce45857120f6e82aef330ee0f4f2bd3b35cf793c7b77",
+  "contract": {
+    "dispatch": [
+      15,
+      540,
+      1
+    ],
+    "entry": "fsr4_model_v07_fp8_no_scale_pass10",
+    "numthreads": [
+      64,
+      1,
+      1
+    ],
+    "scratch_size": 83232256,
+    "root": "compute (26039: UAV12+SRV19+root CBV b0 slice272)"
+  },
+  "correctness_class": "EXACT_411",
+  "date": "2026-09-08",
+  "decoded_2x_law": {
+    "method": "dxc -dumpbin diff of AMD 2160 container 87c71ef38d429551 vs AMD 1080 container 2af2aa7db70216c7 (same entry, 7884 DXIL lines each): ONLY geometry immediates differ (76 diff lines: entry guard 479/269->959/539; input stride 7712->15392; input base 14659648->58349248; passthrough 16757312->66691712; output pitch 2097664->8342464; output bases 8342464->33273664). Weights (DXIL literals), t18 biases, stage constants, requant, tail float scales identical.",
+    "dispatch": "ceil(960/64)=15 x 540 (entry guard 959/539, numthreads 64)"
+  },
+  "global_id": 5123,
+  "implementation": {
+    "compiled": "dxc -T cs_6_6 -E reimpl_pass10_2160 -O3 -HV 2021 -enable-16bit-types (same flags as 1080; entry renamed)",
+    "hlsl": "bench/shaders/candidates/pass10_411/reimpl_pass10_2160.hlsl",
+    "sim": "bench/tools/pass10_2160_sim.py (1080 sim geometry x2: ROW 15392/542 rows, PC/PP 58349248/66691712, Q0/Q1 33273664/41616128, 960x540; same pass10_weights.json literals)",
+    "weights": "bench/inputs/411_quality_p4/disasm/pass10_weights.json (container literals identical across classes, proven by zero store/phi/float diffs)"
+  },
+  "our_dxbc_sha256": "28a7b2e061236cff3e9f85b87b06c117092dc09f821506239ad57201307557e7",
+  "pix_label": "FFX_FSR4_PASS_20",
+  "repro_commands": [
+    "python bench/tools/pass10_2160_sim.py --before bench/inputs/411_2160/prestate_seed4112160.bin --after bench/inputs/411_2160/amd10_out.bin --t18 D:/fsr_dumps/411_quality/after_resource_26067_4c77b1307797a135.bin",
+    "python bench/tools/run_2160_leg.py amd10 analysis/tmp_411int8_full/extracted/411int8/0203_0061e090_87c71ef38d429551.dxbc compute 15,540,1 bench/inputs/411_2160/amd10_out.bin",
+    "python bench/tools/run_2160_leg.py our10 bench/shaders/candidates/pass10_411/reimpl_pass10_2160.dxbc compute 15,540,1 bench/inputs/411_2160/our10_out.bin --reference bench/inputs/411_2160/amd10_out.bin"
+  ],
+  "result": {
+    "amd_container_output_sha256": "aecf0b5ac3f844cb24d8a330c9e53c70fb56315bf9e5e09ad10285094cbc75e9",
+    "compared_bytes": 83232256,
+    "comparison_scope": "full 2160 scratch resource",
+    "mismatch_bytes_ours_vs_amd": 0,
+    "mismatch_bytes_sim_vs_amd": 0,
+    "our_output_sha256": "aecf0b5ac3f844cb24d8a330c9e53c70fb56315bf9e5e09ad10285094cbc75e9",
+    "sim_output_sha256": "aecf0b5ac3f844cb24d8a330c9e53c70fb56315bf9e5e09ad10285094cbc75e9",
+    "triple_convergence": "offline sim == our GPU kernel == AMD container GPU, byte-identical over the full 83232256 B arena"
+  },
+  "role": "logical compute pass 10 (FasterNetBlock numFeatures=32) at 2160 class",
+  "semantic_target": 411,
+  "shader_source": "our_reimplementation",
+  "container_path": "analysis/tmp_411int8_full/extracted/411int8/0203_0061e090_87c71ef38d429551.dxbc",
+  "container_size": 67836
+}

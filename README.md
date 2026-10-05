@@ -93,6 +93,11 @@ kernels carrying AMD's notice. See `bench/shaders/reimpl411/README.md` and
 - `bench/shaders/reimpl411/` — 28 byte-exact 4.1.1 kernels (full homegrown
   chain: PRE + 12 neurals + 13 epilogues + POST) + dispatch manifest (see
   its README for provenance, evidence, and build commands).
+  `bench/shaders/reimpl2160/` + `bench/shaders/reimpl4320/` carry the same
+  27-pass chain at the 2160 class (3840x2160 output) and 4320 class
+  (7680x4320 output), each with its own manifest + `docs/evidence411/2160/`
+  + `docs/evidence411/4320/` records (all 0-mismatch; 2160/4320 oracles are
+  synthetic same-prestate AMD-container legs — no captures exist above 1080).
 - `bench/provider411/` — FFX-compatible provider host code (drives the 28
   homegrown kernels) + a bring-your-own-DLL build: supply the official
   4.1.1 DLL, and `bench/tools/build_411_dll.py` carves only the t18

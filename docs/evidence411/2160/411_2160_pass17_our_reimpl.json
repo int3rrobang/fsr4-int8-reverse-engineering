@@ -1,0 +1,59 @@
+{
+  "capture": "synthetic_2160 (no captures exist at this class)",
+  "classification": "EXACT_411",
+  "classification_basis": {
+    "rule": "goal taxonomy Task 4 adapted: same synthetic pre-state -> {AMD 2160 container, our shader} -> byte-for-byte over the full 83232256 B scratch arena",
+    "same_prestate_comparison": "both legs on synthetic prestate_seed4112160.bin + t18 static + doubled cbv slice272 (slot9=(480,270)), root epi, dispatch 47,1,1; outputs byte-identical"
+  },
+  "container_path": "analysis/tmp_411int8_full/extracted/411int8/0271_007d8260_22194f2fa691cb48.dxbc",
+  "container_sha256": "22194f2fa691cb48decb2a049e404cc872ef58db0279c2131476592e363c791f",
+  "contract": {
+    "dispatch": [
+      47,
+      1,
+      1
+    ],
+    "entry": "fsr4_model_v07_fp8_no_scale_pass8_post",
+    "numthreads": [
+      32,
+      1,
+      1
+    ],
+    "scratch_size": 83232256,
+    "root": "epi (26033: UAV12 + root CBV b0)",
+    "cbv_slot": {
+      "slot": 9,
+      "x": 480,
+      "y": 270
+    }
+  },
+  "correctness_class": "EXACT_411",
+  "date": "2026-09-08",
+  "decoded_2x_law": {
+    "method": "dxc -dumpbin diff vs AMD 1080 container (same entry): ONLY subA/subB/base/deltas differ (sub 241/136 1080 -> 481/271; base 3856->7712; deltas -> [49958592, 52056256, 54153920, 56251584]). Zero-fill region 530464 B -> 2097664 B (~4x area).",
+    "thread_count_k": 1504,
+    "zero_fill_region_bytes": 2097664,
+    "zero_fill_region_bytes_1080": 530464
+  },
+  "implementation": {
+    "compiled": "dxc -T cs_6_6 -E main -O3 -HV 2021 -enable-16bit-types",
+    "hlsl": "bench/shaders/candidates/epi411/pass8_post_2160.hlsl",
+    "note": "slot index unchanged; slot values from doubled CBV at runtime"
+  },
+  "our_dxbc_sha256": "b4e93b781f41ff5d1f185a48a8cdf3ac5c4e8ba1b15e26caf373d96accfb80b4",
+  "pix_label": "FFX_FSR4_PASS_17",
+  "repro_commands": [
+    "python bench/tools/run_2160_leg.py amdpass8_post <repo>/analysis\\tmp_411int8_full\\extracted\\411int8\\0271_007d8260_22194f2fa691cb48.dxbc epi 47,1,1 <repo>/bench\\inputs\\411_2160\\amd_epipass8_post_out.bin",
+    "python bench/tools/run_2160_leg.py ourpass8_post <repo>/bench\\shaders\\candidates\\epi411\\pass8_post_2160.dxbc epi 47,1,1 <repo>/bench\\inputs\\411_2160\\our_epipass8_post_out.bin --reference <repo>/bench\\inputs\\411_2160\\amd_epipass8_post_out.bin"
+  ],
+  "result": {
+    "amd_container_output_sha256": "83efda4ead4a11d91c0878907e7a543eb4b4c08fee7eb7cec900834a82d96f2b",
+    "compared_bytes": 83232256,
+    "comparison_scope": "full 2160 scratch resource",
+    "mismatch_bytes_ours_vs_amd": 0,
+    "our_output_sha256": "83efda4ead4a11d91c0878907e7a543eb4b4c08fee7eb7cec900834a82d96f2b"
+  },
+  "role": "pass8_post (arena zero-fill) at 2160 class",
+  "semantic_target": 411,
+  "shader_source": "our_reimplementation"
+}

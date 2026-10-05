@@ -23,12 +23,15 @@ DLL at build time and SHA-256-verified against the manifest pins.
 
 - CAS colorspace variants (`cas_variants.{h,cpp}`): generated with embedded
   DXBC — not staged. Needs a clean-room regen from your compiled CAS blobs.
-- UP tables (`up_shader_blobs.*`, 2160/4320-class rows): same — generated
-  with embedded DXBC, not staged. Needs a build-time regen pass extending
-  `build_411_dll.py` past the single-class model.
-- 2160/4320 classes: the staged host resolves them (multi-class tables,
-  `Drs2160Dispatch`/`UpDerivedDispatch`); the staged build script only emits
-  the single-class gen dir. Extending codegen is the remaining step.
+- UP tables (`up_shader_blobs.*`): same — generated with embedded DXBC, not
+  staged. Needs a build-time regen pass.
+- 2160/4320 classes: kernels + manifests + evidence are staged
+  (`bench/shaders/reimpl2160/`, `bench/shaders/reimpl4320/`,
+  `docs/evidence411/2160/`, `docs/evidence411/4320/`); `build_411_dll.py`
+  accepts `--manifest` for any class (`--manifest
+  bench/shaders/reimpl2160/manifest_411_2160.json`, etc.). Multi-class
+  single-DLL codegen (one gen dir covering all three tables) is the
+  remaining step.
 
 Why zero-filled constant buffers are exact: the published cbuffer
 forensics (`docs/evidence411/411_p47_cbv_footprint.json`) show PRE reads

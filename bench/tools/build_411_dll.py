@@ -153,16 +153,22 @@ def main():
     POST_ENTRY = "fsr4_model_v07_fp8_no_scale_postpass"
     REIMPL_DIR = PUBLIC_ROOT / "bench/shaders/reimpl411"
 
-    def compile_spec(stem):
-        if stem == "pre_rev_411":
-            inc = ["-I", str(REIMPL_DIR)]
+    def compile_spec(stem, src):
+        # 2160/4320 PRE/POST share the Quality include set (flat headers in
+        # reimpl411/); their per-class geometry comes from FFX_MLSR_RESOLUTION.
+        if stem.startswith("pre_rev_411"):
+            cls = "2160" if stem.endswith("_2160") else "4320" if stem.endswith("_4320") else "1080"
+            res = {"1080": "0", "2160": "1", "4320": "2"}[cls]
+            defines = [d for d in PRE_DEFINES if not d.startswith("-DFFX_MLSR_RESOLUTION=")]
+            defines.append(f"-DFFX_MLSR_RESOLUTION={res}")
+            inc = ["-I", str(REIMPL_DIR), "-I", str(src.parent)]
             if ffx_sdk:
                 inc += ["-I", str(Path(ffx_sdk) / "Kits/FidelityFX/upscalers/fsr4/dx12")]
             return (["-T", "cs_6_6", "-E", PRE_ENTRY, "-enable-16bit-types",
-                     "-HV", "2021", "-O3"] + PRE_DEFINES + inc)
-        if stem == "post_rev_411":
+                     "-HV", "2021", "-O3"] + defines + inc)
+        if stem.startswith("post_rev_411"):
             return (["-T", "cs_6_6", "-E", POST_ENTRY, "-enable-16bit-types",
-                     "-HV", "2021", "-O3", "-I", str(REIMPL_DIR)])
+                     "-HV", "2021", "-O3", "-I", str(REIMPL_DIR), "-I", str(src.parent)])
         if stem.startswith("pass"):
             return ["-T", "cs_6_6", "-E", "main", "-HV", "2021", "-O3"]
         return ["-T", "cs_6_6", "-E", stem, "-HV", "2021", "-O3"]
@@ -179,7 +185,7 @@ def main():
             sys.exit(2)
         stem = src.stem
         out = dxbc_dir / f"{stem}.dxbc"
-        run([dxc, str(src)] + compile_spec(stem) + ["-Fo", str(out)])
+        run([dxc, str(src)] + compile_spec(stem, src) + ["-Fo", str(out)])
         compiled[p["pix_pass"]] = out.read_bytes()
         print(f"  {p['pix_pass']}: {src.name} ({len(compiled[p['pix_pass']])} B)")
     ae_out = dxbc_dir / "ae.dxbc"

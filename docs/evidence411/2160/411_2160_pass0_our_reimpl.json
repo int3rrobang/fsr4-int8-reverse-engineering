@@ -1,0 +1,87 @@
+{
+ "amd_leg": {
+  "exit_code": 2,
+  "expected": "no --reference on oracle leg => APPROX_411_REPLAY, outputs still saved",
+  "output_sha256": {
+   "u11": "9ea3c7190c653c9c7af238aefa9ef7ab213a10480f5a44b72156f0f874918810",
+   "u3": "b97b3c3d17a345f6f2c566c08a1659ceef047f01219d64dfb2e0ef3b486d7ddd"
+  },
+  "outputs": "D:/fsr_2160B/pre2160_amd2.u11 (83232256 B) + D:/fsr_2160B/pre2160_amd2.u3 (66355200 B)"
+ },
+ "capture": "synthetic-2160 (no captures exist at this class; deterministic PRNG payloads, seeds in bench/tools/gen_2160_prepost_inputs.py, base 4112160)",
+ "classification": "EXACT_411",
+ "classification_basis": {
+  "harness_verdict": "EXACT_411_REPLAY, u11_mismatches=0, u3_mismatches=0, rc=0 on our leg",
+  "rule": "same synthetic inputs + same pre-state -> {AMD 2160 container, our 2160 kernel} -> byte-for-byte over the complete 83232256 B scratch arena AND the complete 66355200 B u3 HistoryReprojected field"
+ },
+ "container_path": "analysis/extracted/4.1.1-official/0055_00238d40_61b3563bdc25f37e.dxbc",
+ "container_sha256": "61b3563bdc25f37ecfc17ea6ecda7c95393436b5f0beb54e0b0d2cf796ea2ccf",
+ "container_size": 17968,
+ "contract": {
+  "dispatch": [
+   240,
+   135,
+   1
+  ],
+  "dispatch_formula": "output-derived ceil(3840/16)=240 x ceil(2160/16)=135; 240*16=3840 and 135*16=2160 exact, full-field coverage with no overrun",
+  "numthreads": [
+   256,
+   1,
+   1
+  ],
+  "output_size": [
+   3840,
+   2160
+  ],
+  "render_size": [
+   2560,
+   1440
+  ],
+  "root": "pre (PIX 26037: UAV12 table + SRV19 table + root CBV b1 + static sampler s0)",
+  "scratch_size": 83232256
+ },
+ "correctness_class": "EXACT_411",
+ "date": "2026-09-08",
+ "harness_caveat_shadow_cwd": {
+  "obsolete": "fixed exe 17:59 loads the u3 reset from --pre-inputs (1080 fixture fallback preserved); both legs re-ran with direct --pre-inputs paths, no shadow, yielding bit-identical SHAs (u11 9ea3c719..., u3 b97b3c3d...) and u11_mismatches=0/u3_mismatches=0 rc=0. Original shadow-cwd legs (pre2160_amd/ours) agreed byte-for-byte and are superseded."
+ },
+ "inputs": {
+  "cbv1_bin": "bench/inputs/411_2160/pre2160/cbv1.bin",
+  "cbv1_sha256": "1bad076850ce00ff58009ef2c6a451305ff5d9574c03bd3b0a0c699e62b0e769",
+  "payloads": "bench/inputs/411_2160/pre2160/ (t0 66355200 B, t1/t2/t3 14745600 B each, t4 33177600 B, t17 8 B, u3_before 66355200 B, cbv1 35584 B)",
+  "prestate": "bench/inputs/411_2160/prestate_seed4112160.bin",
+  "prestate_sha256": "d7d4447ec9eb29c23d2338b604dfbb4b5f9e47edb97d44ceba2709baaa4a0611",
+  "t18": "D:/fsr_dumps/411_quality/after_resource_26067_4c77b1307797a135.bin (captured runtime blob, NOT a DLL staging blob)",
+  "t18_sha256": "a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a"
+ },
+ "our_dxbc_sha256": "dc38bbd35ab83f34dec75e26d99672fc5d1704ad5191772a9fbe50610a362b26",
+ "our_dxbc_size": 17948,
+ "our_hlsl": "bench/shaders/candidates/pre_rev_411/pre_rev_411_v15_2160.hlsl",
+ "our_leg": {
+  "exit_code": 0,
+  "output_sha256": {
+   "u11": "9ea3c7190c653c9c7af238aefa9ef7ab213a10480f5a44b72156f0f874918810",
+   "u3": "b97b3c3d17a345f6f2c566c08a1659ceef047f01219d64dfb2e0ef3b486d7ddd"
+  },
+  "outputs": "D:/fsr_2160B/pre2160_ours2.u11 + D:/fsr_2160B/pre2160_ours2.u3"
+ },
+ "pix_label": "FFX_FSR4_PASS_0",
+ "repro_commands": [
+  "python D:/fsr_2160B/locked_run.py preAmd bench/build/Release/fsr4bench.exe micro m411 --shader analysis/extracted/4.1.1-official/0055_00238d40_61b3563bdc25f37e.dxbc --root pre --dispatch 240,135,1 --scratch-size 83232256 --render-size 2560,1440 --output-size 3840,2160 --pre-inputs bench/inputs/411_2160/pre2160 --init D:/fsr_dumps/411_quality/after_resource_26067_4c77b1307797a135.bin --scratch-input bench/inputs/411_2160/prestate_seed4112160.bin --save-output D:/fsr_2160B/pre2160_amd2 --warmup 0 --iterations 0",
+  "python D:/fsr_2160B/locked_run.py preOurs bench/build/Release/fsr4bench.exe micro m411 --shader bench/shaders/candidates/pre_rev_411/pre_rev_411_v15_2160.dxbc --root pre --dispatch 240,135,1 --scratch-size 83232256 --render-size 2560,1440 --output-size 3840,2160 --pre-inputs bench/inputs/411_2160/pre2160 --init D:/fsr_dumps/411_quality/after_resource_26067_4c77b1307797a135.bin --scratch-input bench/inputs/411_2160/prestate_seed4112160.bin --save-output D:/fsr_2160B/pre2160_ours2 --reference D:/fsr_2160B/pre2160_amd2.u11 --reference-u3 D:/fsr_2160B/pre2160_amd2.u3 --warmup 0 --iterations 0"
+ ],
+ "result": {
+  "compared_bytes_total": 149587456,
+  "mismatch_bytes_ours_vs_amd": 0,
+  "u11_compared_bytes": 83232256,
+  "u11_mismatches": 0,
+  "u11_sha256": "9ea3c7190c653c9c7af238aefa9ef7ab213a10480f5a44b72156f0f874918810",
+  "u3_compared_bytes": 66355200,
+  "u3_mismatches": 0,
+  "u3_sha256": "b97b3c3d17a345f6f2c566c08a1659ceef047f01219d64dfb2e0ef3b486d7ddd"
+ },
+ "role": "PRE (PASS_0) at 2160 class",
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation",
+ "timing": "not measured (correctness-only run, warmup 0 iterations 0)"
+}

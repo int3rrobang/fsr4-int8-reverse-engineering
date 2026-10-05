@@ -1,0 +1,39 @@
+{
+ "capture": "synthetic_2160_deterministic_prng",
+ "global_id_1080_analogue": 5102,
+ "pix_label": "FFX_FSR4_PASS_6",
+ "role": "logical compute pass 3 (DownscaleStridedConv2x2 16->32) at 2160 class",
+ "model_family": 411,
+ "semantic_target": 411,
+ "shader_source": "our_reimplementation_2160",
+ "prestate": "bench/inputs/2160_synth/pass3_2160_u11_pre.bin (83232256 B, numpy default_rng seed 41121603; t18 = 1080-capture bytes, class-invariant; cbv = captured ladder x2 where applicable)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass3_411/reimpl_pass3_2160.hlsl",
+  "compiled": "dxc -T cs_6_6 -E reimpl_pass3_2160, 17816 B DXBC",
+  "dispatch": [
+   15,
+   540,
+   1
+  ],
+  "root": "nocbv",
+  "container_decoded": "8e09087b83065612befc39be3bc18988ba04f749c20f8879092c5d14b8e9680b (30068 B, analysis/extracted/4.1.1-official/0020_0011a890_8e09087b83065612.dxbc)",
+  "geometry_2160": "guards 959/539, in-stride 30752, out-stride 15392, write base 33273664, spacing 8342464"
+ },
+ "result": {
+  "mismatches": 0,
+  "compared_bytes": 83232256,
+  "comparison_scope": "full 2160 scratch resource, ours-2160 vs AMD-2160-container on identical prestate",
+  "our_output_sha256": "6244d6d978db15162536e81b3178c5a16767c27011dc4af59650123a441063b6",
+  "amd_container_output_sha256": "6244d6d978db15162536e81b3178c5a16767c27011dc4af59650123a441063b6",
+  "our_dxbc_sha256": "276c1ef037e071050b6635f3c578ff7e30b8aa1dd69534d0ca1fe84b60f0cefa",
+  "amd_dxbc_sha256": "8e09087b83065612befc39be3bc18988ba04f749c20f8879092c5d14b8e9680b"
+ },
+ "repro_commands": [
+  "python bench/tools/gen_2160_prestates_A.py  # seed 41121603",
+  "bench/build/Release/fsr4bench.exe micro m411 --shader <repo>/bench\\shaders\\candidates\\pass3_411\\reimpl_pass3_2160.dxbc --root nocbv --dispatch 15,540,1 --scratch-size 83232256 --init bench/inputs/2160_synth/pass3_2160_t18.bin --scratch-input bench/inputs/2160_synth/pass3_2160_u11_pre.bin --warmup 0 --iterations 0 --save-output <out> --json <out.jsonl>"
+ ],
+ "timing": "not measured (correctness-only run, warmup 0 iterations 0)",
+ "date": "2026-09-08"
+}

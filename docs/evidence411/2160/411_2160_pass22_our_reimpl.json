@@ -1,0 +1,63 @@
+{
+  "capture": "synthetic_2160 (no captures exist at this class)",
+  "classification": "EXACT_411",
+  "classification_basis": {
+    "rule": "goal taxonomy Task 4 adapted: same synthetic pre-state -> {AMD 2160 container, our shader} -> byte-for-byte over the full 83232256 B scratch arena",
+    "same_prestate_comparison": "both legs on synthetic prestate_seed4112160.bin (numpy default_rng(4112160), sha d7d4447e...) + t18 static a54e552ff69a + doubled cbv slice272 (reg11=960,540), root compute, dispatch 15,540,1; outputs byte-identical (0 residual); numpy sim agrees (triple convergence)",
+    "shipped_1080_is_opt3": "reimpl_pass11.hlsl byte-identical to reimpl_pass11_opt3.hlsl (sha f82fd08a7f3d7024dea82986315c4d57613653651c986cefc91275e30edc39cd); 2160 carries the opt3 loop structure (rolled outers + unrolled innermost d/j)"
+  },
+  "container_sha256": "b4b5db88ba09f3983c369f44f8532b67dfddac88c16e6ad2d14a17af29075201",
+  "container_path": "analysis/tmp_411int8_full/extracted/411int8/0054_00234860_b4b5db88ba09f398.dxbc",
+  "container_size": 17516,
+  "contract": {
+    "cbv_slice": "bench/inputs/411_2160/cbv_slice272.bin (1080 slice x2 per slot; reg11=(960,540); shader consumes no CBV guard \u2014 container hardcodes immediates)",
+    "dispatch": [
+      15,
+      540,
+      1
+    ],
+    "entry": "fsr4_model_v07_fp8_no_scale_pass11",
+    "numthreads": [
+      64,
+      1,
+      1
+    ],
+    "scratch_size": 83232256,
+    "scratch_input": "bench/inputs/411_2160/prestate_seed4112160.bin sha256 d7d4447ec9eb29c23d2338b604dfbb4b5f9e47edb97d44ceba2709baaa4a0611",
+    "t18": "D:/fsr_dumps/411_quality/after_resource_26067_4c77b1307797a135.bin (static a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a; weights identical across classes)",
+    "root": "compute (26039: UAV12+SRV19+root CBV b0 slice272)"
+  },
+  "correctness_class": "EXACT_411",
+  "date": "2026-09-08",
+  "decoded_2x_law": {
+    "method": "dxc -dumpbin diff of AMD 2160 container b4b5db88 vs AMD 1080 container 0c3304e8 (same entry, 1639 DXIL lines each): ONLY geometry immediates differ (120 diff lines: entry guard 479/269->959/539; input stride 7712->15392; input base 8342464->33273664; passthrough 10440128->41616128; stage-E stride 15392->30752; store base 12537792->49958592; output guard 960/540->1920/1080). t18/weights/loops/float scales identical.",
+    "dispatch": "ceil(960/64)=15 x 540 (entry guard 959/539, numthreads 64)"
+  },
+  "global_id": 5126,
+  "implementation": {
+    "compiled": "dxc -T cs_6_6 -E reimpl_pass11_2160 -O3 -HV 2021 -enable-16bit-types (same flags as 1080; entry renamed)",
+    "hlsl": "bench/shaders/candidates/pass11_411/reimpl_pass11_2160.hlsl",
+    "sim": "bench/tools/pass11_2160_sim.py (1080 sim constants x2: W,H=960,540, strides 15392/30752, bases 33273664/41616128/49958592)"
+  },
+  "our_dxbc_sha256": "8d7ae53a1de30332f48002fb8da6b4434a18d668c435be9283936e5e6662759e",
+  "pix_label": "FFX_FSR4_PASS_22",
+  "prestate": "synthetic_2160_prestate_seed4112160",
+  "repro_commands": [
+    "python bench/tools/pass11_2160_sim.py --before bench/inputs/411_2160/prestate_seed4112160.bin --after bench/inputs/411_2160/amd11_out.bin --t18 D:/fsr_dumps/411_quality/after_resource_26067_4c77b1307797a135.bin",
+    "python bench/tools/run_2160_leg.py amd11 analysis/tmp_411int8_full/extracted/411int8/0054_00234860_b4b5db88ba09f398.dxbc compute 15,540,1 bench/inputs/411_2160/amd11_out.bin",
+    "python bench/tools/run_2160_leg.py our11 bench/shaders/candidates/pass11_411/reimpl_pass11_2160.dxbc compute 15,540,1 bench/inputs/411_2160/our11_out.bin --reference bench/inputs/411_2160/amd11_out.bin"
+  ],
+  "result": {
+    "amd_container_output_sha256": "699f1e810f68924b3cbd8ac80b2a5ff5e5d66674002a8542a84ad1f699340705",
+    "compared_bytes": 83232256,
+    "comparison_scope": "full 2160 scratch resource",
+    "mismatch_bytes_ours_vs_amd": 0,
+    "mismatch_bytes_sim_vs_amd": 0,
+    "our_output_sha256": "699f1e810f68924b3cbd8ac80b2a5ff5e5d66674002a8542a84ad1f699340705",
+    "sim_output_sha256": "699f1e810f68924b3cbd8ac80b2a5ff5e5d66674002a8542a84ad1f699340705",
+    "triple_convergence": "offline sim == our GPU kernel == AMD container GPU, byte-identical over the full 83232256 B arena"
+  },
+  "role": "logical pass 11 (final x2 upsample conv) at 2160 class",
+  "semantic_target": 411,
+  "shader_source": "our_reimplementation"
+}

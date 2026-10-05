@@ -1,0 +1,34 @@
+{
+ "pix_pass": "FFX_FSR4_PASS_6",
+ "logical_pass": 3,
+ "role": "logical neural pass 3 (DownscaleStridedConv2x2 16->32)",
+ "classification": "EXACT_411",
+ "correctness_class": "EXACT_411",
+ "capture": "synthetic_4320 (no captures exist at this class; xorshift32 0xA17C5EED prestate)",
+ "classification_basis": {
+  "rule": "goal taxonomy Task 4 adapted: same synthetic pre-state -> {AMD 4320 container, our 4320 kernel} -> byte-for-byte over the full 332352256 B scratch arena",
+  "same_prestate_comparison": "both legs on D:/fsr_4320_synth/scratch_seed17.bin + t18 static a54e552f + 4320 cbv D:/fsr_4320_synth/cbv4320_seed17.bin (slot dims doubled 2160 law), root nocbv (26044), dispatch 30,1080,1; outputs byte-identical AND deterministic across two runs"
+ },
+ "implementation": {
+  "hlsl": "bench/shaders/candidates/pass3_411/reimpl_pass3_4320.hlsl",
+  "dispatch": [
+   30,
+   1080,
+   1
+  ],
+  "root": "nocbv (26044)",
+  "amd_container": "analysis/extracted/4.1.1-official\\0030_00166450_766b86043aa110e8.dxbc"
+ },
+ "container_sha256": "86d900e1c0112fd3fd9417aa7a2972cd275dd151be83d5b037b26c2cbb8c0c27",
+ "result": {
+  "mismatches": 0,
+  "reference_mismatches": 0,
+  "compared_bytes": 332352256,
+  "comparison_scope": "full 4320 scratch resource, ours-4320 vs AMD-4320-container on identical prestate",
+  "our_output_sha256": "b59bf7aa3b01f9eb992a17f3aef027540494e6f8376cf59908cb62176145f91c",
+  "amd_container_output_sha256": "b59bf7aa3b01f9eb992a17f3aef027540494e6f8376cf59908cb62176145f91c",
+  "deterministic": true
+ },
+ "source_record": "bench/results/411_4320_gpu_validation.json#passes.3",
+ "date": "2026-09-08"
+}

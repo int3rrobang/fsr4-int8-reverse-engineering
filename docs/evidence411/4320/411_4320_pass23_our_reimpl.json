@@ -1,0 +1,57 @@
+{
+  "capture": "synthetic_4320 (no captures exist at this class)",
+  "classification": "EXACT_411",
+  "classification_basis": {
+    "rule": "goal taxonomy Task 4 adapted: same synthetic pre-state -> {AMD 4320 container, our shader} -> byte-for-byte over the full 332352256 B scratch arena",
+    "same_prestate_comparison": "both legs on D:/fsr_4320_synth/scratch_seed17.bin (xorshift32 0xA17C5EED) + t18 static + 4320 cbv cbv4320_seed17.bin (slot12=(3840,2160)), root epi, dispatch 376,1,1; outputs byte-identical"
+  },
+  "container_path": "analysis/extracted/4.1.1-official/0081_002e9f60_f7840ba4452eff23.dxbc",
+  "container_sha256": "f7840ba4452eff232dc12f1b2db0a50ba7284977d9ced33681001e6b68758c6a",
+  "contract": {
+    "dispatch": [
+      376,
+      1,
+      1
+    ],
+    "entry": "fsr4_model_v07_fp8_no_scale_pass11_post",
+    "numthreads": [
+      32,
+      1,
+      1
+    ],
+    "scratch_size": 332352256,
+    "root": "epi (26033: UAV12 + root CBV b0)",
+    "cbv_slot": {
+      "slot": 12,
+      "x": 3840,
+      "y": 2160
+    }
+  },
+  "correctness_class": "EXACT_411",
+  "date": "2026-09-08",
+  "decoded_2x_law": {
+    "method": "dxc -dumpbin value diff vs AMD 1080 container (same entry): ONLY guards/stride/bases differ (guards -> 3841/2161; stride -> 61472; bases -> [199449792]). Static value-check ours-4320 vs AMD-4320 container: all guards/strides/bases MATCH.",
+    "thread_count_k": 12004
+  },
+  "implementation": {
+    "compiled": "dxc -T cs_6_6 -E main -O3 -HV 2021 -enable-16bit-types (winget 1.9.2602.17; hash-reproves the proven 2160 epi DXBCs)",
+    "hlsl": "bench/shaders/candidates/epi411/pass11_post_4320.hlsl",
+    "note": "geometry-only 2x transform of the proven 2160 source (guards 2x-1, stride 2x, bases per AMD 4320 container); slot index unchanged; slot values from 4320 CBV at runtime"
+  },
+  "our_dxbc_sha256": "2b3b632cff0dba23d403f71fc883588072c0bf037210df7d842ef6cf38dd19e6",
+  "pix_label": "FFX_FSR4_PASS_23",
+  "repro_commands": [
+    "python bench/tools/run_4320_leg.py amdpass11_post <repo>\\analysis\\extracted\\4.1.1-official\\0081_002e9f60_f7840ba4452eff23.dxbc epi 376,1,1 D:\\fsr_4320_epi\\amd_epipass11_post_out.bin",
+    "python bench/tools/run_4320_leg.py ourpass11_post <repo>\\bench\\shaders\\candidates\\epi411\\pass11_post_4320.dxbc epi 376,1,1 D:\\fsr_4320_epi\\our_epipass11_post_out.bin --reference D:\\fsr_4320_epi\\amd_epipass11_post_out.bin"
+  ],
+  "result": {
+    "amd_container_output_sha256": "bf5f25e77d1dc982c22794b3b73040eb07d1fb297db3232fda94d611b5c5fd08",
+    "compared_bytes": 332352256,
+    "comparison_scope": "full 4320 scratch resource",
+    "mismatch_bytes_ours_vs_amd": 0,
+    "our_output_sha256": "bf5f25e77d1dc982c22794b3b73040eb07d1fb297db3232fda94d611b5c5fd08"
+  },
+  "role": "pass11_post (arena zero-fill) at 4320 class",
+  "semantic_target": 411,
+  "shader_source": "our_reimplementation"
+}
