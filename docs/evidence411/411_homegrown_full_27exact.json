@@ -1,0 +1,8 @@
+{
+ "date": "2026-09-08",
+ "dll": "bench\\results\\gametest\\amd_fidelityfx_upscaler_dx12.homegrown-full-27exact.af57b5ef1520.dll",
+ "size": 1333248,
+ "sha256": "af57b5ef1520328bed7326dabbb28f309dd20b504ca29b9e2b70b6b0118ba0cd",
+ "pass_table": "27 EXACT_411 ours (pass11 = rolled opt3, +49% vs stock, was +204% v1)",
+ "note": "pass11 v1 unrolled kernel preserved at bench/shaders/candidates/pass11_411/reimpl_pass11_v1_unrolled.*"
+}

@@ -5,10 +5,13 @@
 // CBVs from embedded measured bytes, deterministic internal state cycle
 // (UAV at dispatch start, transitions recorded on the caller list).
 #include "provider.h"
+#include "pass_table.h"
 #include "ae_blob.inc"
+#include "cas_blob.inc"
 
 #include <d3d12.h>
 #include <wrl/client.h>
+#include <cmath>
 #include <cstring>
 
 #define FSR411_THROW(err, msg) do { if (err) *err = (msg); return false; } while (0)
@@ -181,68 +184,175 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         if (!CreateUpload(device_, preCbv, npre, &framePreCbv_[r], err)) return false;
         if (!CreateUpload(device_, postCbv, npost, &framePostCbv_[r], err)) return false;
     }
-    // P4.6 AE shells: minimal util root sig (SRV table t0 + UAV table u0 +
-    // 2 root constants b0), 2-desc heap, 2x1 R32F exposure target (idle UAV),
-    // AE PSO from the embedded approximate kernel.
+    // AE-live shells: the 26063-exact root (UAV table u0-u2 + SRV table t0 +
+    // root CBV b0, per the Global-5091 PIX capture; the EPI-shaped UAV-only
+    // root rejects this shader at PSO create with E_INVALIDARG), 4-desc heap
+    // rewritten per AE dispatch, u0 atomic/u1 tile-means/u2 exposure targets
+    // (all idle UAV), 256-B CBV upload staging the 32-B
+    // AutoExposureSPDConstants, AE PSO from the proven kernel (ae_ours,
+    // stock ebd1c205 + the viewport bounds guard, exact-size-identical).
     {
+        D3D12_DESCRIPTOR_RANGE rUav = {};
+        rUav.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV; rUav.NumDescriptors = 3;
+        rUav.BaseShaderRegister = 0; rUav.RegisterSpace = 0;
+        rUav.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
         D3D12_DESCRIPTOR_RANGE rSrv = {};
         rSrv.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rSrv.NumDescriptors = 1;
         rSrv.BaseShaderRegister = 0; rSrv.RegisterSpace = 0;
         rSrv.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
-        D3D12_DESCRIPTOR_RANGE rUav = {};
-        rUav.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV; rUav.NumDescriptors = 1;
-        rUav.BaseShaderRegister = 0; rUav.RegisterSpace = 0;
-        rUav.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
         D3D12_ROOT_PARAMETER ps[3] = {};
         ps[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         ps[0].DescriptorTable.NumDescriptorRanges = 1;
-        ps[0].DescriptorTable.pDescriptorRanges = &rSrv;
+        ps[0].DescriptorTable.pDescriptorRanges = &rUav;
         ps[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         ps[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         ps[1].DescriptorTable.NumDescriptorRanges = 1;
-        ps[1].DescriptorTable.pDescriptorRanges = &rUav;
+        ps[1].DescriptorTable.pDescriptorRanges = &rSrv;
         ps[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
-        ps[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        ps[2].Constants.Num32BitValues = 2;
-        ps[2].Constants.ShaderRegister = 0; ps[2].Constants.RegisterSpace = 0;
+        ps[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        ps[2].Descriptor.ShaderRegister = 0; ps[2].Descriptor.RegisterSpace = 0;
         ps[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
         D3D12_ROOT_SIGNATURE_DESC d = {};
         d.NumParameters = 3; d.pParameters = ps; d.Flags = D3D12_ROOT_SIGNATURE_FLAG_NONE;
         ComPtr<ID3DBlob> b, e;
         if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &b, &e)))
-            FSR411_THROW(err, "serialize util root (AE)");
+            FSR411_THROW(err, "serialize AE root (26063-exact)");
         if (FAILED(device_->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(),
-                                                IID_PPV_ARGS(&rootUtil_))))
-            FSR411_THROW(err, "create util root (AE)");
+                                                IID_PPV_ARGS(&rootAe_))))
+            FSR411_THROW(err, "create AE root (26063-exact)");
     }
     {
         D3D12_DESCRIPTOR_HEAP_DESC hd = {};
-        hd.NumDescriptors = 2; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        hd.NumDescriptors = 4; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&aeHeap_))))
             FSR411_THROW(err, "create AE heap");
     }
+    if (!CreateTex(device_, DXGI_FORMAT_R32_UINT, 1, 1, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &aeAtomic_, err)) return false;
+    if (!CreateTex(device_, DXGI_FORMAT_R32_FLOAT, 80, 45, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &aeMip5_, err)) return false;
     if (!CreateTex(device_, DXGI_FORMAT_R32_FLOAT, 2, 1, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &aeTex_, err)) return false;
     {
+        // 256-B upload (root-CBV addressability) staging the 32-B constants.
+        static const uint8_t kZero256[256] = {};
+        if (!CreateUpload(device_, kZero256, sizeof kZero256, &aeCbv_, err))
+            FSR411_THROW(err, "create AE CBV");
+    }
+    {
         D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
-        psd.pRootSignature = rootUtil_;
+        psd.pRootSignature = rootAe_;
         psd.CS.pShaderBytecode = kAeDxbc;
         psd.CS.BytecodeLength = kAeDxbcSize;
         psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
         if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(&aePSO_))))
             FSR411_THROW(err, "create AE PSO");
     }
+    // P4.9 CAS shells: the shared compute root 26039 (UAV12 + SRV19 + root
+    // CBV b0) spans the shader's u11/t6/t18/b0 registers, so no new root
+    // signature is created (a minimal table would leave u11/t18 unbound and
+    // PSO creation would fail). 31-desc heap rewritten per sharpened
+    // dispatch, RGBA16F temp at max upscale (POST u2 redirect target, mirrors
+    // stock rw_output_color_for_rcas), 32-B upload CB staged per sharpened
+    // dispatch. Idle state: temp UAV.
+    {
+        D3D12_DESCRIPTOR_HEAP_DESC hd = {};
+        hd.NumDescriptors = 31; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&casHeap_))))
+            FSR411_THROW(err, "create CAS heap");
+    }
+    if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &casTemp_, err)) return false;
+    {
+        // 32-B RcasConstants upload (staged per sharpened dispatch).
+        static const uint8_t kZero32[32] = {};
+        if (!CreateUpload(device_, kZero32, sizeof kZero32, &casCbv_, err))
+            FSR411_THROW(err, "create CAS CBV");
+    }
+    // CAS PSO for the selected colour space / AE axis (see RecreateCasPso).
+    if (!RecreateCasPso(err)) return false;
     return true;
+}
+
+bool Provider::CreateCasPso(const unsigned char* dxbc, uint32_t size, std::string* err) {
+    if (!dxbc || size <= 4) FSR411_THROW(err, "empty CAS blob");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
+    psd.pRootSignature = rootCompute_;
+    psd.CS.pShaderBytecode = dxbc;
+    psd.CS.BytecodeLength = size;
+    psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    ComPtr<ID3D12PipelineState> pso;
+    if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(&pso))))
+        FSR411_THROW(err, "create CAS PSO");
+    if (casPSO_) casPSO_->Release();
+    casPSO_ = pso.Detach();
+    return true;
+}
+
+bool Provider::RecreateColorspacePsos(int colorspace, bool autoExposure, std::string* err) {
+    const int preIndex = FindPassIndex("FFX_FSR4_PASS_0");
+    const int postIndex = FindPassIndex("FFX_FSR4_PASS_26");
+    if (preIndex < 0 || postIndex < 0) FSR411_THROW(err, "PRE/POST pass missing");
+
+    ComPtr<ID3D12PipelineState> nextPre;
+    ComPtr<ID3D12PipelineState> nextPost;
+    ID3D12PipelineState* raw = nullptr;
+    if (!BuildPsoForEntry(preIndex, colorspace, &raw, err)) return false;
+    nextPre.Attach(raw);
+    raw = nullptr;
+    if (!BuildPsoForEntry(postIndex, colorspace, &raw, err)) return false;
+    nextPost.Attach(raw);
+
+    const struct fsr411_cas_blob* cas =
+        colorspace > 0 ? &fsr411_cas_variant_by_cs[colorspace]
+                       : &fsr411_cas_variant_by_ae[autoExposure ? 1 : 0];
+    const unsigned char* casDxbc = cas->dxbc ? cas->dxbc : kCasDxbc;
+    const uint32_t casSize = cas->dxbc ? cas->size : kCasDxbcSize;
+    if (!casDxbc || casSize <= 4) FSR411_THROW(err, "empty CAS colorspace blob");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
+    psd.pRootSignature = rootCompute_;
+    psd.CS.pShaderBytecode = casDxbc;
+    psd.CS.BytecodeLength = casSize;
+    psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    ComPtr<ID3D12PipelineState> nextCas;
+    if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(&nextCas))))
+        FSR411_THROW(err, "create CAS colorspace PSO");
+
+    // Commit only after all three PSOs exist. A failed build leaves the active
+    // PRE/POST/RCAS triplet and its colorspace state unchanged.
+    if (psos_[preIndex]) psos_[preIndex]->Release();
+    if (psos_[postIndex]) psos_[postIndex]->Release();
+    if (casPSO_) casPSO_->Release();
+    psos_[preIndex] = nextPre.Detach();
+    psos_[postIndex] = nextPost.Detach();
+    casPSO_ = nextCas.Detach();
+    colorspace_ = colorspace;
+    autoExposure_ = autoExposure;
+    return true;
+}
+
+// Recreate the RCAS member of the already-selected PRE/POST/RCAS triplet.
+// LINEAR selects by auto-exposure; perceptual colorspaces have one RCAS each.
+bool Provider::RecreateCasPso(std::string* err) {
+    const struct fsr411_cas_blob* v = CasBlob();
+    if (v->dxbc) return CreateCasPso(v->dxbc, v->size, err);
+    return CreateCasPso(kCasDxbc, kCasDxbcSize, err);
 }
 
 bool Provider::PatchFrameCbvs(int ring, float jx, float jy, float mvx, float mvy,
                               float mvjcx, float mvjcy, uint32_t reset,
-                              float preExp, float prevPreExp, std::string* err,
+                              float preExp, float prevPreExp,
+                              uint32_t rcasEnabled, float rcasSharpness, std::string* err,
                               uint32_t rw, uint32_t rh,
                               uint32_t uw, uint32_t uh) {
     if (ring < 0 || ring > 2) FSR411_THROW(err, "ring out of range");
     if (rw == 0 || rh == 0 || uw == 0 || uh == 0) FSR411_THROW(err, "zero render/upscale dims");
+    // preExposure is written through unchanged: it is the app's value, and the
+    // containers that consume it are the ones that declare it (see the exposure
+    // rule in BuildFrameHeaps). No colours-space special case - that was the
+    // partial colour axis.
     auto patch = [&](ID3D12Resource* cbv, const int* bases, int nb) {
         if (!cbv) return false;
         void* p = nullptr; D3D12_RANGE r{0, 0};
@@ -259,6 +369,15 @@ bool Provider::PatchFrameCbvs(int ring, float jx, float jy, float mvx, float mvy
             memcpy(b + o + 56, &mvjcx, 4); memcpy(b + o + 60, &mvjcy, 4);
             memcpy(b + o + 72, &reset, 4);
             memcpy(b + o + 84, &preExp, 4); memcpy(b + o + 88, &prevPreExp, 4);
+            // `rcas_enabled` @+92 is the colorspace switch the POST reads
+            // (post_common.hlsli:280 `shouldConvertColorspace = !rcas_enabled`):
+            // stock sets it from desc->enableSharpening (provider :2136) so that
+            // with sharpening on the POST leaves the MuLaw-companded value and
+            // RCAS performs the single expand. We set it from what this frame
+            // actually does (runCas = enableSharpening && sharpness > 0), so the
+            // conversion happens exactly once on both paths. `rcas_sharpness`
+            // @+96 mirrors stock (`main.rcas_sharpness = desc->sharpness`).
+            memcpy(b + o + 92, &rcasEnabled, 4); memcpy(b + o + 96, &rcasSharpness, 4);
             if (o == 0) {
                 // Full 96 B header (PRE block0, POST block0): resolution
                 // fields decoded from the Quality cbv1.bin capture.
@@ -293,7 +412,7 @@ bool Provider::RecordStageCopy(ID3D12GraphicsCommandList* cl, int idx, std::stri
     if (!dbgRb_[idx]) {
         D3D12_HEAP_PROPERTIES rp = {}; rp.Type = D3D12_HEAP_TYPE_READBACK;
         D3D12_RESOURCE_DESC rd = {}; rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width = 20880256; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
+        rd.Width = scratchSize_; rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
         rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         ComPtr<ID3D12Resource> rb;
         if (FAILED(device_->CreateCommittedResource(&rp, D3D12_HEAP_FLAG_NONE, &rd,
@@ -303,7 +422,7 @@ bool Provider::RecordStageCopy(ID3D12GraphicsCommandList* cl, int idx, std::stri
     }
     Transition(cl, scratch_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_COPY_SOURCE);
-    cl->CopyBufferRegion(dbgRb_[idx], 0, scratch_, 0, 20880256);
+    cl->CopyBufferRegion(dbgRb_[idx], 0, scratch_, 0, scratchSize_);
     Transition(cl, scratch_, D3D12_RESOURCE_STATE_COPY_SOURCE,
                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     return true;
@@ -351,7 +470,7 @@ bool Provider::TsRead(uint64_t* out64, std::string* err) {
 bool Provider::ReadbackStage(int idx, std::vector<uint8_t>* out, std::string* err) {
     if (idx < 0 || idx > 2 || !dbgRb_[idx] || !out)
         FSR411_THROW(err, "stage readback precond");
-    out->resize(20880256);
+    out->resize((size_t)scratchSize_);
     void* p = nullptr;
     D3D12_RANGE r{0, out->size()};
     if (FAILED(dbgRb_[idx]->Map(0, &r, &p)))
@@ -364,11 +483,11 @@ bool Provider::ReadbackStage(int idx, std::vector<uint8_t>* out, std::string* er
 
 bool Provider::StageHash(int idx, uint64_t* out, std::string* err) {
     if (idx < 0 || idx > 2 || !dbgRb_[idx] || !out) FSR411_THROW(err, "stage hash precond");
-    void* p = nullptr; D3D12_RANGE r{0, (SIZE_T)20880256};
+    void* p = nullptr; D3D12_RANGE r{0, (SIZE_T)scratchSize_};
     if (FAILED(dbgRb_[idx]->Map(0, &r, &p))) FSR411_THROW(err, "map stage readback");
     const uint8_t* b = (const uint8_t*)p;
     uint64_t h = 1469598103934665603ull;
-    for (uint64_t i = 0; i < 20880256; ++i) { h ^= b[i]; h *= 1099511628211ull; }
+    for (uint64_t i = 0; i < scratchSize_; ++i) { h ^= b[i]; h *= 1099511628211ull; }
     D3D12_RANGE w{0, 0}; dbgRb_[idx]->Unmap(0, &w);
     *out = h;
     return true;
@@ -380,7 +499,7 @@ bool Provider::ZeroFrameState(std::string* err) {
     // (layout-dependent nondeterminism). Single-copy zero here; per-frame
     // planes are fully rewritten by their producer passes thereafter.
     if (scratch_) {
-        static std::vector<uint8_t> zeros(20880256, 0);
+        std::vector<uint8_t> zeros((size_t)scratchSize_, 0);
         if (!UploadBuffer(scratch_, zeros.data(), zeros.size(),
                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS, err))
@@ -410,7 +529,23 @@ bool Provider::ZeroFrameState(std::string* err) {
                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false, err))
             return false;
     }
-    // P4.6: AE target idles at exposure 1.0 (also the no-AE-ever value).
+    // AE-live: u0/u1 zeroed (atomic + tile means the kernel rewrites per
+    // dispatch); u2 idles at exposure 1.0 (also the no-AE-ever value: when AE
+    // never runs, this 1.0 is what the debug export reads).
+    if (aeAtomic_) {
+        uint32_t zero = 0;
+        if (!UploadTexture2D(aeAtomic_, DXGI_FORMAT_R32_UINT, 1, 1,
+                             (const uint8_t*)&zero, sizeof(zero),
+                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, err))
+            return false;
+    }
+    if (aeMip5_) {
+        std::vector<uint8_t> zeros(80u * 45u * 4u, 0);
+        if (!UploadTexture2D(aeMip5_, DXGI_FORMAT_R32_FLOAT, 80, 45,
+                             zeros.data(), zeros.size(),
+                             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, err))
+            return false;
+    }
     if (aeTex_) {
         float ones[2] = {1.0f, 1.0f};
         if (!UploadTexture2D(aeTex_, DXGI_FORMAT_R32_FLOAT, 2, 1,
@@ -421,12 +556,32 @@ bool Provider::ZeroFrameState(std::string* err) {
     return true;
 }
 
-bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* err) {
+bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* err,
+                               bool sharpen) {
     if (ring < 0 || ring > 2) FSR411_THROW(err, "ring out of range");
     if (!b.histTex || !b.velTex || !b.depthTex || !b.colorTex || !b.recTex || !b.expoTex ||
         !b.reprojTex || !b.outTex)
         FSR411_THROW(err, "null frame binding");
+    // P4.9: sharpened frames redirect POST u2 to the internal CAS temp (the
+    // CAS pass writes the caller output). Fail-closed when the shells are
+    // absent; otherwise postOut aliases b.outTex exactly as before.
+    ID3D12Resource* postOut = b.outTex;
+    if (sharpen) {
+        if (!casTemp_) FSR411_THROW(err, "CAS temp missing for sharpened frame");
+        postOut = casTemp_;
+    }
     // ---- pre heap (31): UAV12 + SRV19 ----
+    // The exposure goes wherever the active PRE container declares it, and the
+    // value bound is the frame's own exposure texture - no host-side second
+    // guessing. Which term the container then uses is its own compile-time
+    // business: the LINEAR compiles divide by t17/preExposure, the colour
+    // compiles hard-code 1.0 (ffx_fsr4_upscale_resources.h:186), so binding
+    // anything but the real texture here would corrupt the one arm that reads
+    // it. (A previous revision bound a 1x1 ones texture for the perceptual
+    // colourspaces; that is exactly the partial colour axis that measured
+    // 2.8-3.0x too bright against stock.)
+    const uint32_t preExpoSrv = ActiveExposureSrv("FFX_FSR4_PASS_0");
+    ID3D12Resource* frameExpoTex = b.expoTex;
     {
         D3D12_CPU_DESCRIPTOR_HANDLE h = framePreHeap_[ring]->GetCPUDescriptorHandleForHeapStart();
         for (int i = 0; i < 12; ++i) {
@@ -436,6 +591,10 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         }
         for (int i = 0; i < 19; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
+            if ((uint32_t)i == preExpoSrv) {
+                WriteTexSRV(device_, hi, frameExpoTex, DXGI_FORMAT_R32_FLOAT);
+                continue;
+            }
             switch (i) {
                 case 0: WriteTexSRV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
                 case 1: WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT); break;
@@ -449,7 +608,6 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                 } break;
                 case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
                 case 4: WriteTexSRV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM); break;
-                case 17: WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT); break;
                 default: WriteRawSRV(device_, hi, initializer_); break;
             }
         }
@@ -459,18 +617,29 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         D3D12_CPU_DESCRIPTOR_HANDLE h = framePostHeap_[ring]->GetCPUDescriptorHandleForHeapStart();
         for (int i = 0; i < 12; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
-            // u1 = history updated in place, u2 = display output, u6 = recurrent.
+            // u1 = history updated in place, u2 = display output (or the CAS
+            // temp when sharpening), u6 = recurrent.
             if (i == 1) WriteTexUAV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT);
-            else if (i == 2) WriteTexUAV(device_, hi, b.outTex, DXGI_FORMAT_R11G11B10_FLOAT);
+            else if (i == 2) WriteTexUAV(device_, hi, postOut,
+                                         postOut == b.outTex ? DXGI_FORMAT_R11G11B10_FLOAT
+                                                             : DXGI_FORMAT_R16G16B16A16_FLOAT);
             else if (i == 6) WriteTexUAV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM);
             else WriteRawUAV(device_, hi, scratch_);
         }
+        // POST's exposure is read only by the LINEAR variants (the non-linear
+        // ones return 1.0 from LoadExposureValue and declare no exposure SRV),
+        // so the slot is left as the raw alias exactly when stock declares
+        // nothing there.
+        const uint32_t postExpoSrv = ActiveExposureSrv("FFX_FSR4_PASS_26");
         for (int i = 0; i < 18; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
+            if ((uint32_t)i == postExpoSrv) {
+                WriteTexSRV(device_, hi, frameExpoTex, DXGI_FORMAT_R32_FLOAT);
+                continue;
+            }
             switch (i) {
                 case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
                 case 9: WriteTexSRV(device_, hi, b.reprojTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
-                case 17: WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT); break;
                 default: WriteRawSRV(device_, hi, initializer_); break;
             }
         }
@@ -491,43 +660,250 @@ void Provider::UseFrameHeaps(int ring) {
 }
 
 bool Provider::RecordAutoExposure(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
-                                  std::string* err) {
-    if (!aeHeap_ || !aePSO_ || !aeTex_ || !rootUtil_ || !b.colorTex)
+                                  float preExposure, std::string* err,
+                                  uint32_t renderW, uint32_t renderH) {
+    if (!aeHeap_ || !aePSO_ || !aeTex_ || !aeAtomic_ || !aeMip5_ || !aeCbv_ ||
+        !rootAe_ || !b.colorTex)
         FSR411_THROW(err, "AE shells missing");
-    // Views: color with its REAL format (contract-gated upstream), aeTex R32F.
+    D3D12_RESOURCE_DESC cd = b.colorTex->GetDesc();
+    // Viewport contract: the SPD constants and the thread grid derive from the
+    // dispatch renderSize (the valid top-left region), never from the possibly
+    // larger real texture. Zero render dims = legacy derive-from-texture path.
+    const UINT rw = renderW ? (UINT)renderW : (UINT)cd.Width;
+    const UINT rh = renderH ? (UINT)renderH : (UINT)cd.Height;
+    if (rw == 0 || rh == 0) FSR411_THROW(err, "AE color has zero extent");
+    if (rw > (UINT)cd.Width || rh > (UINT)cd.Height)
+        FSR411_THROW(err, "AE render exceeds real color texture");
+    if (rw > 5120 || rh > 2880) FSR411_THROW(err, "AE render exceeds u1 tile capacity");
+    // Stock ffxSpdSetup (rect = render size): tile grid, work-group count,
+    // and mip count replicate FidelityFX ffx_spd.h exactly (Quality 1280x720
+    // -> 20x12, 240 work groups, mips 10, matching the Global-5091 capture).
+    const UINT gx = (rw - 1) / 64 + 1, gy = (rh - 1) / 64 + 1;
+    const UINT numWG = gx * gy;
+    float lg2 = log2f((float)(rw > rh ? rw : rh));
+    UINT mips = (UINT)floorf(lg2);
+    if (mips > 12) mips = 12;
+    // Views: u0 atomic / u1 tile means / u2 exposure (UAV table), color with
+    // its REAL format (contract-gated upstream) as t0 (SRV table).
     D3D12_CPU_DESCRIPTOR_HANDLE h = aeHeap_->GetCPUDescriptorHandleForHeapStart();
     D3D12_CPU_DESCRIPTOR_HANDLE h1 = h; h1.ptr += (SIZE_T)descriptorSize_ * 1;
-    WriteTexSRV(device_, h, b.colorTex, b.colorTex->GetDesc().Format);
-    WriteTexUAV(device_, h1, aeTex_, DXGI_FORMAT_R32_FLOAT);
+    D3D12_CPU_DESCRIPTOR_HANDLE h2 = h; h2.ptr += (SIZE_T)descriptorSize_ * 2;
+    D3D12_CPU_DESCRIPTOR_HANDLE h3 = h; h3.ptr += (SIZE_T)descriptorSize_ * 3;
+    WriteTexUAV(device_, h, aeAtomic_, DXGI_FORMAT_R32_UINT);
+    WriteTexUAV(device_, h1, aeMip5_, DXGI_FORMAT_R32_FLOAT);
+    WriteTexUAV(device_, h2, aeTex_, DXGI_FORMAT_R32_FLOAT);
+    WriteTexSRV(device_, h3, b.colorTex, cd.Format);
+    // Stage the 32-B AutoExposureSPDConstants (stock layout: mips, numWG,
+    // workGroupOffset, invInputSize, preExposure, padding) plus the viewport
+    // extension (valid input rect at +32/+36, staged from the dispatch
+    // renderSize; the upload is 256 B, stock bytes untouched).
+    {
+        void* p = nullptr;
+        D3D12_RANGE r{0, 0};
+        if (FAILED(aeCbv_->Map(0, &r, &p))) FSR411_THROW(err, "map AE CBV");
+        uint32_t* u = (uint32_t*)p;
+        float* f = (float*)p;
+        u[0] = mips; u[1] = numWG; u[2] = 0; u[3] = 0;
+        f[4] = 1.0f / (float)rw; f[5] = 1.0f / (float)rh;
+        f[6] = preExposure; f[7] = 0.0f;
+        u[8] = rw; u[9] = rh;
+        D3D12_RANGE w{0, 0};
+        aeCbv_->Unmap(0, &w);
+    }
     ID3D12DescriptorHeap* heaps[] = {aeHeap_};
     cl->SetDescriptorHeaps(1, heaps);
     D3D12_GPU_DESCRIPTOR_HANDLE gh = aeHeap_->GetGPUDescriptorHandleForHeapStart();
-    D3D12_GPU_DESCRIPTOR_HANDLE gu = gh; gu.ptr += (SIZE_T)descriptorSize_ * 1;
-    cl->SetComputeRootSignature(rootUtil_);
+    D3D12_GPU_DESCRIPTOR_HANDLE gs = gh; gs.ptr += (SIZE_T)descriptorSize_ * 3;
+    cl->SetComputeRootSignature(rootAe_);
     cl->SetComputeRootDescriptorTable(0, gh);
-    cl->SetComputeRootDescriptorTable(1, gu);
-    D3D12_RESOURCE_DESC cd = b.colorTex->GetDesc();
-    UINT wh[2] = {(UINT)cd.Width, (UINT)cd.Height};
-    cl->SetComputeRoot32BitConstants(2, 2, wh, 0);
+    cl->SetComputeRootDescriptorTable(1, gs);
+    cl->SetComputeRootConstantBufferView(2, aeCbv_->GetGPUVirtualAddress());
     cl->SetPipelineState(aePSO_);
-    // aeTex idles UAV at dispatch start (restored after POST when AE ran).
-    cl->Dispatch(1, 1, 1);
+    cl->Dispatch(gx, gy, 1);
+    // u0/u1 idle UAV (untouched by the transition below); aeTex_ feeds
+    // PRE/POST as an SRV (restored to UAV after POST when AE ran).
+    UAVBarrier(cl, aeAtomic_);
+    UAVBarrier(cl, aeMip5_);
     UAVBarrier(cl, aeTex_);
     Transition(cl, aeTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     return true;
 }
 
+namespace {
+// Round-to-nearest-even float -> half bits (for the shader-dead con[1]
+// half-pack; con[0] carries the live float). Correct for all classes:
+// normals round RNE, overflow -> inf, NaN propagates, subnormals flush
+// towards zero with RNE on the mantissa.
+uint16_t FloatToHalfRNE(float f) {
+    uint32_t u;
+    memcpy(&u, &f, sizeof u);
+    const uint32_t sign = (u >> 16) & 0x8000u;
+    const uint32_t exp = (u >> 23) & 0xffu;
+    const uint32_t mant = u & 0x7fffffu;
+    if (exp == 0xffu)  // inf/nan
+        return (uint16_t)(sign | 0x7c00u | (mant ? (mant >> 13) | ((mant & 0x7fffffu) ? 1u : 0u) : 0u));
+    const int32_t e = (int32_t)exp - 112;  // -127 bias +15 half bias
+    if (e >= 31)
+        return (uint16_t)(sign | 0x7bffu);  // overflow -> max half (finite)
+    if (e <= 0) {
+        // Subnormal-or-zero: shift mantissa (with hidden 1) RNE.
+        if (e < -10)
+            return (uint16_t)sign;
+        const uint32_t m = mant | 0x800000u;
+        const int shift = 14 - e;
+        uint32_t h = m >> shift;
+        const uint32_t rest = m & ((1u << shift) - 1u);
+        const uint32_t halfway = 1u << (shift - 1);
+        if (rest > halfway || (rest == halfway && (h & 1u)))
+            ++h;
+        return (uint16_t)(sign | h);
+    }
+    uint32_t h = ((uint32_t)e << 10) | (mant >> 13);
+    const uint32_t rest = mant & 0x1fffu;
+    if (rest > 0x1000u || (rest == 0x1000u && (h & 1u)))
+        ++h;
+    return (uint16_t)(sign | h);
+}
+}  // namespace
+
+void Provider::CasConstants(float sharpness, float preExposure, uint32_t outCon[4],
+                            float* outPreExposure) {
+    // Stock provider (ffx_provider_fsr4_dx12.cpp:2507) + public FsrRcasCon
+    // (ffx_fsr1.h): stops = -2*sharpness + 2, linear = exp2(-stops).
+    const float stops = -2.0f * sharpness + 2.0f;
+    const float lin = exp2f(-stops);
+    uint32_t u;
+    memcpy(&u, &lin, sizeof u);
+    const uint16_t h = FloatToHalfRNE(lin);
+    outCon[0] = u;                                  // live: shader consumes this
+    outCon[1] = (uint32_t)h | ((uint32_t)h << 16);  // spec pack, shader-dead
+    outCon[2] = 0;
+    outCon[3] = 0;
+    if (outPreExposure) *outPreExposure = preExposure;
+}
+
+bool Provider::BuildCasHeap(const FrameBindings& b, std::string* err) {
+    if (!casHeap_ || !casTemp_ || !b.outTex)
+        FSR411_THROW(err, "CAS shells/bindings missing");
+    // Compute-root layout (UAV12 + SRV19): live views at u11 (output), the
+    // exposure at whichever register the selected RCAS container declares, and
+    // t18 (CAS temp); every other slot aliases the raw scratch/initializer
+    // views (never sampled by this kernel). The register is not a guess: it is
+    // carried from the container's own DXIL resource metadata at generation time
+    // - t6 for the no-AE sibling (`r_input_exposure`, official 0006), t17 for the
+    // AUTOEXPOSURE sibling stock dispatches (FSR4UPSCALER_AutoExposure, official
+    // 0002). Binding a slot the container never declares is what this replaced.
+    const uint32_t casExpoSrv = CasBlob()->exposure_srv;
+    if (casExpoSrv != FSR411_NO_SRV && !b.expoTex)
+        FSR411_THROW(err, "CAS variant reads an exposure texture but none is bound");
+    D3D12_CPU_DESCRIPTOR_HANDLE h = casHeap_->GetCPUDescriptorHandleForHeapStart();
+    for (int i = 0; i < 12; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
+        if (i == 11) WriteTexUAV(device_, hi, b.outTex, DXGI_FORMAT_R11G11B10_FLOAT);
+        else WriteRawUAV(device_, hi, scratch_);
+    }
+    for (int i = 0; i < 19; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
+        if ((uint32_t)i == casExpoSrv) WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT);
+        else if (i == 18) WriteTexSRV(device_, hi, casTemp_, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        else WriteRawSRV(device_, hi, initializer_);
+    }
+    return true;
+}
+
+bool Provider::StageCasCb(float sharpness, float preExposure, std::string* err) {
+    if (!casCbv_) FSR411_THROW(err, "CAS CBV missing");
+    uint32_t con[4];
+    float pe = 1.0f;
+    CasConstants(sharpness, preExposure, con, &pe);
+    void* p = nullptr;
+    D3D12_RANGE r{0, 0};
+    if (FAILED(casCbv_->Map(0, &r, &p))) FSR411_THROW(err, "map CAS CBV");
+    uint32_t* u = (uint32_t*)p;
+    u[0] = con[0]; u[1] = con[1]; u[2] = con[2]; u[3] = con[3];
+    float* f = (float*)p;
+    f[4] = pe; f[5] = 0.0f; f[6] = 0.0f; f[7] = 0.0f;
+    D3D12_RANGE w{0, 0};
+    casCbv_->Unmap(0, &w);
+    return true;
+}
+
+bool Provider::RecordCasSharpen(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                                float sharpness, float preExposure, std::string* err) {
+    if (!casHeap_ || !casPSO_ || !rootCompute_ || !casCbv_ || !casTemp_)
+        FSR411_THROW(err, "CAS shells missing");
+    // Flush POST's temp writes, then read the temp as t18.
+    UAVBarrier(cl, casTemp_);
+    Transition(cl, casTemp_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    if (!BuildCasHeap(b, err)) return false;
+    if (!StageCasCb(sharpness, preExposure, err)) return false;
+    ID3D12DescriptorHeap* heaps[] = {casHeap_};
+    cl->SetDescriptorHeaps(1, heaps);
+    D3D12_GPU_DESCRIPTOR_HANDLE hGpu = casHeap_->GetGPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE hSrv = hGpu; hSrv.ptr += (SIZE_T)descriptorSize_ * 12;
+    cl->SetComputeRootSignature(rootCompute_);
+    cl->SetComputeRootDescriptorTable(0, hGpu);
+    cl->SetComputeRootDescriptorTable(1, hSrv);
+    cl->SetComputeRootConstantBufferView(2, casCbv_->GetGPUVirtualAddress());
+    cl->SetPipelineState(casPSO_);
+    // Stock RCAS dispatch (provider :2517): 16x16 pixels per 64-thread group.
+    const UINT uw = (UINT)b.outTex->GetDesc().Width;
+    const UINT uh = (UINT)b.outTex->GetDesc().Height;
+    cl->Dispatch((uw + 15) / 16, (uh + 15) / 16, 1);
+    UAVBarrier(cl, b.outTex);
+    // Restore the dispatch-start invariant: the next frame's POST writes the
+    // temp as u2 UAV (mirrors the reproj SRV->UAV restore below).
+    Transition(cl, casTemp_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    UAVBarrier(cl, casTemp_);
+    return true;
+}
+
 bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                                    int ring, std::vector<PassReport>* reports, std::string* err,
-                                   bool autoExposure) {
+                                   bool autoExposure,
+                                   bool sharpen, float sharpness,
+                                   float sharpenPreExposure,
+                                   float aePreExposure,
+                                   uint32_t renderW, uint32_t renderH) {
     if (ring < 0 || ring > 2) FSR411_THROW(err, "ring out of range");
-    if (!BuildFrameHeaps(b, ring, err)) return false;
+    if (isDrs_) {
+        // DRS dispatch guard (selection-only tables): every UNVALIDATED entry
+        // refuses except auto-exposure, which is never table-dispatched (the
+        // frame path serves AE through its own kernel, same as Quality; the
+        // AE table row is the homegrown EXACT_411 twin either way). DRS-1080 therefore
+        // dispatches its 28 proven legs; DRS-2160 dispatches the proven
+        // common 2160 payloads with per-output grids (neurals and epilogues
+        // computed via Drs2160Dispatch); DRS-4320 (all UNVALIDATED, no
+        // capture above 3840x2160) refuses.
+        // Refuse loudly here rather than silently treating explicit API DRS
+        // as Quality. The older DRS artefact was not causally isolated, and
+        // the later Cyberpunk stock capture actually used Quality tables+t18;
+        // this gate protects the generic API contract, not a disproven claim
+        // that Quality weights themselves caused the artefact.
+        for (int i = 0; i < activeCount_; ++i) {
+            if (activeTable_[i].classification == FSR411_CLASS_UNVALIDATED &&
+                strcmp(activeTable_[i].pix_pass, "FFX_FSR4_SPD_AUTOEXPOSURE_PASS") != 0) {
+                std::string why = std::string("DRS frame blocked at ") + activeTable_[i].pix_pass +
+                    " (UNVALIDATED placeholder: no capture above 3840x2160; fail-closed)";
+                FSR411_THROW(err, why);
+            }
+        }
+    }
+    // P4.9: the CAS gate lives HERE and only here: enableSharpening (latched
+    // by the caller into `sharpen`) AND sharpness > 0. Anything else takes
+    // the bit-identical no-CAS path (NaN/negative/zero sharpness all skip).
+    const bool runCas = sharpen && (sharpness > 0.0f);
+    if (!BuildFrameHeaps(b, ring, err, runCas)) return false;
     UseFrameHeaps(ring);
     if (dbgStages_) { if (!TsEnsure(err)) return false; tsSlot_ = 0; }
-    // P4.6: AE ingest ahead of PRE (AMD order) when the dispatch asks for it.
+    // AE-live: AE ingest ahead of PRE (AMD order) when the dispatch asks for
+    // it. Skipped entirely otherwise: the no-AE recording is byte-identical
+    // to the pre-AE build (same heaps, barriers, dispatches).
     if (autoExposure) {
-        if (!RecordAutoExposure(cl, b, err)) return false;
+        if (!RecordAutoExposure(cl, b, aePreExposure, err, renderW, renderH)) return false;
     }
     // Dispatch-start state (creation/zero/prev-POST leaves these UAV):
     // history+recurrent -> SRV for PRE; reproj stays UAV for PRE u3.
@@ -543,6 +919,12 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     UAVBarrier(cl, scratch_);
     UAVBarrier(cl, b.reprojTex);
     if (dbgStages_ && !RecordStageCopy(cl, 0, err)) return false;
+    // DRS-2160 re-latches the dispatch geometry from the actual output
+    // texture every frame (uw8/uh8 above), so persistent alternating 1440p/4K
+    // outputs need no caller action; other paths ignore the latch.
+    if (isDrs_ && imgClass_ == ImgClass::C2160) {
+        if (!SetDrsOutputSize(uw8, uh8, err)) return false;
+    }
     if (!RecordMiddlePasses(cl, reports, err)) return false;
     if (dbgStages_ && !RecordStageCopy(cl, 1, err)) return false;
     // Handoff to POST: reproj -> SRV (t9); history/recurrent -> UAV (u1/u6).
@@ -559,6 +941,13 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     UAVBarrier(cl, b.recTex);
     if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
     if (dbgStages_ && !RecordStageCopy(cl, 2, err)) return false;
+    // P4.9: stock-order RCAS after POST (provider :2502-2517). POST wrote the
+    // internal temp (u2 redirect); CAS sharpens temp -> caller output. The
+    // AE-target restore below still runs after CAS, so an AE-fed exposure
+    // texture is SRV-readable here. Skipped entirely unless runCas.
+    if (runCas) {
+        if (!RecordCasSharpen(cl, b, sharpness, sharpenPreExposure, err)) return false;
+    }
     if (dbgStages_ && !ResolveTimestamps(cl, err)) return false;
     // P4.1: restore the dispatch-start invariant - reproj leaves POST as a t9
     // SRV, but the next frame's PRE writes it as u3 UAV. Without this the next

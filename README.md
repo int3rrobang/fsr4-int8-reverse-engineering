@@ -16,7 +16,8 @@ by, or supported by AMD, NVIDIA, or CD PROJEKT RED.
 
 ## Status: research preview with a user-reported clean live run
 
-- The eleven `reimpl411` kernels are byte-exact against AMD's containers
+- The 28-pass homegrown `reimpl411` chain (PRE + 12 neurals + 13 epilogues
+  + POST, plus our AE kernel) is byte-exact against AMD's containers
   **in offline replay** (same pre-state → identical bytes; see
   `docs/evidence411/`).
 - The assembled end-to-end chain now has a **user-reported visually-clean
@@ -30,7 +31,7 @@ by, or supported by AMD, NVIDIA, or CD PROJEKT RED.
 - Still do not ship this, install it into games, or present it as an FSR
   replacement. What you can build from these kernels is research-grade:
   exact offline, visually clean live in one user's testing, with open items
-  (passes 6–12 uncaptured, official A/B unconverged) tracked in the docs.
+  (official A/B unconverged, 2160/4320-class coverage) tracked in the docs.
 
 ## Track 2: the automatic optimization loop (30-second version)
 
@@ -64,8 +65,8 @@ caveats.
 | D3D12 replay + benchmark harness (`bench/src`) | All game-derived data (captures, fixtures, PIX files, buffers) |
 | Workload fuzz/corpus evaluation framework (`bench/workloads`) + synthetic corpus (runs with no captures) | The private real-data corpus (references local game captures) |
 | INT8 provider **build scripts** (run against your own SDK checkout) | Any built provider DLL, especially under AMD's module filename |
-| Reimplemented 4.1.1 kernels (`bench/shaders/reimpl411/`, MIT-derivation, byte-exact) + validation evidence | The AMD DLLs themselves and anything raw extracted from them (containers, fixtures, captures) |
-| Our original approximate-autoexposure kernel (`ae.hlsl`) | UNVALIDATED kernels (passes 6–12) and community-4.0.2b/c-derived constants |
+| Reimplemented 4.1.1 kernels (`bench/shaders/reimpl411/`, MIT-derivation, byte-exact: full 28-pass homegrown chain + AE-ours) + validation evidence | The AMD DLLs themselves and anything raw extracted from them (containers, fixtures, captures) |
+| Proven autoexposure kernel (`bench/shaders/candidates/ae_411_ours/ae_ours.hlsl`, stock-container-exact modulo the viewport guard) | Community-4.0.2b/c-derived constants |
 | Engineering docs (`docs/`) | — |
 
 Rule of thumb: **code structure is open, data is closed.** Anything that is
@@ -87,16 +88,17 @@ kernels carrying AMD's notice. See `bench/shaders/reimpl411/README.md` and
 - `bench/workloads/` — `correctness_fuzz.py` (byte-exactness trials),
   `evaluate_corpus.py` (timed corpus evaluation), `manage_holdout.py`,
   `pix_stats.py`, validators.
-- `bench/shaders/candidates/ae_411/ae.hlsl` — original log-average
-  autoexposure kernel (approximate, research-grade).
-- `bench/shaders/reimpl411/` — eleven byte-exact 4.1.1 kernels + dispatch
-  manifest (see its README for provenance, evidence, and build commands).
-- `bench/provider411/` — FFX-compatible provider host code + a
-  bring-your-own-DLL build: supply the official 4.1.1 DLL, and
-  `bench/tools/build_411_dll.py` carves the 16 non-reimplemented containers
-  + t18 out of it (hash-verified), compiles our kernels, synthesizes the
-  constant buffers, and links a working DLL locally. See its README.
-  No AMD bytes vendored; the built DLL stays on your machine.
+- `bench/shaders/candidates/ae_411_ours/ae_ours.hlsl` — proven
+  autoexposure kernel (stock-container-exact modulo the viewport guard).
+- `bench/shaders/reimpl411/` — 28 byte-exact 4.1.1 kernels (full homegrown
+  chain: PRE + 12 neurals + 13 epilogues + POST) + dispatch manifest (see
+  its README for provenance, evidence, and build commands).
+- `bench/provider411/` — FFX-compatible provider host code (drives the 28
+  homegrown kernels) + a bring-your-own-DLL build: supply the official
+  4.1.1 DLL, and `bench/tools/build_411_dll.py` carves only the t18
+  initializer out of it (hash-verified), compiles our 28 kernels + AE-ours,
+  synthesizes the constant buffers, and links a working DLL locally. See
+  its README. No AMD bytes vendored; the built DLL stays on your machine.
 - `docs/evidence411/` — per-kernel validation records (oracle SHAs,
   cross-leg hashes, chain checks).
 - `bench/tools/correctness_taxonomy.py` — shared correctness classifier used

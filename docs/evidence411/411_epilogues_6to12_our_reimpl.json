@@ -1,0 +1,72 @@
+{
+ "date": "2026-09-08",
+ "classification": "EXACT_411",
+ "method": "micro m411 --root epi --warmup 0 --iterations 0 vs perpass oracle, GPU lock serialized, correctness-only",
+ "t18": "D:/fsr_dumps/411_quality/after_resource_26067_4c77b1307797a135.bin a54e552ff69a",
+ "cbv_slice272": "850f07bae9a2 frame-constant",
+ "events": {
+  "5112_epi6": {
+   "variant": "pass6_post",
+   "dispatch": "24,1,1",
+   "before_sha12": "0ec3574dd5f3",
+   "after_sha12": "c6ed93b942bd",
+   "reference_mismatches": 0,
+   "correctness_class": "EXACT_411",
+   "kernel": "bench/shaders/candidates/epi411/pass6_post.hlsl"
+  },
+  "5115_epi7": {
+   "variant": "pass7_post",
+   "dispatch": "24,1,1",
+   "before_sha12": "84a91379ac6c",
+   "after_sha12": "a6e17cc79039",
+   "reference_mismatches": 0,
+   "correctness_class": "EXACT_411",
+   "kernel": "bench/shaders/candidates/epi411/pass7_post.hlsl"
+  },
+  "5118_epi8": {
+   "variant": "pass8_post",
+   "dispatch": "24,1,1",
+   "before_sha12": "b3668195ba12",
+   "after_sha12": "b3668195ba12",
+   "reference_mismatches": 0,
+   "correctness_class": "EXACT_411",
+   "kernel": "bench/shaders/candidates/epi411/pass8_post.hlsl"
+  },
+  "5121_epi9": {
+   "variant": "pass9_post",
+   "dispatch": "47,1,1",
+   "before_sha12": "f8db6381d602",
+   "after_sha12": "cec1014ad644",
+   "reference_mismatches": 0,
+   "correctness_class": "EXACT_411",
+   "kernel": "bench/shaders/candidates/epi411/pass9_post.hlsl"
+  },
+  "5124_epi10": {
+   "variant": "pass10_post",
+   "dispatch": "47,1,1",
+   "before_sha12": "3e180df03274",
+   "after_sha12": "3e180df03274",
+   "reference_mismatches": 0,
+   "correctness_class": "EXACT_411",
+   "kernel": "bench/shaders/candidates/epi411/pass10_post.hlsl"
+  },
+  "5127_epi11": {
+   "variant": "pass11_post",
+   "dispatch": "94,1,1",
+   "before_sha12": "20dc4e7164b6",
+   "after_sha12": "8798b8c8781d",
+   "reference_mismatches": 0,
+   "correctness_class": "EXACT_411",
+   "kernel": "bench/shaders/candidates/epi411/pass11_post.hlsl"
+  },
+  "5130_epi12": {
+   "variant": "pass12_post",
+   "dispatch": "94,1,1",
+   "before_sha12": "db4cbaab53ca",
+   "after_sha12": "db4cbaab53ca",
+   "reference_mismatches": 0,
+   "correctness_class": "EXACT_411",
+   "kernel": "bench/shaders/candidates/epi411/pass12_post.hlsl"
+  }
+ }
+}

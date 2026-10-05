@@ -5,18 +5,30 @@ sources plus an **official AMD provider DLL you supply yourself**. No AMD
 bytes are vendored here: every non-reimplemented byte is carved from your
 DLL at build time and SHA-256-verified against the manifest pins.
 
-## What comes from where (28 passes)
+## What comes from where (28 passes, homegrown-full)
 
 | Component | Source at build time |
 |---|---|
-| 11 kernels (neural 1–5 + epilogues 0–5) | Compiled here from `bench/shaders/reimpl411/*.hlsl` (byte-identical to the validated blobs) |
-| 16 containers (PRE, POST, epilogues 6–12, neurals 6–12) | Carved from your official DLL, hash-verified (`extract_411_official.py`) |
-| t18 initializer (128 KiB) | Carved from your official DLL, hash-verified |
+| 28 kernels (PRE + 12 neurals + 13 epilogues + POST) | Compiled here from `bench/shaders/reimpl411/*.hlsl` (byte-identical to the validated blobs) |
+| t18 initializer (128 KiB) | Carved from your official DLL, hash-verified (`extract_411_official.py`) — the only carved byte |
 | PRE/POST constant templates | Zero-filled; every byte the shaders read is patched per-frame from live dispatch values (see below) |
 | Tensor slice (272 B) | Synthesized from the pinned working class (formula in `build_411_dll.py`) |
-| Autoexposure kernel | Compiled here from `bench/shaders/candidates/ae_411/ae.hlsl` (original approximate work) |
-| Host code (`provider.*`, `chain.cpp`, `frame.cpp`, `ffx_api_impl.cpp`) | This directory (our implementation) |
+| Autoexposure kernel | Compiled here from `bench/shaders/candidates/ae_411_ours/ae_ours.hlsl` (proven kernel: stock-container-exact modulo the viewport-bounds guard) |
+| RCAS sharpen (`cas_sharpen.hlsl`) | Thin wrapper over the public SDK's `rcas.hlsl` (proves the LINEAR no-AE variant containers; perceptual colorspace siblings are generated, not staged — see follow-ups) |
+| Host code (`provider.*`, `chain.cpp`, `frame.cpp`, `ffx_api_impl.cpp`) | This directory (our implementation: drives all 28 homegrown kernels, UP dispatch tables, CAS gating, DRS checks, colorspace selection) |
 | FFX API shapes | Your FidelityFX-SDK checkout (headers only, nothing vendored) |
+| Repro gen scripts (`bench/tools/gen_411_shader_blobs.py`, `gen_411_pass_table.py`, `gen_ae_blob.py`) | Staged under `bench/tools/`; they reference user-supplied fixture manifests (`bench/inputs/...`, not staged) — supply your own paths when running them |
+
+## Follow-ups (out of scope for this staging)
+
+- CAS colorspace variants (`cas_variants.{h,cpp}`): generated with embedded
+  DXBC — not staged. Needs a clean-room regen from your compiled CAS blobs.
+- UP tables (`up_shader_blobs.*`, 2160/4320-class rows): same — generated
+  with embedded DXBC, not staged. Needs a build-time regen pass extending
+  `build_411_dll.py` past the single-class model.
+- 2160/4320 classes: the staged host resolves them (multi-class tables,
+  `Drs2160Dispatch`/`UpDerivedDispatch`); the staged build script only emits
+  the single-class gen dir. Extending codegen is the remaining step.
 
 Why zero-filled constant buffers are exact: the published cbuffer
 forensics (`docs/evidence411/411_p47_cbv_footprint.json`) show PRE reads
@@ -42,8 +54,8 @@ python bench/tools/build_411_dll.py --dll <your official dll> `
   --ffx-sdk-root <your SDK checkout> --smoke
 ```
 
-This extracts (fail-closed unless all 16 containers + t18 verify), compiles
-the 12 HLSL sources, codegens into `<build>/gen`, and builds
+This extracts the t18 initializer (fail-closed unless the pinned hash verifies),
+compiles the 28 HLSL sources, codegens into `<build>/gen`, and builds
 `build/Release/amd_fidelityfx_upscaler_dx12.dll` plus the CPU-only smoke
 test. The output filename must stay as-is (game backends locate the
 provider by filename). The DLL is local-only (`*.dll` is gitignored) —

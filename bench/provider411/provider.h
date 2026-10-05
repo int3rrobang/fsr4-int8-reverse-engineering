@@ -1,5 +1,4 @@
-// 4.1.1 FFX-compatible provider - host dispatch + frame path.
-// See docs/PROVIDER_411_INTEGRATION.md for the integration story.
+// 4.1.1 FFX-compatible provider skeleton - P2 (analysis/PROVIDER_411_INTEGRATION.md)
 //
 // Ports the five measured root signatures (pre 26176, epi 26033, compute 26039,
 // nocbv 26044, post 26065) and the manifest-driven dispatch loop from the
@@ -15,6 +14,7 @@
 #include <vector>
 #include <d3d12.h>
 #include <dxgi.h>
+#include "cas_variants.h"
 
 struct ID3D12Device;
 struct ID3D12RootSignature;
@@ -24,14 +24,43 @@ struct ID3D12DescriptorHeap;
 struct ID3D12GraphicsCommandList;
 struct ID3D12CommandQueue;
 struct ID3D12Fence;
+struct fsr411_pass_entry;  // defined in pass_table.h (provider.cpp TU)
 
 namespace fsr411 {
 
-// Measured scratch/initializer geometry (Quality 960x540 transaction).
+// Measured scratch/initializer geometry per upscale class. 1080 class is the
+// Quality 960x540 transaction; 2160 class is the Quality 2560x1440 -> 3840x2160
+// transaction (scratch planes at 0 / 33,273,664, doubled working strides);
+// 4320 class is the Quality 5120x2880 -> 7680x4320 transaction (scratch
+// 332,352,256 B, quadrupled working strides).
 constexpr uint64_t kScratchSize = 20880256ull;
-constexpr uint64_t kInitializerSize = 131072ull;   // t18
+constexpr uint64_t kScratchSize2160 = 83232256ull;
+constexpr uint64_t kScratchSize4320 = 332352256ull;
+constexpr uint64_t kInitializerSize = 131072ull;   // t18 (class-invariant weights)
 constexpr uint64_t kTensorCbSize = 512ull;         // 272 B live (17 x uint4)
 constexpr uint32_t kHeapDescriptors = 31;          // 12 UAV (u0..u11) + 19 SRV (t0..t18)
+// Create-time class boundary (mirrors AMD ffx_provider_fsr4_dx12.cpp:1424):
+// maxUpscale <= 1920x1080 -> 1080 class; <= 3840x2160 -> 2160 class;
+// <= 7680x4320 -> 4320 class; above -> REFUSE at creation (rc=6 pattern).
+constexpr uint32_t kMaxUpscale1080W = 1920, kMaxUpscale1080H = 1080;
+constexpr uint32_t kUltraPerformanceCapturedW = 1920, kUltraPerformanceCapturedH = 1055;
+// Second measured UP surface (2026-09-09 1080p capture, adjudication record
+// ultraperformance_1080p_adjudication.json): same 28 containers, only dims
+// differ; see fsr411_pass_table_up_1080.
+constexpr uint32_t kUltraPerformance1080W = 1920, kUltraPerformance1080H = 1080;
+// Third + fourth UP surfaces (2026-09-09 1440p capture adjudication +
+// law-derived same-class 4K dims; see ultraperformance_up_highres_adjudication.json
+// and ultraperformance_2160class_build.json): measured 2560x1440 (render 853x480,
+// 3x) and law-derived 3840x2160 (render 1280x720). Same 2160-class payload set,
+// dims-only difference; see fsr411_pass_table_up_2160 / _4k.
+constexpr uint32_t kUltraPerformance2160W = 2560, kUltraPerformance2160H = 1440;
+constexpr uint32_t kUltraPerformance4kW = 3840, kUltraPerformance4kH = 2160;
+constexpr uint32_t kMaxUpscale2160W = 3840, kMaxUpscale2160H = 2160;
+constexpr uint32_t kMaxUpscale4320W = 7680, kMaxUpscale4320H = 4320;
+constexpr int kPassCount2160Full = 27;  // PRE + 12 neurals + 13 epis + POST
+constexpr int kPassCount4320Full = 27;  // PRE + 12 neurals + 13 epis + POST
+
+enum class ImgClass { C1080 = 0, C2160 = 1, C4320 = 2 };
 
 enum class PassClass {
     Unvalidated = 0,   // refuses activation unless Config::allow_unvalidated
@@ -43,6 +72,15 @@ enum class RootSig { Pre = 0, Epi, Compute, NoCbv, Post };
 
 struct Config {
     bool allow_unvalidated = false;   // research opt-in (fail-closed gate)
+    // Create-time maxima selecting the image class (default = 1080 class;
+    // existing callers construct Config{} and keep byte-identical behavior).
+    uint32_t maxUpscaleW = kMaxUpscale1080W;
+    uint32_t maxUpscaleH = kMaxUpscale1080H;
+    // Preset selects are mutually exclusive and pinned for the context
+    // lifetime. DRS comes from the dynamic-resolution create flag; Ultra
+    // Performance comes from the ordinary 3x create ratio.
+    bool isDrs = false;
+    bool isUltraPerformance = false;
 };
 
 // P3 chain-validation results for one checkpoint.
@@ -72,6 +110,27 @@ public:
     bool Init(ID3D12Device* device, const Config& cfg, std::string* err);
     // Creates the compute PSO for every pass in pass_table.h.
     bool CreatePassPSOs(std::string* err, std::vector<PassReport>* reports = nullptr);
+    bool CreatePsoForEntry(int index, std::string* err);
+    bool CreateCasPso(const unsigned char* dxbc, uint32_t size, std::string* err);
+    bool RecreateCasPso(std::string* err);
+    // The RCAS container for the current frame. Official 4.1.1 selects RCAS,
+    // PRE, and POST by colorspace; SetColorspace changes all three atomically.
+    const struct fsr411_cas_blob* CasBlob() const;
+    // FFX_MLSR_COLORSPACE for this frame (0 LINEAR, 1 NON_LINEAR, 2 SRGB, 3 PQ),
+    // as the app asks for it: NON_LINEAR arrives as a create flag, SRGB/PQ as
+    // dispatch flags. A change atomically re-creates PRE, POST, and RCAS.
+    bool SetColorspace(int colorspace, bool autoExposure, std::string* err);
+    int colorspace() const { return colorspace_; }
+    // SRV register at which the selected container of `pix_pass` declares its
+    // exposure texture (FSR411_NO_SRV when it declares none). LINEAR PRE/POST
+    // use t17; every perceptual PRE/POST variant compiles exposure to 1.0.
+    uint32_t ActiveExposureSrv(const char* pix_pass) const;
+    bool auto_exposure() const { return autoExposure_; }
+    // Records the AUTO_EXPOSURE selection (create-time in every host we have
+    // seen) and re-creates the RCAS PSO if it ever changes, because the AE
+    // sibling is a different container whose exposure lands at a different
+    // register.
+    bool SetAutoExposure(bool autoExposure, std::string* err);
     // Records the full PASS_0..PASS_26 dispatch sequence onto an open command
     // list. Fails closed on UNVALIDATED_411 passes unless allowed/skipped.
     bool RecordFrame(ID3D12GraphicsCommandList* cl, bool skip_unvalidated,
@@ -93,9 +152,7 @@ public:
     // POST (26065) typed set: t3/t9/t17 SRVs + u1/u2/u6 typed UAVs + cbv1
     // (24576 B export).
     bool CreatePostResources(const std::string& inputsDir, std::string* err);
-    // Writes the synthesized CsTensorSizes slice (272 B, 17 slots x (w,h,0,0);
-    // slot->pyramid-level layout measured, values from the working class) into
-    // the tensor CBV.
+    // Writes the captured CsTensorSizes slice (272 B) into the tensor CBV.
     bool SetTensorCbBytes(const uint8_t* data, size_t n, std::string* err);
     bool SetTensorCbUniform(uint32_t x, uint32_t y, uint32_t z, uint32_t w, std::string* err);
     bool RecordPre(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t dy, uint32_t dz, std::string* err);
@@ -107,6 +164,47 @@ public:
     // RecordMiddlePasses (bind root + PSO, dispatch, UAV barrier on scratch).
     bool RecordOneMiddlePass(ID3D12GraphicsCommandList* cl, int passNum,
                              std::vector<PassReport>* reports, std::string* err);
+    // DRS-2160 per-output dispatch geometry (one shared function; no caller
+    // duplicates the rule). The official 2160-class chain (same proven 2160
+    // payloads as non-DRS, common a54e552f t18) is selected at both 2560x1440
+    // and 3840x2160 output, but the middle grids differ per output
+    // (bench/results/411_sample_preset_resolution_matrix_20260909.json and
+    // the pix_sample_411_drs_{1440,2160} dispatch inventories):
+    //   neural P2/P4/P24   = (ceil(outW/128), outH/2)
+    //   neural P6/P8/P10/P20/P22 = (ceil(outW/256), ceil(outH/4))
+    //   neural P12/P14/P16/P18   = (ceil(outW/512), ceil(outH/8))
+    //     (P14/P16 measure 5x180 at 1440p and 8x270 at 4K: the fixed-table
+    //     16x540 values are Quality-2160 reference only and are never used
+    //     on the DRS path);
+    //   epilogues via the source-grounded tier formula (epi411 kernel: k from
+    //     the active tensor tier and class maxima, groups = ceil(k/32);
+    //     tiers = aligned upscale/(2,4,8), maxima 1920x1080 / 960x540 /
+    //     480x270 for P1/P3/P5/P23/P25, P7/P9/P11/P19/P21, P13/P15/P17).
+    //     Yields exactly the measured 216/108/55 at 2560x1440 and 188/94/47
+    //     at 3840x2160, and generalizes within class.
+    // Returns false (fail-closed, caller reports the pass explicitly) when
+    // no rule applies: pass numbers outside 1..25, zero dimensions, outputs
+    // above 3840x2160 (4320 DRS stays fail-closed), odd neural heights, and
+    // outputs a tier does not divide evenly.
+    static bool Drs2160Dispatch(uint32_t pass, uint32_t outW, uint32_t outH,
+                                uint32_t* x, uint32_t* y, uint32_t* z);
+    // Universal-res UP derivation: same proven laws as Drs2160Dispatch, but
+    // (a) neural groups + tier inputs use the 8-ALIGNED output (the UP-1055
+    // capture proves aligned-height groups: 1055 -> groups of 1056), and
+    // (b) tier maxima are per-class (1080: 960x540/480x270/240x135; 2160:
+    // 1920x1080/960x540/480x270; 4320: 3840x2160/1920x1080/960x540). The
+    // generalized formula reproduces every measured UP point exactly:
+    // 94/47/24 @1920x1055 and 1920x1080, 216/108/55 @2560x1440,
+    // 188/94/47 @3840x2160. pass 1..25 only (PRE/POST are ceil(out/16,32),
+    // derived in ResolveDispatch).
+    static bool UpDerivedDispatch(uint32_t pass, uint32_t outW, uint32_t outH,
+                                  ImgClass cls, uint32_t* x, uint32_t* y, uint32_t* z);
+    // Latches the active DRS output size the dispatch override below derives
+    // grids from. Defaults to the create-time max upscale (Init); the frame
+    // path re-latches per dispatch from the actual output texture, so
+    // alternating 1440p/4K outputs need no caller action. Refuses zero and
+    // above-2160-class sizes explicitly (4320 DRS stays fail-closed).
+    bool SetDrsOutputSize(uint32_t w, uint32_t h, std::string* err);
     // ORACLE_STAGES debug: enable inline scratch snapshots + hash them.
     void set_dbg_stages(bool v) { dbgStages_ = v; }
     bool StageHash(int idx, uint64_t* out, std::string* err);
@@ -157,7 +255,11 @@ public:
     bool ZeroFrameState(std::string* err);
     // Writes caller+internal views into ring set [0..2] and activates it for
     // RecordPre/RecordPost. UseFrameHeaps(-1) restores fixture heaps (P3).
-    bool BuildFrameHeaps(const FrameBindings& b, int ring, std::string* err);
+    // sharpen=true redirects the POST u2 slot to the internal CAS temp
+    // (caller output is written by the CAS pass instead); false leaves every
+    // descriptor byte-identical to the no-CAS build.
+    bool BuildFrameHeaps(const FrameBindings& b, int ring, std::string* err,
+                         bool sharpen);
     void UseFrameHeaps(int ring);
     // P4.1: patches the per-frame live constants (jitter, mv scale/cancel,
     // reset, preExposure pair) into ring set [0..2] from dispatch values.
@@ -165,7 +267,8 @@ public:
     // dispatch render/upscale sizes (rw,rh,uw,uh).
     bool PatchFrameCbvs(int ring, float jx, float jy, float mvx, float mvy,
                         float mvjcx, float mvjcy, uint32_t reset,
-                        float preExp, float prevPreExp, std::string* err,
+                        float preExp, float prevPreExp,
+                        uint32_t rcasEnabled, float rcasSharpness, std::string* err,
                         uint32_t rw = 1280, uint32_t rh = 720,
                         uint32_t uw = 1920, uint32_t uh = 1080);
     // P4.5: maps a caller depth resource's REAL DXGI format to a compatible
@@ -181,10 +284,38 @@ public:
     // middle passes keep their fixed working-res dispatches.
     bool RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                              int ring, std::vector<PassReport>* reports, std::string* err,
-                             bool autoExposure = false);
-    // P4.6: runs the approximate AE kernel (color -> aeTex_) ahead of PRE.
+                             bool autoExposure = false,
+                             bool sharpen = false, float sharpness = 0.0f,
+                             float sharpenPreExposure = 1.0f,
+                             float aePreExposure = 1.0f,
+                             uint32_t renderW = 0, uint32_t renderH = 0);
+    // P4.6/AE-live: runs the proven AE kernel (ae_ours, stock ebd1c205 +
+    // the viewport bounds guard, exact-size-identical) ahead of PRE when the
+    // game sets autoExposure. Owns
+    // the 26063-exact root (UAV3 u0-u2 + SRV1 t0 + root CBV b0), the
+    // AutoExposureSPDConstants staging (ffxSpdSetup from the actual render
+    // size + preExposure), and the 20x12-class dispatch (ceil(w/64),
+    // ceil(h/64)). Writes aeTex_ (u2: current/previous exposure), which the
+    // caller feeds back as b.expoTex (PRE/POST t17, CAS t6). Untouched when
+    // autoExposure is false: the no-AE path is byte-identical to before.
     bool RecordAutoExposure(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
-                            std::string* err);
+                            float preExposure, std::string* err,
+                            uint32_t renderW = 0, uint32_t renderH = 0);
+    // P4.9 CAS sharpen (stock FSR4 RCAS_PASS, linear/no-AE variant): runs
+    // ONLY when the dispatch sets enableSharpening AND sharpness > 0.
+    // Reads the POST output from the internal temp (casTemp_) + exposure,
+    // writes the caller output. Self-contained: owns its heap views, its
+    // 32-B CB staging (FsrRcasCon(-2*sharpness+2) + preExposure, mirroring
+    // stock's RcasConstants layout), and the temp UAV->SRV->UAV cycle.
+    // When never called, the frame path is bit-identical to the no-CAS build.
+    bool RecordCasSharpen(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                          float sharpness, float preExposure, std::string* err);
+    // CPU mirror of stock FsrRcasCon (+preExposure row): fills the 32-B
+    // RcasConstants block. Bit-exact vs stock: con[0] is exp2f of the
+    // remapped stops (same CRT), con[1] RNE half-pack (shader-dead: the
+    // compiled kernel only consumes dword 0), con[2..3]/pad zero.
+    static void CasConstants(float sharpness, float preExposure, uint32_t outCon[4],
+                             float* outPreExposure);
     ID3D12Resource* aeExposureTex() const { return aeTex_; }
     ID3D12Device* device() const { return device_; }
     ID3D12Resource* frameHistory() const { return histTex_; }
@@ -192,11 +323,16 @@ public:
     ID3D12Resource* frameReproj() const { return reprojTex_; }
     ID3D12Resource* frameExposureOnes() const { return expoOnesTex_; }
 
+    bool is_drs() const { return isDrs_; }
+    bool is_ultra_performance() const { return isUltraPerformance_; }
     ID3D12Resource* scratch() const { return scratch_; }
     ID3D12Resource* initializer() const { return initializer_; }
     ID3D12Resource* tensor_cb() const { return tensorCb_; }
     ID3D12Resource* framePreCbv0() const { return framePreCbv_[0]; }
     ID3D12DescriptorHeap* heap() const { return heap_; }
+    ImgClass img_class() const { return imgClass_; }
+    uint64_t scratch_size() const { return scratchSize_; }
+    int active_pass_count() const { return activeCount_; }
     uint32_t pso_created_count() const { return psoCreated_; }
     uint32_t pso_total() const { return psoTotal_; }
 
@@ -204,12 +340,52 @@ private:
     bool CreateRootSignatures(std::string* err);
     bool CreateCommonResources(std::string* err);
     bool CreateCommonViews(std::string* err);
+    bool BuildPsoForEntry(int index, int colorspace, ID3D12PipelineState** out,
+                          std::string* err) const;
+    bool RecreateColorspacePsos(int colorspace, bool autoExposure, std::string* err);
     void BindRoot(ID3D12GraphicsCommandList* cl, RootSig root);
     int FindPassIndex(const char* pix_pass) const;
+    bool CheckClassComplete(std::string* err) const;
 
     ID3D12Device* device_ = nullptr;
     Config cfg_;
     uint32_t descriptorSize_ = 64;
+    // Create-time image class (from cfg maxima): selects the scratch size,
+    // the active dispatch table, and the tensor-CBV pyramid. 1080 defaults
+    // keep every existing path byte-identical.
+    ImgClass imgClass_ = ImgClass::C1080;
+    int colorspace_ = 0;        // FFX_MLSR_COLORSPACE for PRE + POST + RCAS
+    bool autoExposure_ = false; // create-time FFX_UPSCALE_ENABLE_AUTO_EXPOSURE
+    bool isDrs_ = false;  // latched from Config::isDrs at Init; pins DRS tables
+    bool isUltraPerformance_ = false;  // latched 3x preset; pins UP table
+    // Active DRS output size for the Drs2160Dispatch override (defaults to
+    // the create-time max upscale; re-latched per frame from the output
+    // texture). Only read when isDrs_ && imgClass_ == C2160; every other
+    // path dispatches verbatim table values, byte-identical to before.
+    uint32_t drsOutW_ = 0;
+    uint32_t drsOutH_ = 0;
+    // UP dispatch geometry latch (create-time max upscale; UP outputs are
+    // fixed at create, unlike DRS). Only read when isUltraPerformance_.
+    uint32_t upOutW_ = 0;
+    uint32_t upOutH_ = 0;
+    // Resolves one pass dispatch: verbatim table values except on the
+    // DRS-2160 path, which derives grids from drsOutW_/drsOutH_ (PRE =
+    // ceil(out/16), POST = ceil(out/32), middles via Drs2160Dispatch).
+    // Fail-closed with an explicit per-pass message when no rule applies.
+    bool ResolveDispatch(int passNum, const struct fsr411_pass_entry& e,
+                         uint32_t dx[3], std::string* err);
+    // Stages the 17 live tensor-CBV uint4 x/y from drsOutW_/drsOutH_ on the
+    // DRS-2160 path, using the capture-decoded slot map (full {1,14,15,16} =
+    // upscale; half {0,2,3,12,13} = upscale/2; quarter {4,5,6,10,11} =
+    // upscale/4; eighth {7,8,9} = upscale/8; z/w are 0 in every captured
+    // slice, verified identical across the 1080/2160/4320 embeddings).
+    // No-op (returns true, touches nothing) on every other path. Upload-heap
+    // write: lands before the caller submits the recorded list (the frame
+    // path records then submits sequential fenced frames).
+    bool PatchDrsTensorCb(std::string* err);
+    uint64_t scratchSize_ = kScratchSize;
+    const struct fsr411_pass_entry* activeTable_ = nullptr;
+    int activeCount_ = 0;
 
     // Root signatures (measured, PIX obj ids in comments)
     ID3D12RootSignature* rootEpi_ = nullptr;      // 26033: UAV12 + root CBV b0
@@ -267,13 +443,37 @@ private:
     ID3D12Resource* framePostCbv_[3] = {};
     ID3D12Resource* activePreCbv_ = nullptr;   // null = P3 fixture buffer
     ID3D12Resource* activePostCbv_ = nullptr;
-    // P4.6 approximate auto-exposure (flag-gated): minimal util root sig
-    // (SRV table + UAV table + 2 root constants) + AE PSO + 2x1 R32F target +
-    // 2-desc heap rewritten per AE dispatch. Idle state: UAV (mirrors reproj).
-    ID3D12RootSignature* rootUtil_ = nullptr;
+    // AE-live auto-exposure (flag-gated): the proven kernel (ae_ours,
+    // stock ebd1c205 + the viewport bounds guard, exact-size-identical)
+    // under the 26063-exact root
+    // (UAV table u0-u2 + SRV table t0 + root CBV b0; the EPI-shaped root
+    // rejects this shader at PSO create with E_INVALIDARG - no SRV table).
+    // u0 = 1x1 R32_UINT atomic, u1 = 80x45 R32_FLOAT tile means (covers every
+    // class: 5120x2880 -> 80x45 tiles max), u2 = aeTex_ (2x1 R32F exposure).
+    // 4-desc heap rewritten per AE dispatch + 256-B CBV upload staging the
+    // 32-B AutoExposureSPDConstants. Idle state: all three UAV (mirrors
+    // reproj); aeTex_ flips UAV->SRV for PRE/POST and back per AE frame.
+    ID3D12RootSignature* rootAe_ = nullptr;
     ID3D12PipelineState* aePSO_ = nullptr;
     ID3D12Resource* aeTex_ = nullptr;
+    ID3D12Resource* aeAtomic_ = nullptr;
+    ID3D12Resource* aeMip5_ = nullptr;
+    ID3D12Resource* aeCbv_ = nullptr;
     ID3D12DescriptorHeap* aeHeap_ = nullptr;
+    // P4.9 CAS sharpen shells (allocated always, dispatched only when the
+    // frame asks for sharpening): the shared compute root (26039: UAV12 +
+    // SRV19 + root CBV b0) already spans the shader's u11/t6/t18/b0 binding,
+    // so no new root signature (a minimal table would NOT cover u11/t18).
+    // CAS PSO, RGBA16F temp at max upscale (POST u2 redirect target, mirrors
+    // stock rw_output_color_for_rcas), 31-desc heap rewritten per sharpened
+    // dispatch (out at u11, expo at t6, temp at t18; dummies elsewhere),
+    // 32-B upload CB. Idle state: temp UAV.
+    ID3D12PipelineState* casPSO_ = nullptr;
+    ID3D12Resource* casTemp_ = nullptr;
+    ID3D12DescriptorHeap* casHeap_ = nullptr;
+    ID3D12Resource* casCbv_ = nullptr;
+    bool BuildCasHeap(const FrameBindings& b, std::string* err);
+    bool StageCasCb(float sharpness, float preExposure, std::string* err);
     // immediate-execution support
     ID3D12CommandQueue* queue_ = nullptr;
     ID3D12CommandAllocator* alloc_ = nullptr;

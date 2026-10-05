@@ -3,12 +3,12 @@
 an official AMD provider DLL you supply yourself.
 
 Pipeline (no AMD bytes vendored; everything proprietary is derived locally):
-  1. extract_411_official.py carves the 16 non-reimplemented containers
-     (PRE, POST, unvalidated epilogues/neurals) + the t18 initializer out of
-     your official DLL, hash-verified against the manifest pins.
-  2. dxc compiles the 11 reimplemented kernels (bench/shaders/reimpl411/)
-     and the approximate autoexposure kernel (candidates/ae_411/ae.hlsl).
-     The 11 outputs are byte-identical to the validated blobs (see the
+  1. extract_411_official.py carves the t18 initializer out of your
+     official DLL, hash-verified against the pinned model hash. (All 28
+     passes are reimplemented, so no AMD containers are needed.)
+  2. dxc compiles the 28 reimplemented kernels (bench/shaders/reimpl411/)
+     and the proven autoexposure kernel (candidates/ae_411_ours/ae_ours.hlsl).
+     The 28 outputs are byte-identical to the validated blobs (see the
      reimpl411 README); the build refuses to continue on any compile error.
   3. Codegen emits shader_blobs.cpp/.h, pass_table.h, cbv_blobs.inc
      (zero-filled PRE/POST templates + a synthesized 272 B tensor slice),
@@ -45,7 +45,7 @@ HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parents[2]
 PROVIDER_DIR = PUBLIC_ROOT / "bench/provider411"
 DEFAULT_MANIFEST = PUBLIC_ROOT / "bench/shaders/reimpl411/manifest_411_quality_p4.json"
-AE_HLSL = PUBLIC_ROOT / "bench/shaders/candidates/ae_411/ae.hlsl"
+AE_HLSL = PUBLIC_ROOT / "bench/shaders/candidates/ae_411_ours/ae_ours.hlsl"
 
 PRE_CBV_SIZE = 35584
 POST_CBV_SIZE = 24576
@@ -122,9 +122,9 @@ def main():
     gen = Path(args.gen_dir).resolve() if args.gen_dir else build_dir / "gen"
     gen.mkdir(parents=True, exist_ok=True)
 
-    # 1. Extract official bits.
+    # 1. Extract official bits (t18 only; all 28 passes are homegrown).
     ext_dir = build_dir / "extracted"
-    print("== step 1/4: extracting official containers + t18 ==")
+    print("== step 1/4: extracting official t18 ==")
     r = subprocess.run([sys.executable, str(HERE.parent / "extract_411_official.py"),
                         "--dll", args.dll, "--out-dir", str(ext_dir),
                         "--manifest", args.manifest])
@@ -140,26 +140,58 @@ def main():
     print("== step 2/4: compiling reimplemented kernels ==")
     dxbc_dir = build_dir / "dxbc"
     dxbc_dir.mkdir(parents=True, exist_ok=True)
+    # Per-kernel compile spec (from the validation evidence: pre_rev_411.json
+    # defines + candidate compiler strings, ae_ours.hlsl rebuild comment).
+    # PRE/POST/AE need -enable-16bit-types; PRE needs the FFX_MLSR_* defines
+    # (evidence-pinned Quality permutation) + include dirs for the staged
+    # headers and the SDK ml2code_runtime; AE needs the SDK gpu includes.
+    ffx_sdk = Path(args.ffx_sdk_root) if args.ffx_sdk_root else None
+    PRE_DEFINES = ["-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1", "-DFFX_MLSR_COLORSPACE=0",
+                   "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
+                   "-DFFX_MLSR_LOW_RES_MV=1", "-DFFX_MLSR_RESOLUTION=0"]
+    PRE_ENTRY = "fsr4_model_v07_fp8_no_scale_prepass"
+    POST_ENTRY = "fsr4_model_v07_fp8_no_scale_postpass"
+    REIMPL_DIR = PUBLIC_ROOT / "bench/shaders/reimpl411"
+
+    def compile_spec(stem):
+        if stem == "pre_rev_411":
+            inc = ["-I", str(REIMPL_DIR)]
+            if ffx_sdk:
+                inc += ["-I", str(Path(ffx_sdk) / "Kits/FidelityFX/upscalers/fsr4/dx12")]
+            return (["-T", "cs_6_6", "-E", PRE_ENTRY, "-enable-16bit-types",
+                     "-HV", "2021", "-O3"] + PRE_DEFINES + inc)
+        if stem == "post_rev_411":
+            return (["-T", "cs_6_6", "-E", POST_ENTRY, "-enable-16bit-types",
+                     "-HV", "2021", "-O3", "-I", str(REIMPL_DIR)])
+        if stem.startswith("pass"):
+            return ["-T", "cs_6_6", "-E", "main", "-HV", "2021", "-O3"]
+        return ["-T", "cs_6_6", "-E", stem, "-HV", "2021", "-O3"]
+
     compiled = {}  # pix_pass -> bytes
     for p in passes:
         if p["classification"] != "EXACT_411" or not p.get("kernel"):
             continue
+        if "AUTOEXPOSURE" in p["pix_pass"]:
+            continue  # AE compiled separately below (cs_6_4 + SDK includes)
         src = PUBLIC_ROOT / p["kernel"]
         if not src.is_file():
             print(f"missing kernel source {src} (fail-closed)")
             sys.exit(2)
         stem = src.stem
-        entry = "main" if stem.startswith("pass") else stem
         out = dxbc_dir / f"{stem}.dxbc"
-        run([dxc, str(src), "-T", "cs_6_6", "-E", entry, "-HV", "2021", "-O3",
-             "-Fo", str(out)])
+        run([dxc, str(src)] + compile_spec(stem) + ["-Fo", str(out)])
         compiled[p["pix_pass"]] = out.read_bytes()
         print(f"  {p['pix_pass']}: {src.name} ({len(compiled[p['pix_pass']])} B)")
     ae_out = dxbc_dir / "ae.dxbc"
-    run([dxc, str(AE_HLSL), "-T", "cs_6_6", "-E", "main", "-enable-16bit-types",
-         "-HV", "2021", "-O3", "-Fo", str(ae_out)])
+    ae_inc = []
+    if ffx_sdk:
+        ae_inc = ["-I", str(Path(ffx_sdk) / "Kits/FidelityFX/api/internal/gpu"),
+                  "-I", str(Path(ffx_sdk) / "Kits/FidelityFX/upscalers/fsr4/include/gpu")]
+    run([dxc, str(AE_HLSL), "-T", "cs_6_4", "-E", "main", "-HV", "2021", "-O3",
+         "-DFFX_GPU=1", "-DFFX_HLSL=1"] + ae_inc + ["-Fo", str(ae_out)])
     ae_dxbc = ae_out.read_bytes()
-    print(f"  AE: ae.hlsl ({len(ae_dxbc)} B)")
+    print(f"  AE: ae_ours.hlsl ({len(ae_dxbc)} B)")
+    compiled["FFX_FSR4_SPD_AUTOEXPOSURE_PASS"] = ae_dxbc
 
     # 3. Codegen.
     print("== step 3/4: emitting generated sources ==")
@@ -265,8 +297,8 @@ def main():
     (gen / "t18_blob.inc").write_text("\n".join(t18_lines) + "\n", encoding="utf8")
 
     ae_lines = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
-                "// Approximate autoexposure kernel, compiled from",
-                "// bench/shaders/candidates/ae_411/ae.hlsl (original work)."]
+                "// Proven autoexposure kernel, compiled from",
+                "// bench/shaders/candidates/ae_411_ours/ae_ours.hlsl (proven work)."]
     emit_c_array("kAeDxbc", ae_dxbc, "static const unsigned char", ae_lines)
     ae_lines.append(f"static const unsigned kAeDxbcSize = {len(ae_dxbc)};")
     (gen / "ae_blob.inc").write_text("\n".join(ae_lines) + "\n", encoding="utf8")

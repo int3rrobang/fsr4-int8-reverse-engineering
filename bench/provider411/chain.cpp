@@ -159,13 +159,17 @@ bool Provider::CreatePreResources(const std::string& inputsDir, std::string* err
     //   cbv1 = whole 35584 B export (DXIL reads regs 0-5 only).
     auto load = [&](const char* name) { return LoadFileBytes(inputsDir + "/" + name); };
     struct TexSpec { DXGI_FORMAT fmt; UINT w, h; const char* file; };
-    auto spec = [](int slot) -> TexSpec {
+    // 2160 class geometry is exactly 2x per axis (render 2560x1440, output
+    // 3840x2160), 4320 is 4x (render 5120x2880, output 7680x4320);
+    // exposure stays 2x1.
+    const UINT k2 = (imgClass_ == ImgClass::C4320) ? 4 : (imgClass_ == ImgClass::C2160) ? 2 : 1;
+    auto spec = [k2](int slot) -> TexSpec {
         switch (slot) {
-            case 0:  return { DXGI_FORMAT_R16G16B16A16_FLOAT, 1920, 1080, "t0.bin" };
-            case 1:  return { DXGI_FORMAT_R16G16_FLOAT,       1280,  720, "t1.bin" };
-            case 2:  return { DXGI_FORMAT_R32_FLOAT,          1280,  720, "t2.bin" };
-            case 3:  return { DXGI_FORMAT_R11G11B10_FLOAT,    1280,  720, "t3.bin" };
-            case 4:  return { DXGI_FORMAT_R8G8B8A8_UNORM,     1920, 1080, "t4.bin" };
+            case 0:  return { DXGI_FORMAT_R16G16B16A16_FLOAT, 1920 * k2, 1080 * k2, "t0.bin" };
+            case 1:  return { DXGI_FORMAT_R16G16_FLOAT,       1280 * k2,  720 * k2, "t1.bin" };
+            case 2:  return { DXGI_FORMAT_R32_FLOAT,          1280 * k2,  720 * k2, "t2.bin" };
+            case 3:  return { DXGI_FORMAT_R11G11B10_FLOAT,    1280 * k2,  720 * k2, "t3.bin" };
+            case 4:  return { DXGI_FORMAT_R8G8B8A8_UNORM,     1920 * k2, 1080 * k2, "t4.bin" };
             case 17: return { DXGI_FORMAT_R32_FLOAT,             2,    1, "t17.bin" };
             default: return { DXGI_FORMAT_UNKNOWN,               0,    0, nullptr };
         }
@@ -193,7 +197,7 @@ bool Provider::CreatePreResources(const std::string& inputsDir, std::string* err
     {
         D3D12_RESOURCE_DESC d = {};
         d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        d.Width = 1920; d.Height = 1080; d.DepthOrArraySize = 1; d.MipLevels = 1;
+        d.Width = 1920 * k2; d.Height = 1080 * k2; d.DepthOrArraySize = 1; d.MipLevels = 1;
         d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; d.SampleDesc.Count = 1;
         d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -277,19 +281,20 @@ bool Provider::CreatePostResources(const std::string& inputsDir, std::string* er
     //   pre-states, cbv1.bin (24576 B export, bound whole).
     auto load = [&](const char* name) { return LoadFileBytes(inputsDir + "/" + name); };
     struct TexSpec { DXGI_FORMAT fmt; UINT w, h; const char* file; };
-    auto srvSpec = [](int slot) -> TexSpec {
+    const UINT k2 = (imgClass_ == ImgClass::C4320) ? 4 : (imgClass_ == ImgClass::C2160) ? 2 : 1;
+    auto srvSpec = [k2](int slot) -> TexSpec {
         switch (slot) {
-            case 3:  return { DXGI_FORMAT_R11G11B10_FLOAT,    1280,  720, "t3.bin" };
-            case 9:  return { DXGI_FORMAT_R16G16B16A16_FLOAT, 1920, 1080, "t9.bin" };
+            case 3:  return { DXGI_FORMAT_R11G11B10_FLOAT,    1280 * k2,  720 * k2, "t3.bin" };
+            case 9:  return { DXGI_FORMAT_R16G16B16A16_FLOAT, 1920 * k2, 1080 * k2, "t9.bin" };
             case 17: return { DXGI_FORMAT_R32_FLOAT,             2,    1, "t17.bin" };
             default: return { DXGI_FORMAT_UNKNOWN,               0,    0, nullptr };
         }
     };
-    auto uavSpec = [](int slot) -> TexSpec {
+    auto uavSpec = [k2](int slot) -> TexSpec {
         switch (slot) {
-            case 1: return { DXGI_FORMAT_R16G16B16A16_FLOAT, 1920, 1080, "u1_before.bin" };
-            case 2: return { DXGI_FORMAT_R11G11B10_FLOAT,    1920, 1080, "u2_before.bin" };
-            case 6: return { DXGI_FORMAT_R8G8B8A8_UNORM,     1920, 1080, "u6_before.bin" };
+            case 1: return { DXGI_FORMAT_R16G16B16A16_FLOAT, 1920 * k2, 1080 * k2, "u1_before.bin" };
+            case 2: return { DXGI_FORMAT_R11G11B10_FLOAT,    1920 * k2, 1080 * k2, "u2_before.bin" };
+            case 6: return { DXGI_FORMAT_R8G8B8A8_UNORM,     1920 * k2, 1080 * k2, "u6_before.bin" };
             default: return { DXGI_FORMAT_UNKNOWN,             0,    0, nullptr };
         }
     };
@@ -439,6 +444,7 @@ std::vector<uint8_t> Provider::pre_cbv_bytes(std::string* err) {
 
 bool Provider::RecordPre(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t dy, uint32_t dz, std::string* err) {
     const int psoIdx = FindPassIndex("FFX_FSR4_PASS_0");
+    if (psoIdx < 0 || !psos_[psoIdx]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_0");
     ID3D12DescriptorHeap* heap = activePreHeap_ ? activePreHeap_ : preHeap_;
     ID3D12DescriptorHeap* heaps[] = {heap};
     cl->SetDescriptorHeaps(1, heaps);
@@ -461,6 +467,7 @@ bool Provider::RecordPre(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t dy
 
 bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t dy, uint32_t dz, std::string* err) {
     const int psoIdx = FindPassIndex("FFX_FSR4_PASS_26");
+    if (psoIdx < 0 || !psos_[psoIdx]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_26");
     ID3D12DescriptorHeap* heap = activePostHeap_ ? activePostHeap_ : postHeap_;
     ID3D12DescriptorHeap* heaps[] = {heap};
     cl->SetDescriptorHeaps(1, heaps);
