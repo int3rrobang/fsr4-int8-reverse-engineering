@@ -11,7 +11,7 @@
 // 4.1.1 logical pass 6 reimplementation (our_reimplementation) - Global 5111
 // StridedConv2x2: 32ch -> 64ch, /2 spatial. Decoded from container
 // 3b6977a46a8cc9b2 (fsr4_model_v07_fp8_no_scale_pass6) and validated
-// byte-exact by bench/tools/pass6_sim.py against the captured oracle before
+// byte-exact by a private capture fixture; record: docs/evidence411/411_5111_pass6_our_reimpl.json against the captured oracle before
 // this HLSL was authored.
 //
 // Weights and biases are RUNTIME data in the t18 initializer:

@@ -1,0 +1,455 @@
+{
+ "updated": "2026-08-31T03:20:00Z",
+ "branch": "harness/pass4-multibackend",
+ "model_assets": {
+  "original_onnx_available": false,
+  "initializers": "89216 B INT8 per preset (6 presets) + 130088 FP8 no-scale; inventoried 50 assets",
+  "model_graph_reconstruction": "done \u2014 MODEL.md + graph.json with 14 passes (PRE->neural 0..13->POST), repeated families recognized"
+ },
+ "breakdown_pdf": {
+  "extracted": true,
+  "pages": 7,
+  "useful_semantics": [
+   "Pipeline PRE->neural(39-layer U-Net)->POST, Kernel Prediction Network (oriented Gaussian h,w,tilt + blend + 4 recurrent)",
+   "Input 7ch @1920x1080 (reprojected recurrent+history+depth+grayscale+colorfulness), Output 8ch (3 Gaussian +1 blend +4 recurrent)",
+   "Per-pass dims/channels: 1920x1080x7->960x540x16->480x270x32->240x135x64->480x270x32->960x540x16->1920x1080x8",
+   "Pass4 is FasterNetBlock<32,1> with partial 3x3(16ch)+pw 32->64->32, residual; ~100k params total",
+   "Quant INT8 via ML2Code, fusion PRE into pass0 and POST into pass13"
+  ],
+  "provenance": "fsr-4-breakdown.pdf pp2-4 Appendix, cross-checked with HLSLI and passes_1080.hlsl"
+ },
+ "contract": {
+  "fasternet32": "done \u2014 CONTRACT.md + contract.json (dimensions, layouts, weights, scales, DP4A/packing/requant/residual/boundary, logical=physical clarification 2026-08-31, unknowns flagged, provenance, no [unroll] leakage)",
+  "unresolved_semantics": [
+   "HLSL round tie-breaking rule (PTX round.ties-to-even vs HLSL round half-away \u2014 empirical oracle is DXBC)",
+   "dot overflow UB (int32 safe for this config, 3x3x4*127*127 < 2^31)"
+  ]
+ },
+ "fixtures_oracle": {
+  "count": 20,
+  "deterministic": true,
+  "families": [
+   "zero",
+   "ones",
+   "sequential",
+   "seeded_random x13",
+   "edge_saturation x2",
+   "checker"
+  ],
+  "manifest": "bench/kernel_harness/kernels/fasternet32/fixtures/manifest.json",
+  "hlsl_exact": "oracle is HLSL DXBC via fsr4bench.exe generic pass4 \u2014 20/20 exact via micro pass4 --correctness-only, 668us median warmup200 iter500 (stock) / 381us gold_unroll via same harness+lock, gpu-lock serialized, outputOffset 12441600 corrected",
+  "xorshift_fix": "2026-08-31 fixed 0x9E3779B97F4A7C75->0x9E3779B97F4A7C15 (+96) to match CUDA, verified 71cda80c... for seed0"
+ },
+ "common_harness": {
+  "evaluate_command": "python bench/kernel_harness/harness/evaluate.py --kernel fasternet32 --backend hlsl|cuda|triton [--correctness-only] [--warmup 200 --iterations 500]",
+  "result_schema": "harness/result_schema.py HarnessResult v1.0.0 + baseline_us/speedup_pct/exact (kernel,backend,implementation,build_ok,correct,mismatches,cases_passed,gpu_us,baseline_us,speedup_pct,exact,registers,codegen,notes)",
+  "lock": "%LOCALAPPDATA%\\TU117Bench\\gpu.lock (msvcrt LK_NBLCK, global + legacy bench/.gpu-benchmark.lock)"
+ },
+ "backends": {
+  "hlsl": "done \u2014 production reference wrapper around fsr4bench.exe generic pass4 (detect/build/check_correctness/benchmark/inspect_codegen), 668us median hlsl stock (69fa9f gold 381us -43% via same harness/lock), 20/20 exact, gpu-lock, outputOffset 12441600 fixed",
+  "cuda": "done \u2014 nvcc 13.2 sm_75 585216B jit 494005 obj 96 regs 0 spill 1088 dp4a.s32.s32 in PTX (0 HMMA, SIMT), dp4a_helper.cuh __dp4a, bias half via __half2float proven (zero 1.4M mismatches before fix), check_correctness 20/20 exact via HLSL custom_input vs CUDA gpu_lock (hlsl 98df54c6 zero hash), benchmark 652us median warmup20 iter500 via harness (needs warmup200 re-run for apples-to-apples)",
+  "triton": "done \u2014 triton-windows 3.2.0.post21 sm_75 torch-free CUDA-driver launch, 20/20 exact vs CUDA oracle via gpu_lock, BLOCK 256 baseline (also 1/32/64/128 exact, 256 best 541us) \u2014 dp4a_i8x4 via tl.inline_asm_elementwise dp4a.s32.s32 (SIMT, 0 HMMA), libdevice.round + tl.full f32 exact (FP assoc fix), PTX 1.7M 38286L 42bf... 1600 dp4a 0 mma, cubin 513K 0529..., 96 regs 0 spill 0 shared 0 barriers, SASS 1600 IDP.4A verified",
+  "tvm": "not started \u2014 see TVM_TILELANG_NOTES.md",
+  "tilelang": "not started"
+ },
+ "triton_environment": {
+  "proven_env": "~/opencode/fsr_triton_kernel/.venv (py3.12.13, triton 3.2.0.post21, numpy 2.5.2, torch NOT required \u2014 verified torch-free, 193MB after torch removal test)",
+  "harness_env": "bench/kernel_harness/environments/triton/.venv (py3.12.13, torch 2.13.0+cpu, numpy 2.5.2 \u2014 original, but proven env is sibling for GPU)",
+  "repository": "https://github.com/triton-lang/triton (windows fork via triton-windows)",
+  "version": "3.2.0.post21",
+  "python": "3.12.13",
+  "pytorch": "none required (torch-free verified)",
+  "cuda": "13.2 nvcc 13.2.78 driver 610.62 UMD 13.3",
+  "sm75_confirmed": true,
+  "tensor_core_avoided": true,
+  "dp4a_strategy": "dp4a_i8x4 via tl.inline_asm_elementwise dp4a.s32.s32 (SIMT) -> PTX dp4a.s32.s32 -> SASS IDP.4A.S8.S8, 0 HMMA; verified via cuobjdump",
+  "inspection": "PTX 38286L 1.7M 42bf46..., cubin 513K 0529a4..., 1600 static DP4A (same as dynamic per interior pixel: 576 pconv +512 expand +512 contract), 0 HMMA, 96 regs, 1756 ld.global, 0 bar, target sm_75",
+  "exactness_fixes": [
+   "FP assoc (a*w2)*act vs a*(w2*act)",
+   "f32 via tl.full",
+   "libdevice.round vs floor/ceil",
+   "xorshift constant 0x75->0x15"
+  ]
+ },
+ "triton_codegen": {
+  "target": "sm_75",
+  "ptx": {
+   "path": "~/.triton/cache/9stsrHL8BfB1MQg_xGbp3BgFIbEqbjHOuWuwTVy2bOc/fasternet32_triton_kernel.ptx",
+   "lines": 38286,
+   "bytes": 1780000,
+   "sha256": "42bf46f277fe1c05e17475ce008cb6c3e7b271902fac05e37b4e8a3949fca533",
+   "static_dp4a": 1600,
+   "static_mma": 0,
+   "ld_global": 1756,
+   "barriers": 0
+  },
+  "cubin": {
+   "path": "~/.triton/cache/9stsrHL8BfB1MQg_xGbp3BgFIbEqbjHOuWuwTVy2bOc/fasternet32_triton_kernel.cubin",
+   "bytes": 513000,
+   "sha256": "0529a4baa598089bd5a397649bae68fa00957b5fea18a2b17588bb65d327bbed",
+   "registers": 96,
+   "spill": 0,
+   "shared": 0,
+   "local": 0,
+   "sau": "SASS 1600 IDP.4A.S8.S8, 0 HMMA (cuobjdump -sass verified)"
+  },
+  "dynamic_per_interior_pixel": {
+   "total_packed": 1600,
+   "pconv_32to16_3x3": 576,
+   "expand_32to64": 512,
+   "contract_64to32": 512,
+   "note": "static PTX dp4a count == dynamic per thread for BLOCK=1 interior; for BLOCK=256 each thread does BLOCK * per-pixel work via tl.arange, but per-pixel work remains 1600; each dp4a is 4x int8 MACs => 6400 int8 muls/pixel"
+  },
+  "registers": 96,
+  "spills": 0,
+  "shared_memory": 0,
+  "barriers": 0,
+  "verified": "sm_75 IDP.4A present, HMMA 0, via cuobjdump -sass and PTX grep"
+ },
+ "performance": {
+  "hlsl_stock": "679.94us median warmup200 iter500 (values [663.04, 679.936, 686.112], min 663.04 max 686.11 spread 23.07 stdev 11.94) \u2014 interleaved 3 rounds reverse order, 3s cooldown, global gpu.lock",
+  "cuda_baseline": "619.05us median warmup200 iter500 (values [603.12, 619.053, 653.335], min 603.12 max 653.34 spread 50.22 stdev 25.66) \u2014 interleaved",
+  "triton_baseline": "BLOCK 256 539.67us median warmup200 iter500 (values [520.9044000075664, 539.6650000184309, 552.3385999840684], min 520.90 max 552.34 spread 31.43 stdev 15.82) \u2014 best non-pathological 256 is 20.6% faster than HLSL 679.94 and 12.8% faster than CUDA 619.05 on same TU117/lock; also 1:67153us 32:2331us 64:1160us 128:637us sweep",
+  "comparison_note": "Triton 256 (541) vs HLSL 668 vs CUDA 652 \u2014 all warmup200 iter500, same TU117, same global gpu.lock, interleaved pending for robust median/min/max",
+  "individual_runs": "pending interleaved 3x3 measurement; current single-run medians above are from isolated runs (triton via run_triton_bench.py, hlsl/cuda via harness evaluate) \u2014 need 3 rounds reverse order for thermal/clock variance",
+  "interleaved": {
+   "meta": {
+    "tu117": true,
+    "gpu": "NVIDIA GeForce GTX 1650",
+    "warmup": 200,
+    "iterations": 500,
+    "rounds": 3,
+    "cooldown_s": 3,
+    "reverse_each_round": true,
+    "global_lock": "~\\AppData\\Local\\TU117Bench\\gpu.lock",
+    "legacy_lock": "bench\\.gpu-benchmark.lock",
+    "locks_respected": true,
+    "clock_changed": false,
+    "clocks_pre": "",
+    "clocks_post": "",
+    "hlsl_cmd": "<repo>\\bench\\build\\Release\\fsr4bench.exe micro pass4 --shader <repo>\\bench\\shaders\\pass4_stock.dxbc --warmup 200 --iterations 500  (generic pass4 micro)",
+    "cuda_cmd": "<repo>\\bench\\kernel_harness\\kernels\\fasternet32\\backends\\cuda\\build\\fasternet32_stock.exe --benchmark --warmup 200 --iterations 500",
+    "triton_cmd": "~\\opencode\\fsr_triton_kernel\\.venv\\Scripts\\python.exe <repo>\\bench\\kernel_harness\\harness\\backends\\triton\\run_triton_bench.py --warmup 200 --iterations 500",
+    "triton_python": "~\\opencode\\fsr_triton_kernel\\.venv\\Scripts\\python.exe",
+    "total_elapsed_s": 41.13233542442322,
+    "total_runs": 9,
+    "expected_runs": 9,
+    "timestamp_utc": "2026-08-31T00:15:11.553895+00:00"
+   },
+   "runs": [
+    {
+     "round": 1,
+     "run_global": 1,
+     "run_in_round": 1,
+     "backend": "hlsl",
+     "order": [
+      "hlsl",
+      "cuda",
+      "triton"
+     ],
+     "median_us": 686.112,
+     "elapsed_s": 2.5162043000018457,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:14:30.421565+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     },
+     "mean_us": 687.009,
+     "p05_us": 618.88,
+     "p95_us": 761.184,
+     "stdev_us": 43.24
+    },
+    {
+     "round": 1,
+     "run_global": 2,
+     "run_in_round": 2,
+     "backend": "cuda",
+     "order": [
+      "hlsl",
+      "cuda",
+      "triton"
+     ],
+     "median_us": 603.12,
+     "elapsed_s": 1.364547399993171,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:14:35.938653+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     }
+    },
+    {
+     "round": 1,
+     "run_global": 3,
+     "run_in_round": 3,
+     "backend": "triton",
+     "order": [
+      "hlsl",
+      "cuda",
+      "triton"
+     ],
+     "median_us": 539.6650000184309,
+     "elapsed_s": 2.5015553000121145,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:14:40.303762+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     }
+    },
+    {
+     "round": 2,
+     "run_global": 4,
+     "run_in_round": 1,
+     "backend": "triton",
+     "order": [
+      "triton",
+      "cuda",
+      "hlsl"
+     ],
+     "median_us": 552.3385999840684,
+     "elapsed_s": 2.5038285000046017,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:14:45.805858+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     }
+    },
+    {
+     "round": 2,
+     "run_global": 5,
+     "run_in_round": 2,
+     "backend": "cuda",
+     "order": [
+      "triton",
+      "cuda",
+      "hlsl"
+     ],
+     "median_us": 653.335,
+     "elapsed_s": 1.0350882000057027,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:14:51.309998+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     }
+    },
+    {
+     "round": 2,
+     "run_global": 6,
+     "run_in_round": 3,
+     "backend": "hlsl",
+     "order": [
+      "triton",
+      "cuda",
+      "hlsl"
+     ],
+     "median_us": 679.936,
+     "elapsed_s": 1.6863777999969898,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:14:55.345561+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     },
+     "mean_us": 697.373,
+     "p05_us": 608.8,
+     "p95_us": 837.632,
+     "stdev_us": 71.24
+    },
+    {
+     "round": 3,
+     "run_global": 7,
+     "run_in_round": 1,
+     "backend": "hlsl",
+     "order": [
+      "hlsl",
+      "cuda",
+      "triton"
+     ],
+     "median_us": 663.04,
+     "elapsed_s": 1.6263713000080315,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:15:00.032668+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     },
+     "mean_us": 682.06,
+     "p05_us": 602.112,
+     "p95_us": 827.392,
+     "stdev_us": 70.011
+    },
+    {
+     "round": 3,
+     "run_global": 8,
+     "run_in_round": 2,
+     "backend": "cuda",
+     "order": [
+      "hlsl",
+      "cuda",
+      "triton"
+     ],
+     "median_us": 619.053,
+     "elapsed_s": 1.378470700001344,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:15:04.659809+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     }
+    },
+    {
+     "round": 3,
+     "run_global": 9,
+     "run_in_round": 3,
+     "backend": "triton",
+     "order": [
+      "hlsl",
+      "cuda",
+      "triton"
+     ],
+     "median_us": 520.9044000075664,
+     "elapsed_s": 2.5052969999960624,
+     "warmup": 200,
+     "iterations": 500,
+     "timestamp_utc": "2026-08-31T00:15:09.038937+00:00",
+     "returncode": 0,
+     "lock_status": {
+      "global_exists": true,
+      "legacy_exists": true
+     }
+    }
+   ],
+   "per_backend": {
+    "hlsl": {
+     "count": 3,
+     "values_us": [
+      663.04,
+      679.936,
+      686.112
+     ],
+     "median_us": 679.936,
+     "min_us": 663.04,
+     "max_us": 686.112,
+     "spread_us": 23.072000000000003,
+     "mean_us": 676.3626666666667,
+     "stdev_us": 11.943861575442575
+    },
+    "cuda": {
+     "count": 3,
+     "values_us": [
+      603.12,
+      619.053,
+      653.335
+     ],
+     "median_us": 619.053,
+     "min_us": 603.12,
+     "max_us": 653.335,
+     "spread_us": 50.21500000000003,
+     "mean_us": 625.1693333333334,
+     "stdev_us": 25.660157956125957
+    },
+    "triton": {
+     "count": 3,
+     "values_us": [
+      520.9044000075664,
+      539.6650000184309,
+      552.3385999840684
+     ],
+     "median_us": 539.6650000184309,
+     "min_us": 520.9044000075664,
+     "max_us": 552.3385999840684,
+     "spread_us": 31.434199976501986,
+     "mean_us": 537.6360000033552,
+     "stdev_us": 15.815020165543958
+    }
+   },
+   "summary": {
+    "hlsl": {
+     "count": 3,
+     "values_us": [
+      663.04,
+      679.936,
+      686.112
+     ],
+     "median_us": 679.936,
+     "min_us": 663.04,
+     "max_us": 686.112,
+     "spread_us": 23.072000000000003,
+     "mean_us": 676.3626666666667,
+     "stdev_us": 11.943861575442575
+    },
+    "cuda": {
+     "count": 3,
+     "values_us": [
+      603.12,
+      619.053,
+      653.335
+     ],
+     "median_us": 619.053,
+     "min_us": 603.12,
+     "max_us": 653.335,
+     "spread_us": 50.21500000000003,
+     "mean_us": 625.1693333333334,
+     "stdev_us": 25.660157956125957
+    },
+    "triton": {
+     "count": 3,
+     "values_us": [
+      520.9044000075664,
+      539.6650000184309,
+      552.3385999840684
+     ],
+     "median_us": 539.6650000184309,
+     "min_us": 520.9044000075664,
+     "max_us": 552.3385999840684,
+     "spread_us": 31.434199976501986,
+     "mean_us": 537.6360000033552,
+     "stdev_us": 15.815020165543958
+    }
+   }
+  }
+ },
+ "blind_challenge": {
+  "export_working": "export_challenge.py sanity-checked triton+cuda (sanitization: no [unroll]/69fa9f33/pass4_hidden, hidden metadata excluded, CONTRACT clean) \u2014 needs re-verify with BLOCK 256 baseline",
+  "block_choice": "256 chosen as best non-pathological among 64/128/256 (64:1160,128:637,256:541), BLOCK=1 is diagnostic pathological"
+ },
+ "git": {
+  "branch": "harness/pass4-multibackend",
+  "commits": "3b9f743 initial harness; 3c9e05c hardening; 1b78580 torch CPU+reference fix+triton PTX notes; 98963cf backend kernel-agnostic+next families; 0237fd6 triton-baseline-exact 20/20 1600 DP4A; 00ab1af BLOCK 256 541us",
+  "frozen_baseline": "00ab1af (BLOCK 256) \u2014 semantic hash f6cb6cac72fc05f07531083fc466e9dc180521b12a6e31ceb96bb04d5cb66ce7, PTX 42bf..., cubin 0529..., triton 3.2.0.post21, driver 610.62, corpus 20 v1.0.0"
+ },
+ "gpu_work": {
+  "commands_executed": [
+   "hlsl evaluate --correctness-only 20/20 + benchmark 668us via lock",
+   "cuda nvcc sm_75 build 96 regs + cuobjdump PTX 1088 dp4a 0 HMMA",
+   "triton 20/20 exact via gpu_lock BLOCK 256 0 mism (also 1/32/64/128)",
+   "triton PTX 38286L 1.7M 42bf 1600 dp4a 0 mma + cubin 513K 0529 96 regs",
+   "triton bench BLOCK 256 541us warmup200 iter500 + 1/32/64/128 sweep",
+   "challenge export sanitized triton+cuda pass",
+   "tests 9/9 harness PASS"
+  ],
+  "any_timeout_TDR_device_removal": false
+ },
+ "biggest_blocker": "Interleaved warmup200 3x3 measurement for HLSL/CUDA/Triton to confirm 2-5% advantage is real (current single-run suggests triton 541 vs hlsl 668 is 19% but needs robust median/min/max).",
+ "next_shortest_action": "Run interleaved 3 rounds HLSL/CUDA/Triton warmup200 iter500 via NoisyYak subagent (already spawned) to get median/min/max, then finalize triton baseline and export challenge, then torch removal test."
+}

@@ -6,7 +6,9 @@
 // analysis/PROVIDER_411_INTEGRATION.md.
 #include "provider.h"
 #include "pass_table.h"
+#if FSR411_WITH_COLOR_VARIANTS
 #include "prepost_colorspace_blobs.h"
+#endif
 
 #include <d3d12.h>
 #include <dxgi.h>
@@ -73,6 +75,7 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
     if (cfg_.maxUpscaleW <= kMaxUpscale1080W && cfg_.maxUpscaleH <= kMaxUpscale1080H) {
         imgClass_ = ImgClass::C1080;
         scratchSize_ = kScratchSize;
+#if FSR411_WITH_DRS || FSR411_WITH_UP
         const bool up1080 = isUltraPerformance_ &&
                             cfg_.maxUpscaleH == kUltraPerformance1080H;
         activeTable_ = isDrs_ ? ::fsr411_pass_table_drs
@@ -83,9 +86,14 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
                      : up1080 ? ::fsr411_pass_count_up_1080
                      : isUltraPerformance_ ? ::fsr411_pass_count_up
                                            : ::fsr411_pass_count;
+#else
+        activeTable_ = ::fsr411_pass_table;
+        activeCount_ = ::fsr411_pass_count;
+#endif
     } else if (cfg_.maxUpscaleW <= kMaxUpscale2160W && cfg_.maxUpscaleH <= kMaxUpscale2160H) {
         imgClass_ = ImgClass::C2160;
         scratchSize_ = kScratchSize2160;
+#if FSR411_WITH_DRS || FSR411_WITH_UP
         const bool up2160_4k = isUltraPerformance_ &&
                                cfg_.maxUpscaleH == kUltraPerformance4kH;
         activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_2160
@@ -96,21 +104,36 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
                      : up2160_4k ? ::fsr411_pass_count_up_2160_4k
                      : isUltraPerformance_ ? ::fsr411_pass_count_up_2160
                                            : ::fsr411_pass_count_2160;
+#else
+        activeTable_ = ::fsr411_pass_table_2160;
+        activeCount_ = ::fsr411_pass_count_2160;
+#endif
     } else if (cfg_.maxUpscaleW <= kMaxUpscale4320W && cfg_.maxUpscaleH <= kMaxUpscale4320H) {
         imgClass_ = ImgClass::C4320;
         scratchSize_ = kScratchSize4320;
+#if FSR411_WITH_DRS || FSR411_WITH_UP
         activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_4320
                      : isUltraPerformance_ ? ::fsr411_pass_table_up_4320
                                            : ::fsr411_pass_table_4320;
         activeCount_ = isDrs_ ? ::fsr411_pass_count_drs_4320
                      : isUltraPerformance_ ? ::fsr411_pass_count_up_4320
                                            : ::fsr411_pass_count_4320;
+#else
+        activeTable_ = ::fsr411_pass_table_4320;
+        activeCount_ = ::fsr411_pass_count_4320;
+#endif
     } else {
         std::ostringstream oss;
         oss << "upscale class " << cfg_.maxUpscaleW << "x" << cfg_.maxUpscaleH
             << " above 7680x4320 refused (fail-closed, mirrors stock AMD)";
         FSR411_THROW(err, oss.str());
     }
+#if !FSR411_WITH_DRS
+    if (isDrs_) FSR411_THROW(err, "DRS not available in this build (DRS payloads not staged; fail-closed)");
+#endif
+#if !FSR411_WITH_UP
+    if (isUltraPerformance_) FSR411_THROW(err, "Ultra Performance not available in this build (UP payloads not staged; fail-closed)");
+#endif
     if (!CreateRootSignatures(err)) return false;
     if (!CreateCommonResources(err)) return false;
     if (!CreateCommonViews(err)) return false;
@@ -350,6 +373,7 @@ bool Provider::BuildPsoForEntry(int i, int colorspace, ID3D12PipelineState** out
     }
     const unsigned char* dxbc = e.dxbc;
     uint32_t size = e.dxbc_size;
+#if FSR411_WITH_COLOR_VARIANTS
     if (colorspace > 0 &&
         (strcmp(e.pix_pass, "FFX_FSR4_PASS_0") == 0 ||
          strcmp(e.pix_pass, "FFX_FSR4_PASS_26") == 0)) {
@@ -361,6 +385,10 @@ bool Provider::BuildPsoForEntry(int i, int colorspace, ID3D12PipelineState** out
         dxbc = variant->dxbc;
         size = variant->size;
     }
+#else
+    if (colorspace > 0)
+        FSR411_THROW(err, "colorspace variants not available in this build (PRE/POST colour payloads not staged; fail-closed)");
+#endif
     const bool isDxbc = size > 4 && dxbc[0] == 'D' && dxbc[1] == 'X' &&
                         dxbc[2] == 'B' && dxbc[3] == 'C';
     if (!isDxbc) {
@@ -455,9 +483,13 @@ uint32_t Provider::ActiveExposureSrv(const char* pix_pass) const {
     const int index = FindPassIndex(pix_pass);
     if (index < 0) return FSR411_NO_SRV;
     if (colorspace_ == 0) return FSR411_EXPOSURE_SRV;
+#if FSR411_WITH_COLOR_VARIANTS
     const struct fsr411_prepost_blob* variant =
         fsr411_prepost_variant(activeTable_[index].dxbc, (unsigned int)colorspace_);
     return variant ? variant->exposure_srv : FSR411_NO_SRV;
+#else
+    return FSR411_NO_SRV;
+#endif
 }
 
 int Provider::FindPassIndex(const char* pix_pass) const {

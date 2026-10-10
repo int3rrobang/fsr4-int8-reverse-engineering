@@ -8,8 +8,8 @@
 // Copyright (C) 2026 int3rrobang (reimplementation)
 
 // 2160-class variant of reimpl_pass2.hlsl (mechanical 2x-spatial transform, no other changes).
-// 1080 reference container: analysis/extracted/4.1.1-official/0063_00278960_38bcb47664887939.dxbc (1080, guards 959/539, stride 15392, read base 8342464)
-// 2160 AMD container (ground truth): analysis/extracted/4.1.1-official/0141_00482860_d3f4f98f637fa5bc.dxbc (2160, guards 3839/2159, stride 61472, read base 132902464)
+// 1080 reference container: a private capture fixture (1080, guards 959/539, stride 15392, read base 8342464)
+// 2160 AMD container (ground truth): a private capture fixture (2160, guards 3839/2159, stride 61472, read base 132902464)
 // Verified transform (full-DXIL diff, identical line counts, immediates-only deltas):
 //   guards x2, inRange x2, full-res stride 15392->61472, half-res stride 7712->15392,
 //   plane spacing 2097664->8342464, bases relocated per container (see 2160 line above).
@@ -25,7 +25,7 @@
 // container's compile-time constants; biases are read from the captured
 // runtime initializer (t18): bias0 i32[16] @7168, bias1 i32[32] @7808,
 // bias2 i32[16] @8448. The semantics were validated byte-exact against the
-// AMD oracle by bench/tools/pass2_sim.py before this HLSL was authored.
+// AMD oracle by a private capture fixture; record: docs/evidence411/4320/411_4320_pass2_our_reimpl.json before this HLSL was authored.
 // ============================================================================
 ByteAddressBuffer t18_initializer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);

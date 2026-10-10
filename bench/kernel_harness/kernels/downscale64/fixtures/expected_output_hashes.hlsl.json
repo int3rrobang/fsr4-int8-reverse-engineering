@@ -1,0 +1,187 @@
+{
+ "backend": "hlsl",
+ "kernel": "downscale64",
+ "bytes": 2073600,
+ "cases": [
+  {
+   "family": "zero",
+   "seed": 0,
+   "sha256": "84c40d324a394836a6e68edad8cfe54081ae8a6845df4d86e7980dd56a012c42",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "ones",
+   "seed": 0,
+   "sha256": "acae706f2f95d85e9c2350d1a75dfc9eb476ab2f7aed393000579f5e4f721cd3",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "sequential",
+   "seed": 0,
+   "sha256": "da2ca0b339868f5e7ad77a6a7febbc063756cb01d6a9096a1d114a8812a2a617",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 0,
+   "sha256": "9c662d5a1ef79d54a406d661645aafa88b8faedaf8fc5b1f2a94a533f8dd0db8",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 1,
+   "sha256": "034bf6fe764eeb426868eb692c522ba55f66db39f2521cec4d25912dda8b8335",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 42,
+   "sha256": "2ba8660b9b19ed0116ff4e3ca0b4471e4eed32a42159afc60052f3a6a033ba79",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 123,
+   "sha256": "0ac40ca4f0336dec822b1f2f5676ac27e4d6cd830f192c7770ccd37c28121bc1",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 999,
+   "sha256": "2b60b5288091389984c01b4754ec3ae6a626811c511b41370d6f3d63d0c64d4e",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 2026,
+   "sha256": "28c45eebf679735dd524878a5ba2b65dd61b2f7767fcfd7983501928ccb1746d",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "edge_saturation",
+   "seed": 0,
+   "sha256": "936a7ae3d10470a6205b8704d81b93d15d9f3eb0085d765bc32948bb518a64a1",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "edge_saturation",
+   "seed": 1,
+   "sha256": "c1f736b23a20b59cd831444a181c953c803cc310f8c463244eb99c02a218f491",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "checker",
+   "seed": 0,
+   "sha256": "4b37cea7dcf0aaf66c5f9bcc1c34eb3e69bf1d0aeaa911cd15ff53872577a8b6",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 7,
+   "sha256": "4f6fe3e97fc157551920cbd5668aa7ce0ea233ddf3f0896c0c53634cf4c667b1",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 17,
+   "sha256": "29d1f960a3d5bc115ea4e8822a408099e6a70c11bdd398438ba65ee293c8721f",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 73,
+   "sha256": "b75eb5a0317563e71ab0c5b55edb42ea77104d1bd058c5f91cc2d4cfe77b6b83",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 144,
+   "sha256": "9aecd485229c55af457f169e5d2463f633303a31f73393cbf51704dc2f11eeac",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 256,
+   "sha256": "5a4e36c7c0583b60fb4a0edaf7f764af58259d3106310d390fce3e4079385b5e",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 512,
+   "sha256": "dec2e64957d43d86d3580631f2fa3013aebc86c30ac831c4d59d9ef28ca95f85",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 1024,
+   "sha256": "b0cf06a431cfdd58bb377251455c14cb60dfd012eef9d6b56e3f08de7cb710c6",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  },
+  {
+   "family": "seeded_random",
+   "seed": 247,
+   "sha256": "cd10efce39c1b00ac25731a188844428c5846c95242ac37c34bcdd3ff23b98c0",
+   "bytes": 2073600,
+   "w": 240,
+   "h": 135,
+   "c": 64
+  }
+ ]
+}

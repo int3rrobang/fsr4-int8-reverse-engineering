@@ -18,7 +18,7 @@
 // container's compile-time constants; biases are read from the captured
 // runtime initializer (t18): bias0 i32[16] @7168, bias1 i32[32] @7808,
 // bias2 i32[16] @8448. The semantics were validated byte-exact against the
-// AMD oracle by bench/tools/pass2_sim.py before this HLSL was authored.
+// AMD oracle by a private capture fixture; record: docs/evidence411/411_5099_pass2_our_reimpl.json before this HLSL was authored.
 // ============================================================================
 ByteAddressBuffer t18_initializer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);

@@ -13,24 +13,25 @@
 //   FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/internal/shaders/spd_auto_exposure.hlsl
 // plus the gate-lift 2026-09-10 viewport guard in SpdLoadSourceImage only
 // (validSize cbuffer extension + OOB-0 emulation; exact-size dispatches are
-// bit-identical by construction, re-proven by the R1ae stability leg in
-// bench/results/411_gate_lift_maxres.json).
-// The `#include`s below resolve against the SDK tree, exactly as AMD's own
-// ffx_sc build does:
-//   -I FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/api/internal/gpu      (ffx_core.h, ffx_common_types.h)
-//   -I FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/include/gpu   (spd/ffx_spd.h)
+// bit-identical by construction, re-proven by a stability leg recorded in
+// a private evidence record).
+// The `#include`s below resolve against your own FidelityFX-SDK checkout,
+// exactly as AMD's own ffx_sc build does:
+//   -I <your FidelityFX-SDK>/Kits/FidelityFX/api/internal/gpu      (ffx_core.h, ffx_common_types.h)
+//   -I <your FidelityFX-SDK>/Kits/FidelityFX/upscalers/fsr4/include/gpu   (spd/ffx_spd.h)
 //
-// Rebuild (from your workspace root):
+// Rebuild (from the directory holding this file):
 //   dxc -T cs_6_4 -E main -HV 2021 -O3 \
-//     -I FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/api/internal/gpu \
-//     -I FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/include/gpu \
+//     -I <your FidelityFX-SDK>/Kits/FidelityFX/api/internal/gpu \
+//     -I <your FidelityFX-SDK>/Kits/FidelityFX/upscalers/fsr4/include/gpu \
 //     -D FFX_GPU=1 -D FFX_HLSL=1 \
-//     -Fo bench/shaders/candidates/ae_411_ours/ae_ours.dxbc \
-//     bench/shaders/candidates/ae_411_ours/ae_ours.hlsl
+//     -Fo ae_ours.dxbc \
+//     ae_ours.hlsl
 //
 // Byte-exactness claim: the emitted DXIL instruction stream is identical to
-// the official container bench/inputs/411_quality_p4/fixture_ae/ae_5091_exact.dxbc
-// (sha ebd1c205...). The only container differences are the toolchain stamp
+// the official AE container, validated against a private capture fixture;
+// record: docs/evidence411/411_ae_ours_reimpl.json.
+// The only container differences are the toolchain stamp
 // (official: dxcoob 1.8.2505.28; ours: local dxc), the datalayout comment
 // string, and the resulting shader hash. All bindings (t0/u0/u1/u2/b0),
 // numthreads (256,1,1), barriers (9), quad-ops, atomics, and the fast-math

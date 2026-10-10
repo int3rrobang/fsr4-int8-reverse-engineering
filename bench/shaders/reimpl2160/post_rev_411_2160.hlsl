@@ -19,7 +19,7 @@
 // post_rev_411.hlsl — clean-room 411 POST (Global 5132 / PASS_26).
 //
 // Reverses container f5c9eaf26bba29d7 (entry fsr4_model_v07_fp8_no_scale_postpass,
-// numthreads 256x1x1, dispatch 60x34, root 26065: CBV b1 + SRV t3/t9/t17 +
+// numthreads 256x1x1, dispatch 120x68, root 26065: CBV b1 + SRV t3/t9/t17 +
 // UAV u1/u2/u6 + raw u11, no sampler).
 //
 // Findings baked in (DXIL-measured):
@@ -40,7 +40,7 @@
 // compile against (byte-identical to the SDK header bar `#pragma once`), so
 // no SDK include path is needed. The LINEAR arms below reproduce the previous
 // hardcoded expressions exactly, so the shipped cs0 blob is unchanged.
-# include "../pre_rev_411/ffx_fsr4_gpu_colorspace_common.h"
+# include "../reimpl411/ffx_fsr4_gpu_colorspace_common.h"
 
 cbuffer MLSR_Optimized_Constants : register(b1)
 {

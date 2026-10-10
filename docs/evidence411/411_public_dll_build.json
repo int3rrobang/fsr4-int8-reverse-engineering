@@ -1,22 +1,40 @@
 {
  "schema": "411_public_dll_build_v1",
- "date": "2026-09-08",
- "classification": "MEASURED",
+ "date": "2026-10-11",
+ "classification": "MEASURED (fresh-copy build + kernel pin check + CPU smoke); GPU dispatch NOT_VERIFIED; colour lane = live distribution parity, not EXACT_411",
+ "command": "python bench/tools/build_411_dll.py --dll <official 4.1.1 DLL> --ffx-sdk-root <SDK> --build-dir <scratch build> --smoke",
+ "fresh_copy": "fresh copy of the public working tree (no .git, no build/) into a scratch directory; nothing committed",
  "artifact_under_test": {
-  "path": "bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll (public-tree build, local only)",
-  "sha256": "7f6f5c000848b8e9feb51772802f6b540dc46247f55b6302cb05154eebd34378",
-  "size_bytes": 870912,
-  "toolchain": "Visual Studio 18 2026 (MSVC), Ninja NOT used; MinGW explicitly refused (libgcc/libstdc++ deps)"
+  "path": "<scratch build>/Release/amd_fidelityfx_upscaler_dx12.dll (build output, never in the repo)",
+  "sha256": "b8199a73450011b97c4232fa16d6703edca58bf144f4ecbad472d1d836b63705",
+  "size_bytes": 5789696,
+  "toolchain": "Visual Studio 18 2026 (MSVC) x64; dxc 1.9.2602.17",
+  "feature_flags": "FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1"
  },
- "inputs": {
-  "kernels": "11x public bench/shaders/reimpl411/*.hlsl, dxc cs_6_6/HV2021/O3, byte-identical to validated blobs 11/11",
-  "containers": "16x carved from official DLL by SHA-256 (all pins hit, sizes match embedded)",
-  "t18": "carved by content hash a54e55ff..., 131072 B, byte-identical",
-  "tensor_slice": "synthesized 17x(w,h,0,0), byte-identical to measured 272 B",
-  "cbv_templates": "zero-filled 35584/24576 B (all shader-read bytes patched per-frame)",
-  "ae": "compiled from public ae.hlsl (5168 B; private 5176 B blob is stale, same source)"
+ "official_input": {
+  "sha256": "d0dcccc74a43c44ba435b7a369b456e0970d8a4464e4bd683119b374f2c9fb46",
+  "size_bytes": 28761864
  },
- "smoke": "ffx411_smoke PASS (5 exports @1-5, GET_VERSIONS=1, ratio=1.5, unknown query refused)",
- "dispatch": "private ffx411_dispatch_test vs public DLL: PASS (create, 28 PSOs, off-contract refuse, 2 dispatches, 3 AE dispatches, no device removal, output 8294400/8294400 nonzero, destroy)",
- "scope": "correctness-only runs, no timing claims; game/OpsScaler-free operation unchanged"
+ "carved_from_official_dll_at_build_time": {
+  "t18_quality": "sha256 a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a, 131072 B, file offset 0xc04a00; emitted as kT18 and reused as kT18_DRS (DRS t18 is byte-identical to quality t18; no second carve)",
+  "t18_up": "sha256 3c42fc6eabfa9b5b1e489df0e9b2f58e3f9fa22048c584f6839bb27d32a0640e, file offset 0xc24a00; emitted as kT18_UP",
+  "fail_closed": "extract_411_official.py refuses a DLL whose carved blob hash does not match the pin"
+ },
+ "compiled_at_build_time_from_public_homegrown_hlsl": {
+  "up_kernels": "27 UP kernels (up_pass{02..26} at 1080 from bench/shaders/reimpl411_up, up2160_* from reimpl2160_up, up4320_* from reimpl4320_up), dxc -T cs_6_6 -O3 -HV 2021 -enable-16bit-types. Entry-name check passed for all 27.",
+  "up_tables": "fsr411_pass_table_up{,_1080,_2160,_2160_4k,_4320} with counts, from script data",
+  "drs_tables": "fsr411_pass_table_drs{,_2160,_4320} (28/27/27 rows); rows alias the quality/2160/4320 common kernels; no new DRS kernels. Grids checked against private pass_table.h: 0 mismatches",
+  "colour_variants": "27 colour PRE/POST/UP-POST cs1/2/3 DXBC (Quality/2160/4320 PRE+POST, UP POST 1080/2160/4320) compiled from public HLSL with FFX_MLSR_COLORSPACE=1/2/3, each checked against its pin; emitted as prepost_colorspace_blobs.{h,cpp} and fsr411_prepost_variant()"
+ },
+ "host_byte_identity": "bench/provider411/{provider.h,provider.cpp,frame.cpp,chain.cpp,ffx_api_impl.cpp,pass_table_impl.cpp} identical between public and private (cmp, 6/6)",
+ "smoke": "ffx411_smoke on the built DLL: 5 exports at ordinals 1-5, GET_VERSIONS=1, ratio(quality)=1.5, unknown query refused -> PASS, exit 0",
+ "dispatch": "NOT VERIFIED: the GTX 1650 used for all GPU proofs is dead; the private dispatch test crashes after create on the remaining Vega 8 iGPU with the private DLL too, so it says nothing about this build",
+ "scope": "correctness-only; no timing claims. DRS runtime and colour runtime were NOT exercised. Colour evidence standard is live distribution parity (master \u00a752.9), not EXACT_411 byte-exact.",
+ "kernel_pin_check": {
+  "pins": "bench/shaders/kernel_pins.json",
+  "kernels": "109/109 compiled bytes equal their pin (80 byte-identical to the blobs the proofs ran on, 29 identical except the embedded compiler-version string)",
+  "colour_variants": "27/27 equal their pin (6 byte-identical, 21 identical except the compiler-version string) - includes UP POST 2160/4320 colour, now built",
+  "bug_fixed": "before pinning, the public build compiled neural passes 6-12 (and Quality epilogues 6-12, all 2160/4320 epilogues, and all 4320 kernels) without -enable-16bit-types, producing different code from the proven kernels; flags now come from the pins"
+ },
+ "private_tree_build": "private bench/provider411 configured + built (VS 18 2026, Release) with the same shared host sources and FSR411_WITH_UP/DRS/COLOR_VARIANTS=1: exit 0"
 }

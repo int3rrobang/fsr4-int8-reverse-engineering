@@ -10,14 +10,14 @@
 // ============================================================================
 // 4.1.1 logical pass 8 reimplementation, 2160 class (our_reimplementation)
 // Global 5117-equivalent (FFX_FSR4_PASS_16, nocbv 26044, dispatch 16,540,1).
-// 2x spatial scaling of bench/shaders/candidates/pass8_411/reimpl_pass8.hlsl
+// 2x spatial scaling of reimpl411/reimpl_pass8.hlsl
 // (1080 class: 240x135 threads, dispatch 8,540,1). Transform ONLY.
 //
 // Banked 4-slice INT8 block, t18-resident weights (no DXIL-embedded
 // literals), 480x270 threads. Same skeleton as pass7-2160, different t18
-// bases/planes/requant (see delta note in bench/results/411_5117_pass8_our_reimpl.json).
+// bases/planes/requant (see delta note in docs/evidence411/411_5117_pass8_our_reimpl.json).
 // Geometry law verified vs AMD 2160 shipping container 331098ae093a02fa
-// (analysis/extracted/4.1.1-official/0320_0092fc80_331098ae093a02fa.dxbc,
+// (a private capture fixture,
 // entry fsr4_model_v07_fp8_no_scale_pass8) by dxc -dumpbin diff vs the 1080
 // container fccef09cae8bbee8: ONLY guard/stride/base immediates differ.
 //

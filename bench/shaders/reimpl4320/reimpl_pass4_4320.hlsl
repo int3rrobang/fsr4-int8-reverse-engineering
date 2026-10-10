@@ -8,8 +8,8 @@
 // Copyright (C) 2026 int3rrobang (reimplementation)
 
 // 2160-class variant of reimpl_pass4.hlsl (mechanical 2x-spatial transform, no other changes).
-// 1080 reference container: analysis/extracted/4.1.1-official/0027_0014cb60_dafa1819bbf9c84d.dxbc (1080, guards 479/269, stride 7712, R 33273664/10440128, W 12537792/14635456)
-// 2160 AMD container (ground truth): analysis/extracted/4.1.1-official/0183_00593780_62ff6f50660ee65c.dxbc (2160, guards 1919/1079, stride 30752, R 132902464/166176128, W 199449792/58301056)
+// 1080 reference container: a private capture fixture (1080, guards 479/269, stride 7712, R 33273664/10440128, W 12537792/14635456)
+// 2160 AMD container (ground truth): a private capture fixture (2160, guards 1919/1079, stride 30752, R 132902464/166176128, W 199449792/58301056)
 // Verified transform (full-DXIL diff, identical line counts, immediates-only deltas):
 //   guards x2, inRange x2, full-res stride 30752->30752, half-res stride 7712->30752,
 //   plane spacing 2097664->33273664, bases relocated per container (see 2160 line above).
@@ -21,7 +21,7 @@
 // no_scale integer requant variant. Decoded from container
 // dafa1819bbf9c84d... (fsr4_model_v07_fp8_no_scale_pass4) and validated
 // byte-exact vs the AMD GPU execution (sha 78d5d842...) by
-// bench/tools/pass4_sim.py before this HLSL was authored.
+// a private capture fixture; record: docs/evidence411/4320/411_4320_pass4_our_reimpl.json before this HLSL was authored.
 //
 // stage0: partial 3x3 conv on channels 0-15 (16 ch in/out), taps outside the
 //         logical tensor (plane rows 1..540, cols 1..960) skipped

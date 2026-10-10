@@ -13,7 +13,7 @@
 // requant variant. Decoded from container
 // 2af2aa7db70216c7... (fsr4_model_v07_fp8_no_scale_pass10) and validated
 // byte-exact vs the AMD GPU execution (sha 3e180df0...) by
-// bench/tools/pass10_sim.py before this HLSL was authored.
+// a private capture fixture; record: docs/evidence411/411_5123_pass10_our_reimpl.json before this HLSL was authored.
 //
 // stage0: 3x3 conv on channels 0-15 (16 ch in/out), no validity skip
 //         (input plane covers rows 0..271, cols 0..481 exactly),

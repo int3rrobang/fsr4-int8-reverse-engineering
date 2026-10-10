@@ -30,6 +30,18 @@ DEFAULT_MANIFEST = PUBLIC_ROOT / "bench/shaders/reimpl411/manifest_411_quality_p
 
 T18_SIZE = 131072
 T18_SHA256 = "a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a"
+# Ultra Performance initializer (preset 5). Present in the official 4.1.1 DLL
+# 131072 bytes after the quality t18 (sha-verified scan hit at 0xc24a00).
+T18_UP_SHA256 = "3c42fc6eabfa9b5b1e489df0e9b2f58e3f9fa22048c584f6839bb27d32a0640e"
+
+
+def find_blob(mv, want_sha: str):
+    """Locate a T18_SIZE blob by SHA-256. Cascade strides: 4096 -> 512 -> 16."""
+    for stride in (4096, 512, 16):
+        for cand in range(0, len(mv) - T18_SIZE + 1, stride):
+            if hashlib.sha256(mv[cand:cand + T18_SIZE]).hexdigest() == want_sha:
+                return cand
+    return None
 
 
 def parse_dxbc(data: bytes, off: int):
@@ -69,31 +81,23 @@ def main():
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    # t18: locate by content hash (offsets vary by DLL revision and are not
-    # even page-aligned: observed 0xc04a00 ends in 0xA00). Cascade strides:
-    # 4096 (sub-second common case) -> 512 (PE file alignment) -> 16
-    # (worst case ~2 min one-time cost). memoryview avoids slice copies.
+    # Offsets vary by DLL revision and are not page-aligned (observed
+    # 0xc04a00 ends in 0xA00). memoryview avoids slice copies.
     mv = memoryview(dll)
-    t18_off = None
-    for stride in (4096, 512, 16):
-        for cand in range(0, len(dll) - T18_SIZE + 1, stride):
-            if hashlib.sha256(mv[cand:cand + T18_SIZE]).hexdigest() == T18_SHA256:
-                t18_off = cand
-                break
-        if t18_off is not None:
-            print(f"  t18 stride-{stride} scan hit")
-            break
-    if t18_off is None:
-        print("t18 blob not found (fail-closed, nothing written)")
-        return 2
-    (out / "t18.bin").write_bytes(dll[t18_off:t18_off + T18_SIZE])
-    print(f"  t18: offset {hex(t18_off)} ({T18_SIZE} B, sha verified)")
     receipt = {
         "dll_sha256": hashlib.sha256(dll).hexdigest(),
         "dll_size": len(dll),
-        "t18": {"offset": t18_off, "size": T18_SIZE, "sha256": T18_SHA256},
         "containers": {},
     }
+    for name, sha, fname in (("t18", T18_SHA256, "t18.bin"),
+                             ("t18_up", T18_UP_SHA256, "t18_up.bin")):
+        off = find_blob(mv, sha)
+        if off is None:
+            print(f"{name} blob not found (fail-closed, nothing written)")
+            return 2
+        (out / fname).write_bytes(dll[off:off + T18_SIZE])
+        print(f"  {name}: offset {hex(off)} ({T18_SIZE} B, sha verified)")
+        receipt[name] = {"offset": off, "size": T18_SIZE, "sha256": sha}
     (out / "extraction_receipt.json").write_text(json.dumps(receipt, indent=1))
     print(f"receipt: {out / 'extraction_receipt.json'}")
     return 0

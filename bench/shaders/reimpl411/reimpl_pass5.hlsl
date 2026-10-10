@@ -14,7 +14,7 @@
 // no_scale integer requant variant. Decoded from container
 // d071612eb9273498... (fsr4_model_v07_fp8_no_scale_pass5) and validated
 // BYTE-EXACT (0 differing bytes) vs the captured oracle by
-// bench/tools/pass5_sim.py before this HLSL was authored.
+// a private capture fixture; record: docs/evidence411/411_5108_pass5_our_reimpl.json before this HLSL was authored.
 //
 // stage0: partial 3x3 conv on channels 0-15 (16 ch in/out), taps outside the
 //         logical tensor (plane rows 1..270, cols 1..480) skipped

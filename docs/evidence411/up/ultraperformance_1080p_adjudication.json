@@ -1,0 +1,493 @@
+{
+  "capture_provenance": {
+    "extraction": "bench/results/pix_sample_411_ultraperformance_1080p",
+    "extraction_manifest": "bench/results/pix_sample_411_ultraperformance_1080p/manifest.json",
+    "path": "D:\\fsr\\demo_fsr4.1.1_ultraperf_1080p_1.wpix",
+    "sha256": "773a88b409b605af6bf27074f463b87c5e84454592cb2d13d8ee7918a79269c0",
+    "size": 787171551
+  },
+  "date": "2026-09-09",
+  "gate_lift_recommendation": "Evidence supports widening the provider UP scope gate from the single 1920x1055 surface to the 1080 class (1920x1080 output / 640x360 render) with the grids measured here: PRE 120x68, POST 60x34, neural A 15x540, neural B 8x270, neural C 4x135, epilogues 94/47/24, AE 10x6, scratch 20880256, t18 3c42fc6e.... No per-pass pinning required: PASS_14/16 follow the UP-family group-C law (not quality-1080's 8x270), and all 28 containers are shared verbatim with the 1055 capture. Nothing is REFUTED.",
+  "measured_up_1080_transaction": {
+    "dispatches": {
+      "FFX_FSR4_PASS_0": {
+        "dims": [
+          120,
+          68,
+          1
+        ],
+        "global_id": 3671,
+        "pso_id": 3246,
+        "pso_shader_hash": "c15c7bddd277af0e3f039209daade26b8fdaa137046eb07f2159263f9ed3d3c1",
+        "root_signature_id": 3247
+      },
+      "FFX_FSR4_PASS_1": {
+        "dims": [
+          94,
+          1,
+          1
+        ],
+        "global_id": 3672,
+        "pso_id": 3248,
+        "pso_shader_hash": "f3b9b2e3dc6eb22d593fa74ec77223cf828c85ba8910be2a2c5ddb5833d7bbed",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_10": {
+        "dims": [
+          8,
+          270,
+          1
+        ],
+        "global_id": 3686,
+        "pso_id": 3225,
+        "pso_shader_hash": "4fa638956bb6955315d423921b09c789836d0216a10a1457fc57a54538466cf9",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_11": {
+        "dims": [
+          47,
+          1,
+          1
+        ],
+        "global_id": 3687,
+        "pso_id": 3233,
+        "pso_shader_hash": "b81fd53d8bb52f9fbd3b7d81c486ab04cac46cd3abd12ffd1ba7d0a9849ebd2e",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_12": {
+        "dims": [
+          4,
+          135,
+          1
+        ],
+        "global_id": 3689,
+        "pso_id": 3227,
+        "pso_shader_hash": "3b6977a46a8cc9b21bc2b4ba735f350f820f59623b169e9ce8d53904deb0a7c5",
+        "root_signature_id": 3228
+      },
+      "FFX_FSR4_PASS_13": {
+        "dims": [
+          24,
+          1,
+          1
+        ],
+        "global_id": 3690,
+        "pso_id": 3254,
+        "pso_shader_hash": "1c87a4e00d877d4330f4b8a37e9d9104c1df9bee86593042b321b05f25ed1c06",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_14": {
+        "dims": [
+          4,
+          135,
+          1
+        ],
+        "global_id": 3692,
+        "pso_id": 3249,
+        "pso_shader_hash": "9c56e2d6eeb7457dd88b8f1e19dfb46725cd1e65f32602ed93ef0515a138cd5b",
+        "root_signature_id": 3228
+      },
+      "FFX_FSR4_PASS_15": {
+        "dims": [
+          24,
+          1,
+          1
+        ],
+        "global_id": 3693,
+        "pso_id": 3258,
+        "pso_shader_hash": "8055e7867a785d5b69a0502e9d35fe0b19bbbc4ef63576cff4074421ded31020",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_16": {
+        "dims": [
+          4,
+          135,
+          1
+        ],
+        "global_id": 3695,
+        "pso_id": 3250,
+        "pso_shader_hash": "fccef09cae8bbee870b99d06e9de58d5e6d51f9a031ec65235c4d27680f91639",
+        "root_signature_id": 3228
+      },
+      "FFX_FSR4_PASS_17": {
+        "dims": [
+          24,
+          1,
+          1
+        ],
+        "global_id": 3696,
+        "pso_id": 3255,
+        "pso_shader_hash": "fe627731553537f3535009f2c26d2cd6e5db2940b48f06e3b4c631ca0b4890bd",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_18": {
+        "dims": [
+          4,
+          135,
+          1
+        ],
+        "global_id": 3698,
+        "pso_id": 3251,
+        "pso_shader_hash": "8c27af0446e1a7be0779f3be4fb49984d5692680c90f72a5bedc7a2d96f1ed17",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_19": {
+        "dims": [
+          47,
+          1,
+          1
+        ],
+        "global_id": 3699,
+        "pso_id": 3256,
+        "pso_shader_hash": "1ca50bfd7366f8df6f287b9477f5069a46e985778615eeced718f1c10c8a2c93",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_2": {
+        "dims": [
+          15,
+          540,
+          1
+        ],
+        "global_id": 3674,
+        "pso_id": 3236,
+        "pso_shader_hash": "940ce08ee8a3e4e895d921c74329918c8292a1d1f5c13e4e69a2dbb59dbdc039",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_20": {
+        "dims": [
+          8,
+          270,
+          1
+        ],
+        "global_id": 3701,
+        "pso_id": 3252,
+        "pso_shader_hash": "6ecfe2063560b37967d1efe6583005ce89260583cdf9db884d2c0f153c40ae32",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_21": {
+        "dims": [
+          47,
+          1,
+          1
+        ],
+        "global_id": 3702,
+        "pso_id": 3257,
+        "pso_shader_hash": "c9389b86b5a579bd030674e476ba31eb90cc24efe472f4226ee4045731ebb03a",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_22": {
+        "dims": [
+          8,
+          270,
+          1
+        ],
+        "global_id": 3704,
+        "pso_id": 3253,
+        "pso_shader_hash": "15d7a940e219888169111bebd44e2d59cda3ea5c22bd96e52874e6b894d117d6",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_23": {
+        "dims": [
+          94,
+          1,
+          1
+        ],
+        "global_id": 3705,
+        "pso_id": 3259,
+        "pso_shader_hash": "62d9101a5bf39c80aa92fe9fb7f077a4a92de5f8f3fd79e972eac41d8f48be8d",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_24": {
+        "dims": [
+          15,
+          540,
+          1
+        ],
+        "global_id": 3707,
+        "pso_id": 3244,
+        "pso_shader_hash": "11a73fbbc3529d7303950f0fb918889bd671fde36fed264ceadbf1774f4b2e54",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_25": {
+        "dims": [
+          94,
+          1,
+          1
+        ],
+        "global_id": 3708,
+        "pso_id": 3241,
+        "pso_shader_hash": "4069be19ce32359347627c7f662c2896f1369661d04b5ee940c0771109d0f95f",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_26": {
+        "dims": [
+          60,
+          34,
+          1
+        ],
+        "global_id": 3710,
+        "pso_id": 3242,
+        "pso_shader_hash": "dd91d5c267cce99b0fd00708b69a7347fc666788c894bb42ca1dbec62adf5def",
+        "root_signature_id": 3243
+      },
+      "FFX_FSR4_PASS_3": {
+        "dims": [
+          94,
+          1,
+          1
+        ],
+        "global_id": 3675,
+        "pso_id": 3237,
+        "pso_shader_hash": "25e5d651fc968bd8b8f2ab6209754b9d1868cf645268b231ea2953a3d426d1b9",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_4": {
+        "dims": [
+          15,
+          540,
+          1
+        ],
+        "global_id": 3677,
+        "pso_id": 3235,
+        "pso_shader_hash": "809c56c933fa0d8943967a0d02ca9e32b010d5d99a6b6da4ee9b3591355bb291",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_5": {
+        "dims": [
+          94,
+          1,
+          1
+        ],
+        "global_id": 3678,
+        "pso_id": 3238,
+        "pso_shader_hash": "4272bd8b3df3d1c18312960b7aedecd33b3e2515230c6f3c1c8fbf32f95fb28c",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_6": {
+        "dims": [
+          8,
+          270,
+          1
+        ],
+        "global_id": 3680,
+        "pso_id": 3232,
+        "pso_shader_hash": "00ae4e9c7b9534587685e905d36fb4e6c33279328ef41ac703876201b5058761",
+        "root_signature_id": 3228
+      },
+      "FFX_FSR4_PASS_7": {
+        "dims": [
+          47,
+          1,
+          1
+        ],
+        "global_id": 3681,
+        "pso_id": 3229,
+        "pso_shader_hash": "2fb9a90ab5124e4cd61608dd2a805012abd0927b9f78627dc3d312c97cf1227a",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_PASS_8": {
+        "dims": [
+          8,
+          270,
+          1
+        ],
+        "global_id": 3683,
+        "pso_id": 3231,
+        "pso_shader_hash": "3072fe12b743dd5b063e6f492a1608dfda26e1f296804a5bfe21de9ad7c399fc",
+        "root_signature_id": 3226
+      },
+      "FFX_FSR4_PASS_9": {
+        "dims": [
+          47,
+          1,
+          1
+        ],
+        "global_id": 3684,
+        "pso_id": 3234,
+        "pso_shader_hash": "07ab7707e18b6d93f37b751ab115943fd0a8831bb3f7c41e295ff426cadacd30",
+        "root_signature_id": 3230
+      },
+      "FFX_FSR4_SPD_AUTOEXPOSURE_PASS": {
+        "dims": [
+          10,
+          6,
+          1
+        ],
+        "global_id": 3669,
+        "pso_id": 3239,
+        "pso_shader_hash": "ebd1c205f6480548b3a039abd3c63b909ff61b2e51d96ccc5068eca11817105d",
+        "root_signature_id": 3240
+      }
+    },
+    "output": [
+      1920,
+      1080
+    ],
+    "render": [
+      640,
+      360
+    ],
+    "render_evidence": "AE Luma 40x23 (was 40x22 at 640x352); output targets 1920x1080 in PRE/POST resource descs (was 1920x1055)",
+    "scratch_buffer_size": 20880256,
+    "scratch_evidence": "FSR4UPSCALER_ScratchBuffer resource width 20880256 in dispatch_3671.json; static-init blob resource_blobs/3223.bin same size",
+    "tensor_initializer": {
+      "blob": "resource_blobs/3261.bin",
+      "bytes": 131072,
+      "note": "byte-identical to 1055 t18 blob and to the predicted t18 sha",
+      "sha256": "3c42fc6eabfa9b5b1e489df0e9b2f58e3f9fa22048c584f6839bb27d32a0640e"
+    }
+  },
+  "overall_status": "CONFIRMED",
+  "risks": {
+    "auxiliary": {
+      "AE": {
+        "measured": [
+          10,
+          6,
+          1
+        ],
+        "predicted": [
+          10,
+          6,
+          1
+        ],
+        "verdict": "MATCH"
+      },
+      "P0_PRE": {
+        "measured": [
+          120,
+          68,
+          1
+        ],
+        "predicted": [
+          120,
+          68,
+          1
+        ],
+        "verdict": "MATCH"
+      },
+      "P26_POST": {
+        "measured": [
+          60,
+          34,
+          1
+        ],
+        "predicted": [
+          60,
+          34,
+          1
+        ],
+        "verdict": "MATCH"
+      },
+      "neural_A_P2_P4_P24": {
+        "measured": [
+          15,
+          540,
+          1
+        ],
+        "predicted": [
+          15,
+          540,
+          1
+        ],
+        "verdict": "MATCH"
+      },
+      "neural_B_P6_P8_P10_P20_P22": {
+        "measured": [
+          8,
+          270,
+          1
+        ],
+        "predicted": [
+          8,
+          270,
+          1
+        ],
+        "verdict": "MATCH"
+      },
+      "neural_C_P12_P18": {
+        "measured": [
+          4,
+          135,
+          1
+        ],
+        "predicted": [
+          4,
+          135,
+          1
+        ],
+        "verdict": "MATCH"
+      },
+      "scratch_size": {
+        "measured": 20880256,
+        "predicted": 20880256,
+        "verdict": "MATCH"
+      },
+      "t18_sha": {
+        "measured": "3c42fc6eabfa9b5b1e489df0e9b2f58e3f9fa22048c584f6839bb27d32a0640e",
+        "predicted": "3c42fc6eabfa9b5b1e489df0e9b2f58e3f9fa22048c584f6839bb27d32a0640e",
+        "verdict": "MATCH"
+      }
+    },
+    "epilogue_equivalence": {
+      "measured": {
+        "tier1_P1_P3_P5_P23_P25": [
+          94,
+          1,
+          1
+        ],
+        "tier2_P7_P9_P11_P19_P21": [
+          47,
+          1,
+          1
+        ],
+        "tier3_P13_P15_P17": [
+          24,
+          1,
+          1
+        ]
+      },
+      "predicted": "tier1 94 / tier2 47 / tier3 24 (k=3004/1504/754)",
+      "verdict": "MATCH"
+    },
+    "pass_14_16_shape": {
+      "alternative": "group B [8,270,1] (quality-1080 shape)",
+      "container_identity": "PASS_14/16 container shas byte-identical to the 1055 capture (same permutation variant, geometry-resized dispatch)",
+      "measured": {
+        "FFX_FSR4_PASS_14": [
+          4,
+          135,
+          1
+        ],
+        "FFX_FSR4_PASS_16": [
+          4,
+          135,
+          1
+        ]
+      },
+      "predicted": "group C [4,135,1] (UP-family law)",
+      "verdict": "MATCH"
+    },
+    "pre_post_permutation_identity": {
+      "all_28_containers": "every one of the 28 FSR container shas (AE + PASS_0..26) byte-identical to the 1055 capture; only grid dims changed",
+      "container_identity": "PRE sha c15c7bdd... and POST sha dd91d5c2... byte-identical to the 1055 capture; both differ from the quality-1080 PRE/POST variants in pass_table.h (16f3a4fb... / f079cf4e...)",
+      "measured": {
+        "POST": [
+          60,
+          34,
+          1
+        ],
+        "PRE": [
+          120,
+          68,
+          1
+        ]
+      },
+      "predicted": "same UP PRE/POST containers as 1055 (geometry-resized grids only)",
+      "verdict": "MATCH"
+    }
+  },
+  "schema_version": 1,
+  "status": "CONFIRMED",
+  "subject": "Adjudication of ultraperformance_geometry_prediction.json against the true-1080 UP capture"
+}

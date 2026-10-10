@@ -66,7 +66,9 @@ entries below explain what you must supply yourself and under what terms.
   `Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll`, explicitly
   named in the MIT carve-out of `docs/license.md` (which otherwise forbids
   reverse engineering of non-listed files).
-- The kernels in `bench/shaders/reimpl411/` were reconstructed from the 4.1.1
+- The kernels in `bench/shaders/reimpl411/`, `reimpl2160/`, `reimpl4320/` and
+  the Ultra Performance sets `reimpl411_up/`, `reimpl2160_up/`,
+  `reimpl4320_up/` were reconstructed from the 4.1.1
   provider's behavior and validated byte-exact against it; their constants are
   AMD's MIT-distributed model data, shipped with AMD's copyright notice
   (`LICENSE` + per-file headers). No constants were taken from the unsigned

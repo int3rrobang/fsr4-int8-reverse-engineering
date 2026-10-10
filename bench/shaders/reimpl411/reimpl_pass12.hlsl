@@ -18,7 +18,7 @@
 // container's compile-time constants; biases are read from the captured
 // runtime initializer (t18): bias0 i32[16] @125312, bias1 i32[32] @125952,
 // bias2 i32[16] @126592. The semantics were validated byte-exact against the
-// AMD oracle by bench/tools/pass2_sim.py before this HLSL was authored.
+// AMD oracle by a private capture fixture; record: docs/evidence411/411_5129_pass12_our_reimpl.json before this HLSL was authored.
 // Plane roles: reads NHWC plane at scratch base 12537792, writes the plane
 // at 0; requant1 (>>7,+63), requant2 (>>8,+127),
 // tail scale x16; guard cbuffer reg13.

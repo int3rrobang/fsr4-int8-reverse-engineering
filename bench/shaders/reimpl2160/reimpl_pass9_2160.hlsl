@@ -11,10 +11,10 @@
 // 4.1.1 pass9 reimplementation, 2160 class (our_reimplementation)
 // Global 5120-equivalent: 2x-upsample bottleneck block, 480x270 -> 960x540
 // (FFX_FSR4_PASS_18, compute root 26039, dispatch 8,270,1).
-// 2x spatial scaling of bench/shaders/candidates/pass9_411/reimpl_pass9.hlsl
+// 2x spatial scaling of reimpl411/reimpl_pass9.hlsl
 // (1080 class: 240x135 -> 480x270, dispatch 4,135,1). Transform ONLY.
 // Geometry law verified vs AMD 2160 shipping container 824595cf71596381
-// (analysis/extracted/4.1.1-official/0094_00337550_824595cf71596381.dxbc,
+// (a private capture fixture,
 // entry fsr4_model_v07_fp8_no_scale_pass9) by dxc -dumpbin diff vs the 1080
 // container 8c27af0446e1a7be: ONLY guard/stride/base immediates differ.
 //   guards: tx 239->479, ty 134->269 (threads 480x270)

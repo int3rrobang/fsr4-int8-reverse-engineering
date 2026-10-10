@@ -8,8 +8,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 #   FFX_SDK_ROOT : your FidelityFX-SDK checkout
 #                  (needs api/include + upscalers/include)
 #   FSR411_GEN_DIR : codegen output of bench/tools/build_411_dll.py
-#                  (extracted containers + compiled kernels + synthesized
-#                  constant buffers; lives outside the repo or under build/)
+#                  (compiled kernels + RCAS variants + pass tables + synthesized
+#                  constant buffers + the carved t18; lives under build/)
 if(NOT DEFINED FFX_SDK_ROOT)
   if(DEFINED ENV{FFX_SDK_ROOT})
     set(FFX_SDK_ROOT "$ENV{FFX_SDK_ROOT}")
@@ -21,8 +21,9 @@ if(NOT DEFINED FSR411_GEN_DIR)
   message(FATAL_ERROR "FSR411_GEN_DIR not set (run bench/tools/build_411_dll.py first).")
 endif()
 
-set(FFX_API_INCLUDE "${FFX_SDK_ROOT}/api/include")
-set(FFX_UPSCALE_INCLUDE "${FFX_SDK_ROOT}/upscalers/include")
+set(FFX_API_INCLUDE "${FFX_SDK_ROOT}/Kits/FidelityFX/api/include")
+set(FFX_UPSCALE_INCLUDE "${FFX_SDK_ROOT}/Kits/FidelityFX/upscalers/include")
+set(FFX_INTERNAL_INCLUDE "${FFX_SDK_ROOT}/Kits/FidelityFX/api")
 
 # FFX-compatible provider DLL (5 exports at ordinals 1-5, see ffx411.def).
 # NOTE: the output name must stay amd_fidelityfx_upscaler_dx12: game
@@ -35,14 +36,18 @@ add_library(fsr411_ffx SHARED
     frame.cpp
     pass_table_impl.cpp
     "${FSR411_GEN_DIR}/shader_blobs.cpp"
+    "${FSR411_GEN_DIR}/cas_variants.cpp"
+    "${FSR411_GEN_DIR}/prepost_colorspace_blobs.cpp"
 )
 target_include_directories(fsr411_ffx PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${FSR411_GEN_DIR}
     ${FFX_API_INCLUDE}
     ${FFX_UPSCALE_INCLUDE}
+    ${FFX_INTERNAL_INCLUDE}
 )
 target_link_libraries(fsr411_ffx PRIVATE d3d12 dxgi)
+target_compile_definitions(fsr411_ffx PRIVATE FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)
 set_target_properties(fsr411_ffx PROPERTIES OUTPUT_NAME amd_fidelityfx_upscaler_dx12)
 set_target_properties(fsr411_ffx PROPERTIES PREFIX "")
 if(MSVC)

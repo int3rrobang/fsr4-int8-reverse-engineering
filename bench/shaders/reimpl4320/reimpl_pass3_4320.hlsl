@@ -8,8 +8,8 @@
 // Copyright (C) 2026 int3rrobang (reimplementation)
 
 // 2160-class variant of reimpl_pass3.hlsl (mechanical 2x-spatial transform, no other changes).
-// 1080 reference container: analysis/extracted/4.1.1-official/0214_0066ed50_f790b1105a766948.dxbc (1080, guards 479/269, in-stride 30752, out-stride 7712, base 33273664, spacing 2097664)
-// 2160 AMD container (ground truth): analysis/extracted/4.1.1-official/0020_0011a890_8e09087b83065612.dxbc (2160, guards 1919/1079, in-stride 61472, out-stride 30752, base 132902464, spacing 33273664)
+// 1080 reference container: a private capture fixture (1080, guards 479/269, in-stride 30752, out-stride 7712, base 33273664, spacing 2097664)
+// 2160 AMD container (ground truth): a private capture fixture (2160, guards 1919/1079, in-stride 61472, out-stride 30752, base 132902464, spacing 33273664)
 // Verified transform (full-DXIL diff, identical line counts, immediates-only deltas):
 //   guards x2, inRange x2, full-res stride 30752->61472, half-res stride 7712->30752,
 //   plane spacing 2097664->33273664, bases relocated per container (see 2160 line above).
@@ -19,7 +19,7 @@
 // DownscaleStridedConv2x2: 16ch -> 32ch, /2 spatial. Decoded from container
 // f790b1105a766948... (fsr4_model_v07_fp8_no_scale_pass3) and validated
 // byte-exact (modulo the established 1399-byte rematerialization noise) by
-// bench/tools/pass3_sim.py against the captured oracle before this HLSL was
+// a private capture fixture; record: docs/evidence411/4320/411_4320_pass3_our_reimpl.json against the captured oracle before this HLSL was
 // authored.
 //
 // Weights and biases are RUNTIME data in the t18 initializer (unlike passes

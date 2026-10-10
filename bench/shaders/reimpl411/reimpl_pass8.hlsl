@@ -10,15 +10,14 @@
 // ============================================================================
 // 4.1.1 logical pass 8 reimplementation (our_reimplementation) - Global 5117
 // (FFX_FSR4_PASS_16, nocbv 26044, dispatch 8,270,1).
-// Decoded from container fccef09cae8bbee8 (analysis/tmp_411int8_full/
-// extracted/411int8/0245_0072a890_fccef09cae8bbee8.dxbc) and validated
-// BYTE-EXACT (0 differing bytes) vs the captured oracle by
-// bench/tools/pass8_sim.py before this HLSL was authored.
+// Decoded from a private AMD container (fccef09cae8bbee8) and validated
+// BYTE-EXACT (0 differing bytes) against a private capture fixture;
+// record: docs/evidence411/411_5117_pass8_our_reimpl.json.
 //
 // Banked 4-slice INT8 block, t18-resident weights (no DXIL-embedded
 // literals), 240x135 threads. Same skeleton as pass7 (Global 5115,
 // container 9c56e2d6...), different t18 bases/planes/requant (see delta note
-// in bench/results/411_5117_pass8_our_reimpl.json).
+// in docs/evidence411/411_5117_pass8_our_reimpl.json).
 //
 // geometry: W=240 H=135, ROW=3872 (=240*16+32), BANK=530464 (=3872*137),
 //   4 banks of 137 rows; input plane IN=14659648, output plane OUT=12537792.

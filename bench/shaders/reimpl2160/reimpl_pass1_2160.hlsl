@@ -8,8 +8,8 @@
 // Copyright (C) 2026 int3rrobang (reimplementation)
 
 // 2160-class variant of reimpl_pass1.hlsl (mechanical 2x-spatial transform, no other changes).
-// 1080 reference container: analysis/extracted/4.1.1-official/0078_002cce40_38eaa0412dcd046b.dxbc (1080, guards 959/539, stride 15392, write base 8342464)
-// 2160 AMD container (ground truth): analysis/extracted/4.1.1-official/0273_007de1d0_bb2d3f210a38e89d.dxbc (2160, guards 1919/1079, stride 30752, write base 33273664)
+// 1080 reference container: a private capture fixture (1080, guards 959/539, stride 15392, write base 8342464)
+// 2160 AMD container (ground truth): a private capture fixture (2160, guards 1919/1079, stride 30752, write base 33273664)
 // Verified transform (full-DXIL diff, identical line counts, immediates-only deltas):
 //   guards x2, inRange x2, full-res stride 15392->30752, half-res stride 7712->15392,
 //   plane spacing 2097664->8342464, bases relocated per container (see 2160 line above).
@@ -25,7 +25,7 @@
 // container's compile-time constants; biases are read from the captured
 // runtime initializer (t18): bias0 i32[16] @3456, bias1 i32[32] @4096,
 // bias2 i32[16] @4736. The semantics were validated byte-exact against the
-// AMD oracle by bench/tools/pass2_sim.py before this HLSL was authored.
+// AMD oracle by a private capture fixture; record: docs/evidence411/2160/411_2160_pass1_our_reimpl.json before this HLSL was authored.
 // Plane roles: reads NHWC plane at scratch base 0, writes the plane
 // at 8342464; requant1 (>>7,+63), requant2 (>>8,+127),
 // tail scale x64; guard cbuffer reg2.

@@ -1,0 +1,16 @@
+{
+ "pass": 2,
+ "root": "compute",
+ "dispatch": "60,2160,1",
+ "official_container": "analysis\\extracted\\4.1.1-official\\0384_00a9d5c0_491eefcb2c4d5fc5.dxbc",
+ "official_sha256": "491eefcb2c4d5fc5f1f80d79f0d08fc58f26d05b6dce4a731c617de70d2809ce",
+ "our_dxbc": "bench\\shaders\\candidates\\up_4320\\up4320_pass02.dxbc",
+ "our_dxbc_sha256": "97a74f318f4852fde9fc82040b134fec47a4d3357d80d32c7bb0d50644bd8115",
+ "prestate": "D:\\fsr_4320_synth\\scratch_seed17.bin",
+ "t18": "bench/inputs/up2160_synth/t18_up.bin (3c42fc6e)",
+ "cbv": "D:\\fsr_4320_synth\\cbv4320_seed17.bin",
+ "compared_bytes": 332352256,
+ "mismatch_bytes": 0,
+ "official_output_sha256": "5b762fe98aca60d44d0f9c557d2788dfe69330ea59061139b75765db4d190dfb",
+ "our_output_sha256": "5b762fe98aca60d44d0f9c557d2788dfe69330ea59061139b75765db4d190dfb"
+}

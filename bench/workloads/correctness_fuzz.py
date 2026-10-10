@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Correctness fuzz MVP: deterministic seeded input generation for PRE.
+Correctness fuzz: deterministic seeded input generation for PRE.
 
 Families:
   A pathological independent: patho_random, patho_checkerboard, patho_gradient, patho_impulse, patho_blocks, patho_extreme
@@ -10,9 +10,8 @@ Families:
 Every case reproducible from generator_version, family, seed, params.
 
 CLI:
-  python bench/workloads/correctness_fuzz.py --stock bench/shaders/pre_capture_correct.dxbc --candidate bench/shaders/pre_stock.dxbc --trials 200 --families patho_random,struct_smooth,correlated_temporal
-  python bench/workloads/correctness_fuzz.py --stock ... --candidate ... --families all --trials 500
-  python bench/workloads/correctness_fuzz.py --candidate ...  # uses pre_capture_correct as stock default
+  python bench/workloads/correctness_fuzz.py --stock <your_stock.dxbc> --candidate <your_candidate.dxbc> --trials 200 --families patho_random,struct_smooth,correlated_temporal
+  python bench/workloads/correctness_fuzz.py --stock <your_stock.dxbc> --candidate <your_candidate.dxbc> --families all --trials 500
 
 Output: bench/results/correctness_fuzz_<candidate>.json + per-seed jsonl
 
@@ -32,7 +31,6 @@ EXE = ROOT / "bench/build/Release/fsr4bench.exe"
 LOCK = ROOT / "bench/.gpu-benchmark.lock"
 RESULTS = ROOT / "bench/results"
 
-DEFAULT_STOCK = "bench/shaders/pre_capture_correct.dxbc"
 GENERATOR_VERSION = "1.0.0"
 
 FAMILY_GROUPS = {
@@ -108,8 +106,8 @@ def run_single(stock, candidate, family, seed, params="", preset="quality"):
     return {"family": family, "seed": seed, "params": params, "correct": bool(correct), "mismatches": mism, "output_sha256": out_sha, "returncode": proc.returncode, "raw_tail": out[-800:], "semantic_target": 402, "reference_oracle": 402, "model_family": 402, "correctness_class": classify(402, 402, mism), "inspiration": "none"}
 
 def main():
-    ap = argparse.ArgumentParser(description="PRE correctness fuzz MVP")
-    ap.add_argument("--stock", default=DEFAULT_STOCK, help="stock dxbc")
+    ap = argparse.ArgumentParser(description="PRE correctness fuzz")
+    ap.add_argument("--stock", required=True, help="stock dxbc (supplied by you)")
     ap.add_argument("--candidate", required=True, help="candidate dxbc")
     ap.add_argument("--families", default="all", help="comma-separated families or 'all', 'A', 'B', 'C'")
     ap.add_argument("--trials", type=int, default=200, help="total trials across families (deterministic round-robin)")

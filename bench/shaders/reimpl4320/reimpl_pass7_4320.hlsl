@@ -10,10 +10,10 @@
 // ============================================================================
 // 4.1.1 logical pass 7 reimplementation, 2160 class (our_reimplementation)
 // Global 5114-equivalent (FFX_FSR4_PASS_14, nocbv 26044, dispatch 16,540,1).
-// 2x spatial scaling of bench/shaders/candidates/pass7_411/reimpl_pass7.hlsl
+// 2x spatial scaling of reimpl411/reimpl_pass7.hlsl
 // (1080 class: 240x135 threads, dispatch 8,540,1). Transform ONLY.
 // Geometry law verified vs AMD 2160 shipping container eb1d8606de2879f1
-// (analysis/extracted/4.1.1-official/0146_0049a0c0_eb1d8606de2879f1.dxbc,
+// (a private capture fixture,
 // entry fsr4_model_v07_fp8_no_scale_pass7) by dxc -dumpbin diff vs the 1080
 // container 9c56e2d6eeb7457d: ONLY guard/stride/base immediates differ.
 //   guards: tx 239->959, ty 134->539 (threads 480x270)

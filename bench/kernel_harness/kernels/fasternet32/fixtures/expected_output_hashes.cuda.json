@@ -1,0 +1,156 @@
+{
+ "version": "1.0.0",
+ "kernel": "fasternet32",
+ "backend": "cuda",
+ "bytes": 4147200,
+ "oracle_semantics": "backend-native exact baseline",
+ "generated_by": "cuda stock fasternet32 RoundEven backend-native",
+ "generated_at": "2026-08-31T14:54:13.695234Z",
+ "cases": [
+  {
+   "family": "zero",
+   "seed": 0,
+   "bytes": 4147200,
+   "sha256": "98df54c671784b72d1edf4b023961fb57b3a47500b6959f30a5dee8d87a751b7",
+   "sha16": "98df54c671784b72"
+  },
+  {
+   "family": "ones",
+   "seed": 0,
+   "bytes": 4147200,
+   "sha256": "129adf23daed7fd37bc7770f3cd5b20bbf6e99eac440099dee031263df7b28b3",
+   "sha16": "129adf23daed7fd3"
+  },
+  {
+   "family": "sequential",
+   "seed": 0,
+   "bytes": 4147200,
+   "sha256": "863a520a2b335f29f571ff55487719dc0783286b20292ec3ac005da533e5c0c6",
+   "sha16": "863a520a2b335f29"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 0,
+   "bytes": 4147200,
+   "sha256": "475ab67bc90a1cc1aee71f9732970e9c91eb07f2136f60f78225bbfc1b002a45",
+   "sha16": "475ab67bc90a1cc1"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 1,
+   "bytes": 4147200,
+   "sha256": "9df93c637be401d94592b837c548cc7333b63938858d8e5729dd6e6422c476a4",
+   "sha16": "9df93c637be401d9"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 42,
+   "bytes": 4147200,
+   "sha256": "b5a8f29bf63e9b7f571c11ed3bfc3bdc57a057849cef9befeed9100344607456",
+   "sha16": "b5a8f29bf63e9b7f"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 123,
+   "bytes": 4147200,
+   "sha256": "3c2b1d3c5fe4dcb6dc78cdf18ffb61a82011cba5ab975d83077055a98b53e64b",
+   "sha16": "3c2b1d3c5fe4dcb6"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 999,
+   "bytes": 4147200,
+   "sha256": "2425f4f211983ea950e7ab5305488644e12756ece70e27c4d4ecf55244f95e34",
+   "sha16": "2425f4f211983ea9"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 2026,
+   "bytes": 4147200,
+   "sha256": "f0a7b667a62c12e18beba793efb6661b339bc5f660bcd9fe36f34db49c492e10",
+   "sha16": "f0a7b667a62c12e1"
+  },
+  {
+   "family": "edge_saturation",
+   "seed": 0,
+   "bytes": 4147200,
+   "sha256": "c519afae0d2d4630ad192e4a40170aa8a416736182ec3f2cf7181bdd2fd82b40",
+   "sha16": "c519afae0d2d4630"
+  },
+  {
+   "family": "edge_saturation",
+   "seed": 1,
+   "bytes": 4147200,
+   "sha256": "ed9b3db63f919c32b2ded643800d2be9256bf066222bd7fc4733f068ac9bd869",
+   "sha16": "ed9b3db63f919c32"
+  },
+  {
+   "family": "checker",
+   "seed": 0,
+   "bytes": 4147200,
+   "sha256": "63cb7b38aff736a432f60f9a37c9903e50c34e362e35c40af1c427b78f1dd672",
+   "sha16": "63cb7b38aff736a4"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 7,
+   "bytes": 4147200,
+   "sha256": "4a89352af2ae72d5c740931d2382db04c1b1627c62b5e0cb06a5f8fb98b01626",
+   "sha16": "4a89352af2ae72d5"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 17,
+   "bytes": 4147200,
+   "sha256": "064e65e3bf282f1ef98379343f4326cdcc144dff1fed6b7d96d3c404c2c6ffe7",
+   "sha16": "064e65e3bf282f1e"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 73,
+   "bytes": 4147200,
+   "sha256": "564d545b244f190bf09ed46784c37a9ac33828c2230f53d374cbc2d07f0819de",
+   "sha16": "564d545b244f190b"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 144,
+   "bytes": 4147200,
+   "sha256": "fc6132ef6cda6740487681f35ebfab0a65e641240e1b218b3c5b3b13c82d8bb5",
+   "sha16": "fc6132ef6cda6740"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 256,
+   "bytes": 4147200,
+   "sha256": "279bc650c77c169039d473195b9051fc36be1ea8a4264972435fbc8237507380",
+   "sha16": "279bc650c77c1690"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 512,
+   "bytes": 4147200,
+   "sha256": "ef3f76e4f92ff70229cad4ceb9ca5666a87ab046f74ef5abc22dd87571620681",
+   "sha16": "ef3f76e4f92ff702"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 1024,
+   "bytes": 4147200,
+   "sha256": "73275ebb27a7a81861868246acb8d691fde8ef420fa001f7717f455fb7112df9",
+   "sha16": "73275ebb27a7a818"
+  },
+  {
+   "family": "seeded_random",
+   "seed": 247,
+   "bytes": 4147200,
+   "sha256": "80ebf093a24520ee4126b9316309b108a2615b46f8be0b7bddd89e6b6f1cc3e5",
+   "sha16": "80ebf093a24520ee"
+  }
+ ],
+ "notes": {
+  "exactness": "Exactness is relative to this backend's frozen baseline. SHA-256 exact (0 mismatches) required for KEEP_EXACT.",
+  "cross_backend": "CUDA and Triton intend byte-identical (same rint/RoundEven, same FP order). HLSL may differ sparsely (\u00b11) due to permitted DXIL fast reassoc/contraction. Do not try to reproduce another backend's output.",
+  "diagnostics": "Use harness/compare_output.py for SALVAGE_INEXACT numeric microscope; SHA remains gate."
+ }
+}

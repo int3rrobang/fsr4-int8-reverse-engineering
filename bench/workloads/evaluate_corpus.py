@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Corpus evaluator: runs candidate vs stock over tu117_pre_corpus workloads, reports per-case and aggregate.
+Corpus evaluator: runs candidate vs stock over a workload corpus, reports per-case and aggregate.
 
 Reports:
   per-case median/mean delta_us delta_pct noise/variance
@@ -14,8 +14,8 @@ Uses GPU serialization via bench/.gpu-benchmark.lock, no overlapping sustained b
 Tracking absolute microseconds as well as percentages: +10% on 30us toy != +10% on 1ms real.
 
 Example:
-  python bench/workloads/evaluate_corpus.py --stock bench/shaders/pre_capture_correct.dxbc --candidate bench/shaders/pre_capture_correct.dxbc --corpus bench/workloads/tu117_pre_corpus.json --warmup 200 --iterations 1000
-  python bench/workloads/evaluate_corpus.py --stock bench/shaders/pre_stock.dxbc --candidate bench/shaders/candidates/H5.dxbc --split DEV
+  python bench/workloads/generate_synthetic_corpus.py --out bench/workloads/synthetic_corpus.json
+  python bench/workloads/evaluate_corpus.py --stock <your_stock.dxbc> --candidate <your_candidate.dxbc> --corpus bench/workloads/synthetic_corpus.json --split DEV --warmup 200 --iterations 500
 
 Outputs: bench/results/corpus_eval_<candidate>_<split>.json / csv / jsonl
 """
@@ -367,9 +367,9 @@ def evaluate(stock, candidate, corpus_path, warmup, iterations, split_filter=Non
 
 def main():
     ap=argparse.ArgumentParser(description="Corpus evaluator")
-    ap.add_argument("--stock", default="bench/shaders/pre_capture_correct.dxbc", help="stock shader")
-    ap.add_argument("--candidate", required=True, help="candidate shader")
-    ap.add_argument("--corpus", default="bench/workloads/tu117_pre_corpus.json")
+    ap.add_argument("--stock", required=True, help="stock shader (DXBC, supplied by you)")
+    ap.add_argument("--candidate", required=True, help="candidate shader (DXBC, supplied by you)")
+    ap.add_argument("--corpus", default="bench/workloads/synthetic_corpus.json")
     ap.add_argument("--warmup", type=int, default=200)
     ap.add_argument("--iterations", type=int, default=1000)
     ap.add_argument("--split", nargs="+", help="filter splits e.g. DEV REGRESSION HOLDOUT")

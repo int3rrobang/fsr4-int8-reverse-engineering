@@ -1,0 +1,75 @@
+{
+ "updated": "2026-08-30T20:47:32Z",
+ "kernel": "fasternet32",
+ "pass": 4,
+ "protocol": "fsr4bench micro pass4 warmup 200 iter 1000 bench/.gpu-benchmark.lock 3s cooldown GTX1650",
+ "stock_ffx": {
+  "path": "<repo>\\bench\\shaders\\pass4_stock.dxbc",
+  "sha16": "ad4980b85fa9e932",
+  "size": 47808,
+  "median_us": 650.24,
+  "mean_us": 652.728,
+  "p05_us": 598.592,
+  "p95_us": 720.896,
+  "full": {
+   "median_us": 650.24,
+   "mean_us": 652.728,
+   "p05_us": 598.592,
+   "p95_us": 720.896,
+   "min_us": null,
+   "max_us": null,
+   "stdev_us": null,
+   "raw": "[D3D12] DRED Settings1 enabled BEFORE CreateDevice (auto-breadcrumbs + page fault + context)\n[D3D12] Adapter: NVIDIA GeForce GTX 1650 vendor 10de device 1f91 mem 3935 MiB\n[D3D12] HighestShaderModel >= 6.6 OK\n[D3D12] timestamp frequency 1000000000 Hz (1000 MHz)\n[bench] scratch init mode=pseudo filled 2073600+4147200 bytes\n[bench] pass0 input init mode=pseudo size 33177600\n[bench] buffers created: scratch 20880256 init 89216\n[bench] upload + transition done\n[bench] root signature created (SRV t1 + UAV u1)\n[bench] root signature UAV-only created\n[bench] root signature tiled (CBV b0 + UAV u1) created\n[bench] root signature pass0 (SRV t0 + UAV u1) created\n[bench] micro pass4 shader=<repo>\\bench\\shaders\\pass4_stock.dxbc ref=(none) dispatch=8x270 threads=64x1\n[bench] pass4 self-correctness PASS o1 074a09534a3e6740 o2 074a09534a3e6740 mism 0 first 18446744073709551615\n[bench] wrote hlsl_zero.bin 4147200\n[bench] warmup batching pass4 warmup=200 batch_size=10 submissions=20\n[bench] warmup 200 done for pass4\n[bench] batching generic pass4 iterations=1000 batch_size=10 submissions=100\n[bench] timing pass4 median 650.240us mean 652.728 p05 598.592 p95 720.896 stdev 36.202\ncorrect=true\noutput_sha256=074a09534a3e6740595e7de591b5507153132b04e05292eab139e3d638b7cba9\nmismatches=0\nmedian_us=650.240 mean_us=652.728 p05_us=598.592 p95_us=720.896 stdev_us=36.202\n{\n  \"pass\": 4,\n  \"preset\": \"quality\",\n  \"resolution_class\": \"1080\",\n  \"shader_sha256\": \"ad4980b85fa9e932e5349793c3d56f05b871a809b9858177f73645f8c4dcf4f9\",\n  \"correct\": true,\n  \"warmup_iterations\": 200,\n  \"iterations\": 1000,\n  \"median_us\": 650.240,\n  \"mean_us\": 652.728,\n  \"p05_us\": 598.592,\n  \"p95_us\": 720.896\n}\n",
+   "rc": 0,
+   "shader": "<repo>\\bench\\shaders\\pass4_stock.dxbc",
+   "pass": 4
+  }
+ },
+ "stock_dxc": {
+  "path": "<repo>\\bench\\shaders\\candidates\\pass4_stock_dxc.dxbc",
+  "sha16": "141d6fe4637e4b09",
+  "size": 47832,
+  "median_us": 668.48,
+  "full": {
+   "median_us": 668.48,
+   "mean_us": 672.506,
+   "p05_us": 612.096,
+   "p95_us": 749.76,
+   "min_us": null,
+   "max_us": null,
+   "stdev_us": null,
+   "raw": "[D3D12] DRED Settings1 enabled BEFORE CreateDevice (auto-breadcrumbs + page fault + context)\n[D3D12] Adapter: NVIDIA GeForce GTX 1650 vendor 10de device 1f91 mem 3935 MiB\n[D3D12] HighestShaderModel >= 6.6 OK\n[D3D12] timestamp frequency 1000000000 Hz (1000 MHz)\n[bench] scratch init mode=pseudo filled 2073600+4147200 bytes\n[bench] pass0 input init mode=pseudo size 33177600\n[bench] buffers created: scratch 20880256 init 89216\n[bench] upload + transition done\n[bench] root signature created (SRV t1 + UAV u1)\n[bench] root signature UAV-only created\n[bench] root signature tiled (CBV b0 + UAV u1) created\n[bench] root signature pass0 (SRV t0 + UAV u1) created\n[bench] micro pass4 shader=<repo>\\bench\\shaders\\candidates\\pass4_stock_dxc.dxbc ref=(none) dispatch=8x270 threads=64x1\n[bench] pass4 self-correctness PASS o1 074a09534a3e6740 o2 074a09534a3e6740 mism 0 first 18446744073709551615\n[bench] wrote hlsl_zero.bin 4147200\n[bench] warmup batching pass4 warmup=200 batch_size=10 submissions=20\n[bench] warmup 200 done for pass4\n[bench] batching generic pass4 iterations=1000 batch_size=10 submissions=100\n[bench] timing pass4 median 668.480us mean 672.506 p05 612.096 p95 749.760 stdev 41.259\ncorrect=true\noutput_sha256=074a09534a3e6740595e7de591b5507153132b04e05292eab139e3d638b7cba9\nmismatches=0\nmedian_us=668.480 mean_us=672.506 p05_us=612.096 p95_us=749.760 stdev_us=41.259\n{\n  \"pass\": 4,\n  \"preset\": \"quality\",\n  \"resolution_class\": \"1080\",\n  \"shader_sha256\": \"141d6fe4637e4b098ae3236c9fc24379543ad2df4d16e43f983069a870cc4dae\",\n  \"correct\": true,\n  \"warmup_iterations\": 200,\n  \"iterations\": 1000,\n  \"median_us\": 668.480,\n  \"mean_us\": 672.506,\n  \"p05_us\": 612.096,\n  \"p95_us\": 749.760\n}\n",
+   "rc": 0,
+   "shader": "<repo>\\bench\\shaders\\candidates\\pass4_stock_dxc.dxbc",
+   "pass": 4
+  }
+ },
+ "gold_unroll_dxc": {
+  "path": "<repo>\\bench\\shaders\\candidates\\pass4_unroll_dxc.dxbc",
+  "sha16": "69fa9f335626b7a1",
+  "size": 51452,
+  "median_us": 380.928,
+  "full": {
+   "median_us": 380.928,
+   "mean_us": 397.318,
+   "p05_us": 354.976,
+   "p95_us": 548.864,
+   "min_us": null,
+   "max_us": null,
+   "stdev_us": null,
+   "raw": "[D3D12] DRED Settings1 enabled BEFORE CreateDevice (auto-breadcrumbs + page fault + context)\n[D3D12] Adapter: NVIDIA GeForce GTX 1650 vendor 10de device 1f91 mem 3935 MiB\n[D3D12] HighestShaderModel >= 6.6 OK\n[D3D12] timestamp frequency 1000000000 Hz (1000 MHz)\n[bench] scratch init mode=pseudo filled 2073600+4147200 bytes\n[bench] pass0 input init mode=pseudo size 33177600\n[bench] buffers created: scratch 20880256 init 89216\n[bench] upload + transition done\n[bench] root signature created (SRV t1 + UAV u1)\n[bench] root signature UAV-only created\n[bench] root signature tiled (CBV b0 + UAV u1) created\n[bench] root signature pass0 (SRV t0 + UAV u1) created\n[bench] micro pass4 shader=<repo>\\bench\\shaders\\candidates\\pass4_unroll_dxc.dxbc ref=(none) dispatch=8x270 threads=64x1\n[bench] pass4 self-correctness PASS o1 074a09534a3e6740 o2 074a09534a3e6740 mism 0 first 18446744073709551615\n[bench] wrote hlsl_zero.bin 4147200\n[bench] warmup batching pass4 warmup=200 batch_size=10 submissions=20\n[bench] warmup 200 done for pass4\n[bench] batching generic pass4 iterations=1000 batch_size=10 submissions=100\n[bench] timing pass4 median 380.928us mean 397.318 p05 354.976 p95 548.864 stdev 53.765\ncorrect=true\noutput_sha256=074a09534a3e6740595e7de591b5507153132b04e05292eab139e3d638b7cba9\nmismatches=0\nmedian_us=380.928 mean_us=397.318 p05_us=354.976 p95_us=548.864 stdev_us=53.765\n{\n  \"pass\": 4,\n  \"preset\": \"quality\",\n  \"resolution_class\": \"1080\",\n  \"shader_sha256\": \"69fa9f335626b7a12c5e8bca65c17348530742cd1a8b98fec4f7d726b5cf5427\",\n  \"correct\": true,\n  \"warmup_iterations\": 200,\n  \"iterations\": 1000,\n  \"median_us\": 380.928,\n  \"mean_us\": 397.318,\n  \"p05_us\": 354.976,\n  \"p95_us\": 548.864\n}\n",
+   "rc": 0,
+   "shader": "<repo>\\bench\\shaders\\candidates\\pass4_unroll_dxc.dxbc",
+   "pass": 4
+  }
+ },
+ "delta_dxc": {
+  "delta_us": -287.552,
+  "delta_pct": -43.01579703207277,
+  "speedup_pct": 43.01579703207277
+ },
+ "delta_ffx_vs_gold": {
+  "delta_us": -269.312,
+  "delta_pct": -41.41732283464567
+ }
+}

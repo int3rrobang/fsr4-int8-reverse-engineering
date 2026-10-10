@@ -12,7 +12,7 @@
 // DownscaleStridedConv2x2: 16ch -> 32ch, /2 spatial. Decoded from container
 // f790b1105a766948... (fsr4_model_v07_fp8_no_scale_pass3) and validated
 // byte-exact (modulo the established 1399-byte rematerialization noise) by
-// bench/tools/pass3_sim.py against the captured oracle before this HLSL was
+// a private capture fixture; record: docs/evidence411/411_5102_pass3_our_reimpl.json against the captured oracle before this HLSL was
 // authored.
 //
 // Weights and biases are RUNTIME data in the t18 initializer (unlike passes

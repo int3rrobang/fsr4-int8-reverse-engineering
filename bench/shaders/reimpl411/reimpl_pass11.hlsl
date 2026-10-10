@@ -13,7 +13,7 @@
 // Decoded from container 0284_00820540_0c3304e8e2d28893.dxbc
 // (fsr4_model_v07_fp8_no_scale_pass11, 17516 B) and validated BYTE-EXACT
 // (0 differing bytes over the full 20880256 B scratch) vs the captured oracle
-// by bench/tools/pass11_sim.py before this HLSL was authored.
+// by a private capture fixture; record: docs/evidence411/411_5126_pass11_our_reimpl.json before this HLSL was authored.
 //
 // stage A: 3x3 conv, 16ch in -> 16ch out (4 iters x 1 dword), NO ReLU,
 //          input plane @8342464 stride 7712, window rows ty..ty+2,

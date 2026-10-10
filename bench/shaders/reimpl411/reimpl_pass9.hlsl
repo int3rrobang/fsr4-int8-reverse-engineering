@@ -22,7 +22,7 @@
 //
 // All weights AND biases are t18 (runtime initializer) constants at the
 // decoded offsets (76800..107008); no DXIL-embedded tables are needed.
-// Validated byte-exact against the AMD oracle by bench/tools/pass9_sim.py
+// Validated byte-exact against the AMD oracle by a private capture fixture; record: docs/evidence411/411_5120_pass9_our_reimpl.json
 // before this HLSL was authored.
 // ============================================================================
 ByteAddressBuffer t18_initializer : register(t18);

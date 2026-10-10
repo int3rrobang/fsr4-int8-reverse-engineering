@@ -25,7 +25,7 @@
 //
 // Decoded from container 0232_006e05c0_9c56e2d6eeb7457d.dxbc
 // (fsr4_model_v07_fp8_no_scale_pass7) and validated byte-exact vs the AMD
-// oracle by bench/tools/pass7_sim.py before this HLSL was authored.
+// oracle by a private capture fixture; record: docs/evidence411/411_5114_pass7_our_reimpl.json before this HLSL was authored.
 // Root: nocbv (UAV12 + SRV19, no CBV). Dispatch 8,270,1, NumThreads 64,1,1.
 // ============================================================================
 ByteAddressBuffer t18_initializer : register(t18);

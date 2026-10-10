@@ -19,7 +19,7 @@ All families reuse same infrastructure: `CONTRACT.md` + `contract.json` + `fixtu
 
 Instead of copying `fasternet32/` 5 times, next iteration should:
 
-- `harness/contract_template.py` — generate `contract.json` from params `{C, Cp, Cm, groups, k, stride, op}`
+- `harness/contract_template.py` — generate `contract.json` from params `{C, Cp, Cm, groups, k, stride, op}` (planned; not yet written)
 - `harness/fixtures.py` — already supports `W,H,C` via `manifest.json` versioning; just change dims per family (e.g., `ConvNext16` is `960×540×16`)
 - `harness/backend.py` — already kernel-agnostic (`kernel` param); HLSL backend just swaps `pass{N}_stock.dxbc` and `contract.json` scales, CUDA/Triton swap `C` template param.
 

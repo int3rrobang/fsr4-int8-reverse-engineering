@@ -1,0 +1,826 @@
+{
+ "schema": "public_kernel_pins_v1",
+ "toolchain": "dxcompiler.dll: 1.9(5184-21d28f72)(1.9.2602.17) - 1.9.2602.17 (21d28f727)",
+ "note": "dxbc_sha256 is what this dxc produces from the public source; the build refuses any kernel whose bytes differ. shipped_dxbc_sha256 is the blob the proofs were run with; 'match' says how the two were shown equal.",
+ "kernels": {
+  "bench/shaders/candidates/ae_411_ours/ae_ours.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "f6d7df62746b7e1c25645fb119a7cc07f52695b732fbede09a934151b22ae1c6",
+   "shipped_dxbc_sha256": "f6d7df62746b7e1c25645fb119a7cc07f52695b732fbede09a934151b22ae1c6",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass0_post.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "8ce257dbdddcddaa5fc3d2d104d0e38a5d197d81770ef529bf43d617b8ab90b0",
+   "shipped_dxbc_sha256": "8ce257dbdddcddaa5fc3d2d104d0e38a5d197d81770ef529bf43d617b8ab90b0",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass0_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "65f7f7faa844f69d5660b86dfd98927be7693dd6889ecd1ec6d19ed0b7d3b75b",
+   "shipped_dxbc_sha256": "65f7f7faa844f69d5660b86dfd98927be7693dd6889ecd1ec6d19ed0b7d3b75b",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass0_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "57e4111156cb48090bb097542548f2322b3cb507f27fdddf2cf5dabeacedb02c",
+   "shipped_dxbc_sha256": "57e4111156cb48090bb097542548f2322b3cb507f27fdddf2cf5dabeacedb02c",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass10_post.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "4e032631045d8927adbb58ca3199d4648cb101e0bcfb949438e89b46084daece",
+   "shipped_dxbc_sha256": "4e032631045d8927adbb58ca3199d4648cb101e0bcfb949438e89b46084daece",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass10_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "cbb08573bd3a5e390adac63abe187586b67c04979d1d364ecbc9d3c7fb93bf0c",
+   "shipped_dxbc_sha256": "cbb08573bd3a5e390adac63abe187586b67c04979d1d364ecbc9d3c7fb93bf0c",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass10_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "ce206371ee585b39e319100605d96041596a47536a50f699d3eae3ecf793cc20",
+   "shipped_dxbc_sha256": "ce206371ee585b39e319100605d96041596a47536a50f699d3eae3ecf793cc20",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass11_post.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "204c001962be88ae2525748665253afad3e46ef865285808ab666ab0ce442142",
+   "shipped_dxbc_sha256": "204c001962be88ae2525748665253afad3e46ef865285808ab666ab0ce442142",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass11_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "9b16680e621c6230eb51bad15804786ea45b9cfdf928b7c1090d2b88677be466",
+   "shipped_dxbc_sha256": "9b16680e621c6230eb51bad15804786ea45b9cfdf928b7c1090d2b88677be466",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass11_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "2b3b632cff0dba23d403f71fc883588072c0bf037210df7d842ef6cf38dd19e6",
+   "shipped_dxbc_sha256": "2b3b632cff0dba23d403f71fc883588072c0bf037210df7d842ef6cf38dd19e6",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass12_post.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "fa1d182ece336f4c93d6266b6a9c81532072611d592227eda4b0d1f0712d9428",
+   "shipped_dxbc_sha256": "fa1d182ece336f4c93d6266b6a9c81532072611d592227eda4b0d1f0712d9428",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass12_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "f6790f543421e9a06cf29068fb77ce525f6002a4cda16906b4815853d26cd838",
+   "shipped_dxbc_sha256": "f6790f543421e9a06cf29068fb77ce525f6002a4cda16906b4815853d26cd838",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass12_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "46f7baf4e7743aa4ee8b24082808a33626b52960c352ea2c0e57d4a2e1d7452d",
+   "shipped_dxbc_sha256": "46f7baf4e7743aa4ee8b24082808a33626b52960c352ea2c0e57d4a2e1d7452d",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass1_post.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "684e95d26ca90748986f39a155cead115c20d789db209aa2312fcb66841b3453",
+   "shipped_dxbc_sha256": "684e95d26ca90748986f39a155cead115c20d789db209aa2312fcb66841b3453",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass1_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "ae0aacafa438f7a100c389ec3366b409e4d731752c607b768599da73de9bbad3",
+   "shipped_dxbc_sha256": "ae0aacafa438f7a100c389ec3366b409e4d731752c607b768599da73de9bbad3",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass1_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "c46963493f8d2758aafa358d4f057fab68f47156d5ba5e21767a5bf34b37682a",
+   "shipped_dxbc_sha256": "c46963493f8d2758aafa358d4f057fab68f47156d5ba5e21767a5bf34b37682a",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass2_post.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "816df43aabc60f3f275d4d065367aabdc973c32264f42aad078261d365ca3ea3",
+   "shipped_dxbc_sha256": "816df43aabc60f3f275d4d065367aabdc973c32264f42aad078261d365ca3ea3",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass2_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "e267fa0dccb84715c0aa398d747440b8178c2d43c34af27a9a38ba5a7bbe847e",
+   "shipped_dxbc_sha256": "e267fa0dccb84715c0aa398d747440b8178c2d43c34af27a9a38ba5a7bbe847e",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass2_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "6e4a9384f118a21c26d34984c2dcb2a779d49e600a18fca784d7a7af40284297",
+   "shipped_dxbc_sha256": "6e4a9384f118a21c26d34984c2dcb2a779d49e600a18fca784d7a7af40284297",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass3_post.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "780cafa796fd8699aac6d5dd66841d385b47f7d94e815c3208ff2cbf9013f731",
+   "shipped_dxbc_sha256": "780cafa796fd8699aac6d5dd66841d385b47f7d94e815c3208ff2cbf9013f731",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass3_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "8135420de3fe543e46489d8c8ac0e818ec6bad6baf4384a8cbce9ca958f214a7",
+   "shipped_dxbc_sha256": "8135420de3fe543e46489d8c8ac0e818ec6bad6baf4384a8cbce9ca958f214a7",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass3_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "8c1dfc9bf640785e6e2b2904aa90617186998c5ce63635f3813679a36ebab3a0",
+   "shipped_dxbc_sha256": "8c1dfc9bf640785e6e2b2904aa90617186998c5ce63635f3813679a36ebab3a0",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass4_post.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "9b8d24891475c9f08cb47e85463202069d276a594889feea39749f9452b9e5af",
+   "shipped_dxbc_sha256": "9b8d24891475c9f08cb47e85463202069d276a594889feea39749f9452b9e5af",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass4_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "49ad755f210be3af588889c26b809709eb2b769a36199e0bc9e0e2cee614d552",
+   "shipped_dxbc_sha256": "49ad755f210be3af588889c26b809709eb2b769a36199e0bc9e0e2cee614d552",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass4_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "2514767b775cdcee6d23b7722c5c27c059ebf060b7fc215bc65d532174359461",
+   "shipped_dxbc_sha256": "2514767b775cdcee6d23b7722c5c27c059ebf060b7fc215bc65d532174359461",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass5_post.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "4de628c5f04445a26be460aa83edfb0b89e0c6c838ab2094a16f1b25d11129f8",
+   "shipped_dxbc_sha256": "4de628c5f04445a26be460aa83edfb0b89e0c6c838ab2094a16f1b25d11129f8",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass5_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "6cf53fa886bad3e62f0d8284296668bc067226d22e8b9d153b1008e8230078bc",
+   "shipped_dxbc_sha256": "6cf53fa886bad3e62f0d8284296668bc067226d22e8b9d153b1008e8230078bc",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass5_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "2ecad431934f64ab226a7072387c28dd928037da9e2eccb3ab0ce1728f5fdb39",
+   "shipped_dxbc_sha256": "2ecad431934f64ab226a7072387c28dd928037da9e2eccb3ab0ce1728f5fdb39",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass6_post.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "54f62609e3a45cc7bc2d2cad6cfe46eb83df707958fe5b92dadc5866ef4fc01b",
+   "shipped_dxbc_sha256": "54f62609e3a45cc7bc2d2cad6cfe46eb83df707958fe5b92dadc5866ef4fc01b",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass6_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "1c96153ee3c692b85ed93b9f2eb6719cc6476dc27e80c5ed095ebb8b14af50ef",
+   "shipped_dxbc_sha256": "1c96153ee3c692b85ed93b9f2eb6719cc6476dc27e80c5ed095ebb8b14af50ef",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass6_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "736dad29d852a18e97e27263f645c0e65f2d283ac9ab1524c59c9b0a20d97b21",
+   "shipped_dxbc_sha256": "736dad29d852a18e97e27263f645c0e65f2d283ac9ab1524c59c9b0a20d97b21",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass7_post.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "af352c2f5ebb604884d7195cbf35389bc0a34502f3416254cdb5e19e6bfd504c",
+   "shipped_dxbc_sha256": "af352c2f5ebb604884d7195cbf35389bc0a34502f3416254cdb5e19e6bfd504c",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass7_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "15bb0eb57c1ca1c11ffc289be6e82dd283b1ff3d2321c4ec6b0aa7c769a0db1c",
+   "shipped_dxbc_sha256": "15bb0eb57c1ca1c11ffc289be6e82dd283b1ff3d2321c4ec6b0aa7c769a0db1c",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass7_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "ec0f06303054556ad8abe20a54fea8560f465dce6096889c12b153af8df032ee",
+   "shipped_dxbc_sha256": "ec0f06303054556ad8abe20a54fea8560f465dce6096889c12b153af8df032ee",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass8_post.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "7fff17c219e8d794fae992f91510b71ab76c780ec79b30d1b9fdec326562c831",
+   "shipped_dxbc_sha256": "7fff17c219e8d794fae992f91510b71ab76c780ec79b30d1b9fdec326562c831",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass8_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "b4e93b781f41ff5d1f185a48a8cdf3ac5c4e8ba1b15e26caf373d96accfb80b4",
+   "shipped_dxbc_sha256": "b4e93b781f41ff5d1f185a48a8cdf3ac5c4e8ba1b15e26caf373d96accfb80b4",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass8_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "61524f3d46e6e6cc8609a0be048317d74dd10adf60659fe4258ce63dde08e1fc",
+   "shipped_dxbc_sha256": "61524f3d46e6e6cc8609a0be048317d74dd10adf60659fe4258ce63dde08e1fc",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pass9_post.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "af1109bbc067c5a82a223789e1b8203c72a8d4d664cff4d14f95aaaac4955035",
+   "shipped_dxbc_sha256": "af1109bbc067c5a82a223789e1b8203c72a8d4d664cff4d14f95aaaac4955035",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/pass9_post_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "c1de8f71df79d8c0ecde737cfec1f9cc62ebe0c92ecc215a5f3af1b0bd871027",
+   "shipped_dxbc_sha256": "c1de8f71df79d8c0ecde737cfec1f9cc62ebe0c92ecc215a5f3af1b0bd871027",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/pass9_post_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "8ad495891e5cda79d300d469ede7c68fa50e6dfc908a9a6064e8b2028f5facaa",
+   "shipped_dxbc_sha256": "8ad495891e5cda79d300d469ede7c68fa50e6dfc908a9a6064e8b2028f5facaa",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass10.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "aa2fd30d1eb49abcc29a3024810964ab5fd1d893babbfca6a9870d8fada12139",
+   "shipped_dxbc_sha256": "aa2fd30d1eb49abcc29a3024810964ab5fd1d893babbfca6a9870d8fada12139",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass10_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "28a7b2e061236cff3e9f85b87b06c117092dc09f821506239ad57201307557e7",
+   "shipped_dxbc_sha256": "28a7b2e061236cff3e9f85b87b06c117092dc09f821506239ad57201307557e7",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass10_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "9a8830b601b4bf8237c7510ab233319312ad5343df1b1093282cf00781160f0f",
+   "shipped_dxbc_sha256": "9a8830b601b4bf8237c7510ab233319312ad5343df1b1093282cf00781160f0f",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass11.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "eb0dbc20279e2a6610352f00e03d949b915ae3e5bd4288203a7bd73c14edd459",
+   "shipped_dxbc_sha256": "eb0dbc20279e2a6610352f00e03d949b915ae3e5bd4288203a7bd73c14edd459",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass11_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "8d7ae53a1de30332f48002fb8da6b4434a18d668c435be9283936e5e6662759e",
+   "shipped_dxbc_sha256": "8d7ae53a1de30332f48002fb8da6b4434a18d668c435be9283936e5e6662759e",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass11_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "109f16bf0f00ffa4adb499d6392dacd6367d99604c87391b6bb36ddc5010d833",
+   "shipped_dxbc_sha256": "109f16bf0f00ffa4adb499d6392dacd6367d99604c87391b6bb36ddc5010d833",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass12.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "7c3c0737d31874ec1e0f6c7d43dd5b5b2f03e828daf7326feb4ad3bad3231447",
+   "shipped_dxbc_sha256": "7c3c0737d31874ec1e0f6c7d43dd5b5b2f03e828daf7326feb4ad3bad3231447",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass12_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "f210d63863619c0903190ebdf2efdc98a0fa98490d55c5207a6f50a3ef6e59c6",
+   "shipped_dxbc_sha256": "f210d63863619c0903190ebdf2efdc98a0fa98490d55c5207a6f50a3ef6e59c6",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass12_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "438d2591082bd087e928791a0f0e70eb0b92f3975843d23dd7970c1c4714a852",
+   "shipped_dxbc_sha256": "438d2591082bd087e928791a0f0e70eb0b92f3975843d23dd7970c1c4714a852",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass1.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "113a10b53da66ae9f9c0e342864a5d0e765dd4a7f6d00072f357216ece08aa0e",
+   "shipped_dxbc_sha256": "113a10b53da66ae9f9c0e342864a5d0e765dd4a7f6d00072f357216ece08aa0e",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass1_2160.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "24aebd6b6c08c8ef47efc679767eb65f98f7c804484b07dd18679d768605d07b",
+   "shipped_dxbc_sha256": "24aebd6b6c08c8ef47efc679767eb65f98f7c804484b07dd18679d768605d07b",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass1_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "36430d7da63622dc8bbc240cd156803a1e667186b7beb54f698cea9b2fe53b1d",
+   "shipped_dxbc_sha256": "36430d7da63622dc8bbc240cd156803a1e667186b7beb54f698cea9b2fe53b1d",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass2.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "4147c120217bccf95626cdd2745f174281cb16cf0c251a1a6a726dccecd179c8",
+   "shipped_dxbc_sha256": "4147c120217bccf95626cdd2745f174281cb16cf0c251a1a6a726dccecd179c8",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass2_2160.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "724d1ef7006a1c8a6af359e725ce42366d4543d428fbe5bb382236ea1b05b420",
+   "shipped_dxbc_sha256": "724d1ef7006a1c8a6af359e725ce42366d4543d428fbe5bb382236ea1b05b420",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass2_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "bde34c9f8287369bb4f84b5ce5701c27b75abeb67df810dd43a484c2b4e3178a",
+   "shipped_dxbc_sha256": "bde34c9f8287369bb4f84b5ce5701c27b75abeb67df810dd43a484c2b4e3178a",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass3.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "0e1353a0b7401918712a39ec126ddeacbd2a33c90f858e4be2f582edf7bf7bea",
+   "shipped_dxbc_sha256": "0e1353a0b7401918712a39ec126ddeacbd2a33c90f858e4be2f582edf7bf7bea",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass3_2160.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "276c1ef037e071050b6635f3c578ff7e30b8aa1dd69534d0ca1fe84b60f0cefa",
+   "shipped_dxbc_sha256": "276c1ef037e071050b6635f3c578ff7e30b8aa1dd69534d0ca1fe84b60f0cefa",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass3_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "86d900e1c0112fd3fd9417aa7a2972cd275dd151be83d5b037b26c2cbb8c0c27",
+   "shipped_dxbc_sha256": "86d900e1c0112fd3fd9417aa7a2972cd275dd151be83d5b037b26c2cbb8c0c27",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass4.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "a853256e12d54e3b8c7858e0a28a4603d0c5bb77a43d92008f150351dd981b0f",
+   "shipped_dxbc_sha256": "a853256e12d54e3b8c7858e0a28a4603d0c5bb77a43d92008f150351dd981b0f",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass4_2160.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "19c912ae7e43c9b8898b919ded32360aa1282aef8b27fe4588a63b767a4c9375",
+   "shipped_dxbc_sha256": "19c912ae7e43c9b8898b919ded32360aa1282aef8b27fe4588a63b767a4c9375",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass4_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "55b1598b3fab47f631291f03df4f5e8c7c7d84d7797250fb23a9cbd4a993daad",
+   "shipped_dxbc_sha256": "55b1598b3fab47f631291f03df4f5e8c7c7d84d7797250fb23a9cbd4a993daad",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass5.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "a740926c72500befddc665a854095269d25af7afba1f2bcda60f6dbb35b5a734",
+   "shipped_dxbc_sha256": "a740926c72500befddc665a854095269d25af7afba1f2bcda60f6dbb35b5a734",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass5_2160.hlsl": {
+   "enable_16bit_types": false,
+   "dxbc_sha256": "3ecec100dee5b0928f53843bb11039f74e7d4c2afc0d69dc70ab78b93cb915b8",
+   "shipped_dxbc_sha256": "3ecec100dee5b0928f53843bb11039f74e7d4c2afc0d69dc70ab78b93cb915b8",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass5_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "228f46817c057a0154fdd441454427989f49de77eb1e9225c97b9f7b37f23b82",
+   "shipped_dxbc_sha256": "228f46817c057a0154fdd441454427989f49de77eb1e9225c97b9f7b37f23b82",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass6.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "ebde87e9e6cc9bbb8bc09cc75d845d368c96ed9d37ca6d3f6cbbe6119cd79dae",
+   "shipped_dxbc_sha256": "ebde87e9e6cc9bbb8bc09cc75d845d368c96ed9d37ca6d3f6cbbe6119cd79dae",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass6_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a0ab0f8d16aa158e9a09674526d03502249879195ac3bbd8457498ce1506ae41",
+   "shipped_dxbc_sha256": "a0ab0f8d16aa158e9a09674526d03502249879195ac3bbd8457498ce1506ae41",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass6_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "5398f97481485aa3b7101d3e2fed482b9e903767711d90bd9f31d1fc8f64e84d",
+   "shipped_dxbc_sha256": "5398f97481485aa3b7101d3e2fed482b9e903767711d90bd9f31d1fc8f64e84d",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass7.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a06faa72c95e7dfa1ecc58ee4f9e22817ec467b2b7b96588b468419ac135d12a",
+   "shipped_dxbc_sha256": "a06faa72c95e7dfa1ecc58ee4f9e22817ec467b2b7b96588b468419ac135d12a",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass7_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "283c8b86864f0c7c3a3d827cc45492cacc051aed5b63908f42aae8fce17e1ee7",
+   "shipped_dxbc_sha256": "283c8b86864f0c7c3a3d827cc45492cacc051aed5b63908f42aae8fce17e1ee7",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass7_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "ddf2684e2936313d9f36a20c5955e50ab08b7a7a5e44a2d7208e22fe8ce89f91",
+   "shipped_dxbc_sha256": "ddf2684e2936313d9f36a20c5955e50ab08b7a7a5e44a2d7208e22fe8ce89f91",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass8.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "0c06e5604f688a0b3ea1dbb67cf3753b2acde0ec98d659077beda32cebebbf0c",
+   "shipped_dxbc_sha256": "0c06e5604f688a0b3ea1dbb67cf3753b2acde0ec98d659077beda32cebebbf0c",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass8_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "497dfe9dd8601a69431bbb9a4df9fb681c79fe5b01afbc6f6b5d550192c6c627",
+   "shipped_dxbc_sha256": "497dfe9dd8601a69431bbb9a4df9fb681c79fe5b01afbc6f6b5d550192c6c627",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass8_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "90cf908b717ca8335748781653587871ede463a0b0afd7eca308bde8b3d2368f",
+   "shipped_dxbc_sha256": "90cf908b717ca8335748781653587871ede463a0b0afd7eca308bde8b3d2368f",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/reimpl_pass9.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "9afe6d9df1082b0f8b573d6e6fddcb66a5347358fecf723e25e751d54913d8ff",
+   "shipped_dxbc_sha256": "9afe6d9df1082b0f8b573d6e6fddcb66a5347358fecf723e25e751d54913d8ff",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160/reimpl_pass9_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "905384f36e88e841c4c1f9b8c2a5a739f19aa8a9d02d6711ef74e8dc97681533",
+   "shipped_dxbc_sha256": "905384f36e88e841c4c1f9b8c2a5a739f19aa8a9d02d6711ef74e8dc97681533",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/reimpl_pass9_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "0d20ce2fdc3ef688fc709dfc713af741af6cd870df0f184e96a774ad12e12ae8",
+   "shipped_dxbc_sha256": "0d20ce2fdc3ef688fc709dfc713af741af6cd870df0f184e96a774ad12e12ae8",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/post_rev_411.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "c7b00e843789795bb09dab40be66669344764819f334bebc361f0ac9bab64d8a",
+   "shipped_dxbc_sha256": "f079cf4e11b8c4bd9921a988a733a098abbb357c6b46ddc58f4964e3f63959f9",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160/post_rev_411_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "3bd36f7f4bc228869b00fd6160dd00fd0caf5696443b4884ba40450766af5bcf",
+   "shipped_dxbc_sha256": "3bd36f7f4bc228869b00fd6160dd00fd0caf5696443b4884ba40450766af5bcf",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl4320/post_rev_411_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "9407c016d95c09051b1d8b2429027e5c31862d6d37eaed44d105de2e2b5acff2",
+   "shipped_dxbc_sha256": "9407c016d95c09051b1d8b2429027e5c31862d6d37eaed44d105de2e2b5acff2",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl411/pre_rev_411.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "6bb0c617c5765792963d82c34f328dacccf44065f6191f4199911db0d94a519b",
+   "shipped_dxbc_sha256": "88a60e748b74a2bd6fd3a743289dbb63cefd89384df019be896983e6a9a4248d",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "9f3a6177e5133406cd23d183537e16409d604db8898c9ce19583ba91461e8f36",
+   "shipped_dxbc_sha256": "0e82b0ed5c2ffac175f9f92836af04bd82e37299d880932d30377ee6174ef2b9",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a25b4ba92ba1e18899da31c684001e661154acf32c33e2a95033b6d444652109",
+   "shipped_dxbc_sha256": "d370fb1bfad8b4e86bca3d9b09b32ddde1e61096dd90cfd011545faf0283cc52",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass02.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "00f80e699335c151eb2328e6c7538a0b63f39cdce83c079fe2f7ea2e8533114e",
+   "shipped_dxbc_sha256": "da8621a1d5f5bb974756c3cbdf4d33b3f088a4cd072e47d152a9adf61b3cd8bc",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass04.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "e8e947914bd54a62e1e1c0059579e4d2cc29ece0a3e46a44e0a0c651f2052f1e",
+   "shipped_dxbc_sha256": "e5eb13e48706f7e4e2c403b361216530c9f3c2514ffebcd6482854a88c868532",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass06.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "c53715e480805b39726547c09a8a0f5477eb40b00115bc2be8096ce38b225d1c",
+   "shipped_dxbc_sha256": "bb15266a1b6ed765c98e912582f0b9f0fb4a6754205b60e8b9e88ea83c3298b8",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass08.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "f4b8da1c160bddb929108cb745a564929968400bdcb553b82f749d5f6ab0e88c",
+   "shipped_dxbc_sha256": "f4b8da1c160bddb929108cb745a564929968400bdcb553b82f749d5f6ab0e88c",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass10.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "03ba7cc9bede2d9ef8cf37f3ea77252301b60e86efea1786e7b963511c3a3b91",
+   "shipped_dxbc_sha256": "03ba7cc9bede2d9ef8cf37f3ea77252301b60e86efea1786e7b963511c3a3b91",
+   "match": "byte-identical"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass20.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "8071afdf5f6cc2b107a22676d3b4aee48a99736d82371eae28a1249af89245de",
+   "shipped_dxbc_sha256": "247914520692fe57343a5aa1c32e6f6c842b9bd76ce0c54a0b182f1353d7ee1e",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass22.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "34ce41f52e71f875cef2a96e73b40d79bffccfde1c16e43bcac2dcd644db47d4",
+   "shipped_dxbc_sha256": "9a89dd570e9a8073a3d2690f6b0baba577efeb3f2a6a31039101d9f027432c8e",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass24.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "3bc80f606ee5461c0e485ff62c62300c4c27e647b8577cddc5fce2733600957e",
+   "shipped_dxbc_sha256": "f00ab5d4969030e44350e937927f1cbe58e6f1d1da6e24d698a1f688f1c4614a",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl2160_up/up2160_pass26.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a488d86b7c0d5487295217c842340e14cc87bc1a313b1f02c61ca2dae72ce29e",
+   "shipped_dxbc_sha256": "ac23188ed572a5cca4a0395122b2c070325f4379378b817b2651668c1235ad9e",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass02.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a641939e92f999c1c5bafdfd0678e63f90de4080d97b0310e327bcf982159f25",
+   "shipped_dxbc_sha256": "127e5eb929384abacbc929c8adc9259976cc7935bbf0a29824e8a8158836c6e8",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass04.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "6342b0e63133f674c45893de50070b0da996529dae755088aab34fb4eeef66ad",
+   "shipped_dxbc_sha256": "be980fc89bcf9a9ea52a4afdbd6a54d911b805fd8e227cfaccffc3143aea12f3",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass06.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "6bd5bff2c5308c4a47b4b3bfd4e3b7202c000295b6cd0d576e2ae1a6053a7727",
+   "shipped_dxbc_sha256": "5834d60a1dc396469986d2ebfe91e3ce4dbbcffffb08841a6471685023b14a97",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass08.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "33e98b8eb845f73dd76f0469b3d6d3c6c7a9ba679ffbdbe785b5a33f8350d0e8",
+   "shipped_dxbc_sha256": "7b37e5df240f8fe769fba548ef0ff7c1ba6ee2bcb95fab9c3c6200593c013f47",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass10.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "27ef6d7cd03bed97e94cf6ca5d09a0db9e98e06fc99d668bf9b23186249306cf",
+   "shipped_dxbc_sha256": "f77969d51d96655839c8769c446aebfcb0082f6cdf254259417283010f9596d5",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass20.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a115e07293f38694f26d5fb5b1e165bb35de6ffed47b34249d7a0d8a46cbc539",
+   "shipped_dxbc_sha256": "293ca4ccfe13806637873f0ffb88c14e37cd2765135017c059b2a55901a62259",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass22.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "53e2f8e84caccbe113bbfe774fa61972e2ef6766cb9fe7433010febc38d66aba",
+   "shipped_dxbc_sha256": "30bd8cf413a5a23ed4760dd8c41ba83807e7f2b299441707aef4714c8447f561",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass24.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "cb2e14a30e97580a1d53fec18b591aceaee0fcace72d5ab2ef67597c59bcf905",
+   "shipped_dxbc_sha256": "49cc5cb279a0592df86a736273228fba33818e55fd23c4b201cdd9418d24404f",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl411_up/up_pass26.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "6f4f36b4aaacf596a5ff90358b271ba05bc5b16a65ac97ca2961d65548014f7a",
+   "shipped_dxbc_sha256": "b3af20fff1e08549bc790a5cda8239b0fd7786e3f02c2412613253af24f716f1",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass02.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "72ee142cbc5d6fea748eda8e5a8232675e6bb7f27386c63bd1e7a8fac1bf99a5",
+   "shipped_dxbc_sha256": "97a74f318f4852fde9fc82040b134fec47a4d3357d80d32c7bb0d50644bd8115",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass04.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "4ee870f098643571ac63f35fa78d06dba2cba3aa3c635b774cfd94305dad06c1",
+   "shipped_dxbc_sha256": "b477d8f739ae72fb4088c11d4520af67ff7a7e42d05ffb924004eb093f4c0de4",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass06.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "5637584809cde2f9a2660a31c22d0a99cc6d8b93158a2fb4064bbc5d3d824f23",
+   "shipped_dxbc_sha256": "2f3365b2e77d577f1382087a486c66098c27dc62957907ec3ed419d2b46ecada",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass08.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "b3fe4105b2da241c03131a643e91ab0a4974086df86a16d4bbbe94b35bcaf593",
+   "shipped_dxbc_sha256": "4cdf2fcf4992210b33cd82bab9b60f5f197cad50933db7cd31a9dc9452859c4a",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass10.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "cc8e8723df5abf3b8848d6ae1f33cdbe432cab47cd64d14fe8174d4c4ec24174",
+   "shipped_dxbc_sha256": "fb1b64d3612463aec3dc33f9110ea2e00bf166b78d3e8d847eb8b85c5eaa8aed",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass20.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "486c740d7fd1b048a0339d96d6f669b6bd8fc1dc8bc6ab1ed6cbc4f75092c53e",
+   "shipped_dxbc_sha256": "11c502a3e0e7ec2603a3124f6f37ef87fc5d2485bacc7e2500b81e3751b3c6b0",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass22.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a3b31e6e4a5d6eb3e6c5bb2fb384399261ab88516bb59846d5997940050f74d1",
+   "shipped_dxbc_sha256": "9b70928d9fbf3cfe32efb5f56bfccfc180ee6cef64cc20d70841c17250c3b88a",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass24.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "20762946d4d60a7744eebbac04fafce7b39917bb443ea0def97a95a3c7ccc87c",
+   "shipped_dxbc_sha256": "f6d40ebb3bc12403ac102f4b3eb421eb1bad819d7ea3c1de5fbd8c0f7e5a49b9",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "bench/shaders/reimpl4320_up/up4320_pass26.hlsl": {
+   "enable_16bit_types": true,
+   "dxbc_sha256": "a595a99bc1fe5be27916ecc4d103c04284efce9a8ef1ba1043eae6bb4c4605bc",
+   "shipped_dxbc_sha256": "bbe9034b52ce3f6629090f64974f3f608d16ca4b890b2d9721e6947c77cc1b6e",
+   "match": "code-identical (compiler stamp differs)"
+  }
+ },
+ "color_variants_note": "Colour-space siblings (FFX_MLSR_COLORSPACE=1/2/3) of PRE/POST/UP-POST. They are clean-room permutations validated by live distribution parity against stock, NOT byte-exact to AMD containers; the pin only guarantees the build reproduces the variant that was tested.",
+ "color_variants": {
+  "post_2160_cs1": {
+   "source": "bench/shaders/reimpl2160/post_rev_411_2160.hlsl",
+   "dxbc_sha256": "2e2ce3df970de7fc345420a0368c57dc1a1ff9b29800a35edbad8c3d843ced65",
+   "shipped_dxbc_sha256": "2e2ce3df970de7fc345420a0368c57dc1a1ff9b29800a35edbad8c3d843ced65",
+   "match": "byte-identical"
+  },
+  "post_2160_cs2": {
+   "source": "bench/shaders/reimpl2160/post_rev_411_2160.hlsl",
+   "dxbc_sha256": "9180683038e57e051ba5dd939ce8a8a4430c5e043a1471bade62671d13cc6c2d",
+   "shipped_dxbc_sha256": "9180683038e57e051ba5dd939ce8a8a4430c5e043a1471bade62671d13cc6c2d",
+   "match": "byte-identical"
+  },
+  "post_2160_cs3": {
+   "source": "bench/shaders/reimpl2160/post_rev_411_2160.hlsl",
+   "dxbc_sha256": "c9ed9751dd3c79ebe56348d0db701fdf37f58e6f3687fdddd079db9e6e8bed4b",
+   "shipped_dxbc_sha256": "c9ed9751dd3c79ebe56348d0db701fdf37f58e6f3687fdddd079db9e6e8bed4b",
+   "match": "byte-identical"
+  },
+  "post_4320_cs1": {
+   "source": "bench/shaders/reimpl4320/post_rev_411_4320.hlsl",
+   "dxbc_sha256": "dbb7f0978109acee3822675b1cfd57871ba2f71c224d1cc135f8d1d301f1b1a0",
+   "shipped_dxbc_sha256": "dbb7f0978109acee3822675b1cfd57871ba2f71c224d1cc135f8d1d301f1b1a0",
+   "match": "byte-identical"
+  },
+  "post_4320_cs2": {
+   "source": "bench/shaders/reimpl4320/post_rev_411_4320.hlsl",
+   "dxbc_sha256": "bca7ac6881a7dd54d61e5df6947e8c00e8876ca5bbbea78dcba0b1394d17c8e1",
+   "shipped_dxbc_sha256": "bca7ac6881a7dd54d61e5df6947e8c00e8876ca5bbbea78dcba0b1394d17c8e1",
+   "match": "byte-identical"
+  },
+  "post_4320_cs3": {
+   "source": "bench/shaders/reimpl4320/post_rev_411_4320.hlsl",
+   "dxbc_sha256": "501a3399b4a2e0894f7b9f0990fb6c454e72b29da9ada257221b4bfa737c6986",
+   "shipped_dxbc_sha256": "501a3399b4a2e0894f7b9f0990fb6c454e72b29da9ada257221b4bfa737c6986",
+   "match": "byte-identical"
+  },
+  "post_quality_cs1": {
+   "source": "bench/shaders/reimpl411/post_rev_411.hlsl",
+   "dxbc_sha256": "b8b6c9388f5d4b1609b8bbed623dfe4baad6825aee791376f124f4fce0a538ab",
+   "shipped_dxbc_sha256": "51e4345cbfb5c830522458b732d2ca60510ae183f518dbe386ff24cbc37b4f5a",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "post_quality_cs2": {
+   "source": "bench/shaders/reimpl411/post_rev_411.hlsl",
+   "dxbc_sha256": "21f783d70af1928fef3bacf07ba47736ee7fcc1ef1fca2fc6d8745bfe98a25ca",
+   "shipped_dxbc_sha256": "4c8155dcb670dd1b08fc3e6c719d95fad4cbe8b62e430716ba74d6edfec589ec",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "post_quality_cs3": {
+   "source": "bench/shaders/reimpl411/post_rev_411.hlsl",
+   "dxbc_sha256": "56bb28877ecd29797efd5dd4e3ad04303e4a5f9c4c8b2a0b4f570bbce372ed41",
+   "shipped_dxbc_sha256": "aa6b0de8bda2a15dcdddb4559d423295c2228ed9e26da471859df41b56789915",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_2160_cs1": {
+   "source": "bench/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl",
+   "dxbc_sha256": "97b574e74dde0a2953976558ee81bed5534f55cc731a99cf23253d4096148269",
+   "shipped_dxbc_sha256": "13d9f18492ead0421390b3ca957e44a814f26f9d98d931b1628adf07c640b336",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_2160_cs2": {
+   "source": "bench/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl",
+   "dxbc_sha256": "1b7359565a53d3552166b6efbaa8880dc91643419cbd5460805a29bd5f5871eb",
+   "shipped_dxbc_sha256": "14c6c3b31f007a842d7a38662c49b180e1794c0b43f5b3f092585d04018631a7",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_2160_cs3": {
+   "source": "bench/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl",
+   "dxbc_sha256": "854c51e9188f9c4577b3f1c26e3cee3827f3031951513090e66eadad0863da73",
+   "shipped_dxbc_sha256": "0a9fc5b1f9b50b18a63522c56e06218156da209c97bc32c8dc35fc4c1d95d185",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_4320_cs1": {
+   "source": "bench/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl",
+   "dxbc_sha256": "925ae65e957735b644be128b0ec9f6bab7fb71c13de19afeb8944dc1968a4edb",
+   "shipped_dxbc_sha256": "c155286e19a73e441687924625e76c37fac3043ce03c828828b4b172b08de070",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_4320_cs2": {
+   "source": "bench/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl",
+   "dxbc_sha256": "7554f2d781b0e2bee536212b39ca105c6916499f6720fc167f19fc169fc568c5",
+   "shipped_dxbc_sha256": "c83207ae5327ac7372b3c42c7e7b87947c243f1fd67855e438e615b5130213d8",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_4320_cs3": {
+   "source": "bench/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl",
+   "dxbc_sha256": "b0a80f4e9c99f012ba7b56f01e4d6198114961a26eb3d54763e5e1fa57d0e643",
+   "shipped_dxbc_sha256": "01255c58fd4e4a301547eb5bae6f09fef9348d2f658cd01d7219132d620e2351",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_quality_cs1": {
+   "source": "bench/shaders/reimpl411/pre_rev_411.hlsl",
+   "dxbc_sha256": "5783a0a330e858468e8f3cb7689f6afe07e2b9126a67c873df99b74a66b84a0b",
+   "shipped_dxbc_sha256": "902b21862654324cbd1b045ebcc0a6116bbff5f6b20648de21969d95fe693af0",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_quality_cs2": {
+   "source": "bench/shaders/reimpl411/pre_rev_411.hlsl",
+   "dxbc_sha256": "143a3cf435de0e5461fdd64a2759972cd5c5cfbda723b44e648f212482c7f27c",
+   "shipped_dxbc_sha256": "ef82f80df11885ca3b83963bc623037b379b55079f2074e9449f7f31861af701",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "pre_quality_cs3": {
+   "source": "bench/shaders/reimpl411/pre_rev_411.hlsl",
+   "dxbc_sha256": "1eee7cdff2825aca975ddc6ba38c8e70139f818319bff4aa47b62c1021274342",
+   "shipped_dxbc_sha256": "898436c328d3f852d51549fdfc13b081857c38484697e3088e85bda5d47b0610",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_1080_cs1": {
+   "source": "bench/shaders/reimpl411_up/up_pass26.hlsl",
+   "dxbc_sha256": "bec89d144287647e7071bdcdf8271a93cccf6e766c5e40187c0b5c6e4663b0fd",
+   "shipped_dxbc_sha256": "3882855a3ef6b3720594da1eeb0a36433105855098e1ee70f102fd5d899ba215",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_1080_cs2": {
+   "source": "bench/shaders/reimpl411_up/up_pass26.hlsl",
+   "dxbc_sha256": "176d5543f4ca8f83933d9f8b3d3aa2261b3e938371668aef96e287485536c7d4",
+   "shipped_dxbc_sha256": "0161e623c0b07f5f73030e84802d75cf880feb5afd2ffe22782bdc1c0e77e8b3",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_1080_cs3": {
+   "source": "bench/shaders/reimpl411_up/up_pass26.hlsl",
+   "dxbc_sha256": "387c4d43267810093755baaf04fb0b417688b95f6074b2784e0d8dbaf128be9c",
+   "shipped_dxbc_sha256": "91b2316b0593d04998cf30e96f61491911e4ca4e5cb9fee611008da09b0f9e1b",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_2160_cs1": {
+   "source": "bench/shaders/reimpl2160_up/up2160_pass26.hlsl",
+   "dxbc_sha256": "df90fc3565d6a11aa12e2e432e0424032ee45ffaa3fe5a2301565da9e8899448",
+   "shipped_dxbc_sha256": "2209336eeaaad5857df5e20c577a8e183c7f7bfbfad34c5c3fc66f5baa316b81",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_2160_cs2": {
+   "source": "bench/shaders/reimpl2160_up/up2160_pass26.hlsl",
+   "dxbc_sha256": "7600a92eb40923b0661bf63f13efd8e460d90f197db9ce551097cc7d34c2f813",
+   "shipped_dxbc_sha256": "8a9b3e71a27864e778b75c780427c162ca5a6a0de09b2d40c1d17a8a4fc49801",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_2160_cs3": {
+   "source": "bench/shaders/reimpl2160_up/up2160_pass26.hlsl",
+   "dxbc_sha256": "fcb4a541f52858b5628ba01c4eac6e6049798914ac2e335800ac4a00a241c26f",
+   "shipped_dxbc_sha256": "01c9a4fffd7670b105dcf73781e0e811a875d0d595781cc6f3be9ecdf8ae9dca",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_4320_cs1": {
+   "source": "bench/shaders/reimpl4320_up/up4320_pass26.hlsl",
+   "dxbc_sha256": "a8ab4cd6ca578c048737d5c5def89e5d9589997bc73011d8310c6cc102409875",
+   "shipped_dxbc_sha256": "da267e324c0e2301f5162dfa911401eddb54c0d548a8106d2b8a233bbdb6abaa",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_4320_cs2": {
+   "source": "bench/shaders/reimpl4320_up/up4320_pass26.hlsl",
+   "dxbc_sha256": "271da1ecfb03d836db53a608d3ad65026908ea2ced4fb8b4ba7d1f9db2033ffe",
+   "shipped_dxbc_sha256": "92ee4a08f2c01b10dc3d191ef9da783ab25e2653be4725e16c24a27f3f9474b1",
+   "match": "code-identical (compiler stamp differs)"
+  },
+  "up_post_4320_cs3": {
+   "source": "bench/shaders/reimpl4320_up/up4320_pass26.hlsl",
+   "dxbc_sha256": "7f133e3216774b18f415fc98207feb5e19de74604634b68392c034018dd27ad0",
+   "shipped_dxbc_sha256": "016b942041d9ab6c529bc042e44c734b10bb96e0f89f7e7c8eddf150c5f4f3bd",
+   "match": "code-identical (compiler stamp differs)"
+  }
+ }
+}

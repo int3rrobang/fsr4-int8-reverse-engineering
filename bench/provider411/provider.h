@@ -15,6 +15,18 @@
 #include <d3d12.h>
 #include <dxgi.h>
 #include "cas_variants.h"
+// Feature gates. The build defines these from which payloads were produced
+// from the user's DLL / sources; an absent lane compiles out and refuses at
+// create (fail-closed). Defaults keep the Quality-only build.
+#ifndef FSR411_WITH_UP
+#define FSR411_WITH_UP 0
+#endif
+#ifndef FSR411_WITH_DRS
+#define FSR411_WITH_DRS 0
+#endif
+#ifndef FSR411_WITH_COLOR_VARIANTS
+#define FSR411_WITH_COLOR_VARIANTS 0
+#endif
 
 struct ID3D12Device;
 struct ID3D12RootSignature;

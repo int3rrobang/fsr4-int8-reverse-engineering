@@ -14,7 +14,7 @@
 // no_scale integer requant variant. Decoded from container
 // dafa1819bbf9c84d... (fsr4_model_v07_fp8_no_scale_pass4) and validated
 // byte-exact vs the AMD GPU execution (sha 78d5d842...) by
-// bench/tools/pass4_sim.py before this HLSL was authored.
+// a private capture fixture; record: docs/evidence411/411_5105_pass4_our_reimpl.json before this HLSL was authored.
 //
 // stage0: partial 3x3 conv on channels 0-15 (16 ch in/out), taps outside the
 //         logical tensor (plane rows 1..270, cols 1..480) skipped

@@ -1,0 +1,44 @@
+{
+ "pass": 26,
+ "root": "post",
+ "dispatch": "240,135,1",
+ "official_container": "analysis\\extracted\\4.1.1-official\\0204_0062e9f0_db8e042caddbaef6.dxbc",
+ "official_sha256": "db8e042caddbaef6da6a61054677e74b9d80c6c0b58de49f1f7f3d038498fe20",
+ "our_dxbc": "bench\\shaders\\candidates\\up_4320\\up4320_pass26.dxbc",
+ "our_dxbc_sha256": "bbe9034b52ce3f6629090f64974f3f608d16ca4b890b2d9721e6947c77cc1b6e",
+ "prestate": "D:\\fsr_4320_synth\\scratch_seed17.bin",
+ "t18": "bench/inputs/up2160_synth/t18_up.bin (3c42fc6e)",
+ "post_inputs": "D:/fsr_4320_post_up/ (UP render 2560x1440 -> output 7680x4320)",
+ "harness_note": "temporary 13-UAV post root (u12 dummy) + TEMP 2560x1440/7680x4320 post dims; reverted after proof",
+ "compared": {
+  "u11": 332352256,
+  "u1": 265420800,
+  "u2": 132710400,
+  "u6": 132710400
+ },
+ "mismatch_bytes": {
+  "u11": 0,
+  "u1": 0,
+  "u2": 0,
+  "u6": 0
+ },
+ "total_mismatch": 0,
+ "shas": {
+  "u11": {
+   "official": "14c5b3f6dbd6c80164c482c725a66106c234b10c217c13cbb2ae2cc6d85ad2e9",
+   "ours": "14c5b3f6dbd6c80164c482c725a66106c234b10c217c13cbb2ae2cc6d85ad2e9"
+  },
+  "u1": {
+   "official": "fde283d3261427561b565acc8158aecffb667e80062c2b8ebce9dbe2cde02821",
+   "ours": "fde283d3261427561b565acc8158aecffb667e80062c2b8ebce9dbe2cde02821"
+  },
+  "u2": {
+   "official": "3a6f82fd53b3713d7346ea84ad91b8a5d19356a948baa0674e558b13000f98f4",
+   "ours": "3a6f82fd53b3713d7346ea84ad91b8a5d19356a948baa0674e558b13000f98f4"
+  },
+  "u6": {
+   "official": "5802e60825ea1c09b7dccd819ebf5a88911fa6a84dc6a2ffad05e9963cd8b0c3",
+   "ours": "5802e60825ea1c09b7dccd819ebf5a88911fa6a84dc6a2ffad05e9963cd8b0c3"
+  }
+ }
+}

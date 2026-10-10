@@ -51,7 +51,7 @@ void PrintUsage() {
     std::cout << "  fsr4bench bench --shader <dxbc> [--warmup N] [--iterations N] [--mode pseudo]\n";
     std::cout << "  fsr4bench stock_vs_patched [--warmup N] [--iterations N]   (pass9 legacy)\n";
     std::cout << "  fsr4bench verify-all [--mode pseudo]\n";
-    std::cout << "Defaults: warmup 100, iterations 1000, mode pseudo, shaders bench/shaders/pass*_stock.dxbc\n";
+    std::cout << "Defaults: warmup 100, iterations 1000, mode pseudo. Shader paths are supplied by you (no stock DXBC is shipped); bare tokens stock|patched map to bench/shaders/pass<N>_stock.dxbc / _patched.dxbc.\n";
 }
 
 struct Args {

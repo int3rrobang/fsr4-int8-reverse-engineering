@@ -1,0 +1,488 @@
+{
+ "generated": "2026-08-30",
+ "sdk_revision": "01446e6a74888bf349652fcf2cbf5f642d30c2bf",
+ "sdk_version": "FidelityFX SDK 2.0.0",
+ "original_onnx_available": false,
+ "notes": "No *.onnx/*.ort/*.mlir/*.tflite found under FidelityFX-SDK_WithFSR4_int8/. Model is ML2Code-generated HLSL + initializers.bin. Reconstruction does not depend on ONNX.",
+ "inventoried_types": [
+  "initializers.bin",
+  "passes_*.hlsl",
+  "pre.hlsl",
+  "post.hlsl",
+  "FasterNetBlock.hlsli",
+  "ConvNextBlock.hlsli",
+  "FNB_CT2D*.hlsli",
+  "CNB_CT2D*.hlsli"
+ ],
+ "summary": {
+  "total_assets": 50,
+  "by_type": {
+   "initializers.bin": 12,
+   "passes_hlsl": 18,
+   "pre_post_hlsl": 12,
+   "operator_hlsli": 8
+  }
+ },
+ "assets": [
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/float16_NHWC/Fused/CNB_CT2D.hlsli",
+   "size": 33830,
+   "type": "operator_hlsli",
+   "likely_role": "ConvNext + CT2D fused decode operator (float16 path, reference)",
+   "generated_status": "source/runtime operator",
+   "model_family": "float16_NHWC"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/float8_NHWC/Fused/ConvNextBlock.hlsli",
+   "size": 8664,
+   "type": "operator_hlsli",
+   "likely_role": "ConvNextBlock fused (float8 path, WMMA alternative)",
+   "generated_status": "source/runtime operator",
+   "model_family": "float8_NHWC"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/float8_NHWC/Fused/FNB_CT2D_ADD.hlsli",
+   "size": 25707,
+   "type": "operator_hlsli",
+   "likely_role": "FasterNet + CT2D ADD fused decode (float8)",
+   "generated_status": "source/runtime operator",
+   "model_family": "float8_NHWC"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/float8_NHWC/Fused/FasterNetBlock.hlsli",
+   "size": 29531,
+   "type": "operator_hlsli",
+   "likely_role": "FasterNetBlock fused (float8)",
+   "generated_status": "source/runtime operator",
+   "model_family": "float8_NHWC"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/ConvNextBlock.hlsli",
+   "size": 26602,
+   "type": "operator_hlsli",
+   "likely_role": "ConvNextBlock INT8 (passes 1,2,12) \u2014 operator family CNB",
+   "generated_status": "source/runtime operator",
+   "model_family": "int8_NHWC",
+   "int8_operator": "ConvNextBlock"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FNB_CT2D.hlsli",
+   "size": 11666,
+   "type": "operator_hlsli",
+   "likely_role": "FasterNet + CT2D decode (no add) \u2014 FNB_CT2D family",
+   "generated_status": "source/runtime operator",
+   "model_family": "int8_NHWC"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FNB_CT2D_ADD.hlsli",
+   "size": 56745,
+   "type": "operator_hlsli",
+   "likely_role": "FasterNet + ConvTranspose2D + Add fused decode \u2014 FNB_CT2D_ADD family (passes 9,11)",
+   "generated_status": "source/runtime operator",
+   "model_family": "int8_NHWC"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FasterNetBlock.hlsli",
+   "size": 218317,
+   "type": "operator_hlsli",
+   "likely_role": "FasterNetBlock INT8 \u2014 core neural operator (passes 4,5,7,8,10) \u2014 pilot fasternet32<32,1>",
+   "generated_status": "source/runtime operator",
+   "model_family": "int8_NHWC",
+   "int8_operator": "FasterNetBlock"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_fp8_no_scale_balanced/initializers.bin",
+   "size": 130088,
+   "type": "initializers.bin",
+   "likely_role": "FP8 no-scale weights/biases (balanced preset)",
+   "generated_status": "generated",
+   "quantization": "fp8_no_scale",
+   "preset": "balanced"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_fp8_no_scale_drs/initializers.bin",
+   "size": 130088,
+   "type": "initializers.bin",
+   "likely_role": "FP8 no-scale weights/biases (drs)",
+   "generated_status": "generated",
+   "quantization": "fp8_no_scale",
+   "preset": "drs"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_fp8_no_scale_native/initializers.bin",
+   "size": 130088,
+   "type": "initializers.bin",
+   "likely_role": "FP8 no-scale weights/biases (native)",
+   "generated_status": "generated",
+   "quantization": "fp8_no_scale",
+   "preset": "native"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_fp8_no_scale_performance/initializers.bin",
+   "size": 130088,
+   "type": "initializers.bin",
+   "likely_role": "FP8 no-scale weights/biases (performance)",
+   "generated_status": "generated",
+   "quantization": "fp8_no_scale",
+   "preset": "performance"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_fp8_no_scale_quality/initializers.bin",
+   "size": 130088,
+   "type": "initializers.bin",
+   "likely_role": "FP8 no-scale weights/biases (quality)",
+   "generated_status": "generated",
+   "quantization": "fp8_no_scale",
+   "preset": "quality"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_fp8_no_scale_ultraperf/initializers.bin",
+   "size": 130088,
+   "type": "initializers.bin",
+   "likely_role": "FP8 no-scale weights/biases (ultraperf)",
+   "generated_status": "generated",
+   "quantization": "fp8_no_scale",
+   "preset": "ultraperf"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_balanced/initializers.bin",
+   "size": 89216,
+   "type": "initializers.bin",
+   "likely_role": "INT8 weights/bias quantized (balanced preset) \u2014 89216 canonical INT8 blob",
+   "generated_status": "generated",
+   "quantization": "int8",
+   "preset": "balanced"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_balanced/passes_1080.hlsl",
+   "size": 495851,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (1080p, balanced)",
+   "generated_status": "generated",
+   "preset": "balanced",
+   "resolution": "1080"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_balanced/passes_2160.hlsl",
+   "size": 495961,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (2160p, balanced)",
+   "generated_status": "generated",
+   "preset": "balanced",
+   "resolution": "2160"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_balanced/passes_4320.hlsl",
+   "size": 496094,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (4320p, balanced)",
+   "generated_status": "generated",
+   "preset": "balanced",
+   "resolution": "4320"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_balanced/post.hlsl",
+   "size": 43066,
+   "type": "pre_post_hlsl",
+   "likely_role": "POST/upscaling glue \u2014 oriented Gaussian + temporal blend (manually fused with pass13)",
+   "generated_status": "generated but manually fused",
+   "preset": "balanced"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_balanced/pre.hlsl",
+   "size": 7913,
+   "type": "pre_post_hlsl",
+   "likely_role": "PRE/feature engineering \u2014 reproject, YCbCr, depth, recurrent warp (manually fused with pass0)",
+   "generated_status": "generated but manually fused",
+   "preset": "balanced"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_drs/initializers.bin",
+   "size": 89216,
+   "type": "initializers.bin",
+   "likely_role": "INT8 weights/biases (drs)",
+   "generated_status": "generated",
+   "quantization": "int8",
+   "preset": "drs"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_drs/passes_1080.hlsl",
+   "size": 496769,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (1080p, drs)",
+   "generated_status": "generated",
+   "preset": "drs",
+   "resolution": "1080"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_drs/passes_2160.hlsl",
+   "size": 496879,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (2160p, drs)",
+   "generated_status": "generated",
+   "preset": "drs",
+   "resolution": "2160"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_drs/passes_4320.hlsl",
+   "size": 497012,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (4320p, drs)",
+   "generated_status": "generated",
+   "preset": "drs",
+   "resolution": "4320"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_drs/post.hlsl",
+   "size": 42793,
+   "type": "pre_post_hlsl",
+   "likely_role": "POST glue (drs)",
+   "generated_status": "generated but manually fused",
+   "preset": "drs"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_drs/pre.hlsl",
+   "size": 7924,
+   "type": "pre_post_hlsl",
+   "likely_role": "PRE glue (drs)",
+   "generated_status": "generated but manually fused",
+   "preset": "drs"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_native/initializers.bin",
+   "size": 89216,
+   "type": "initializers.bin",
+   "likely_role": "INT8 weights/biases (native)",
+   "generated_status": "generated",
+   "quantization": "int8",
+   "preset": "native"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_native/passes_1080.hlsl",
+   "size": 491992,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (1080p, native)",
+   "generated_status": "generated",
+   "preset": "native",
+   "resolution": "1080"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_native/passes_2160.hlsl",
+   "size": 492102,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (2160p, native)",
+   "generated_status": "generated",
+   "preset": "native",
+   "resolution": "2160"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_native/passes_4320.hlsl",
+   "size": 492235,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (4320p, native)",
+   "generated_status": "generated",
+   "preset": "native",
+   "resolution": "4320"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_native/post.hlsl",
+   "size": 42723,
+   "type": "pre_post_hlsl",
+   "likely_role": "POST glue (native)",
+   "generated_status": "generated but manually fused",
+   "preset": "native"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_native/pre.hlsl",
+   "size": 7959,
+   "type": "pre_post_hlsl",
+   "likely_role": "PRE glue (native)",
+   "generated_status": "generated but manually fused",
+   "preset": "native"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_performance/initializers.bin",
+   "size": 89216,
+   "type": "initializers.bin",
+   "likely_role": "INT8 weights/biases (performance)",
+   "generated_status": "generated",
+   "quantization": "int8",
+   "preset": "performance"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_performance/passes_1080.hlsl",
+   "size": 496114,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (1080p, performance)",
+   "generated_status": "generated",
+   "preset": "performance",
+   "resolution": "1080"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_performance/passes_2160.hlsl",
+   "size": 496224,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (2160p, performance)",
+   "generated_status": "generated",
+   "preset": "performance",
+   "resolution": "2160"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_performance/passes_4320.hlsl",
+   "size": 496357,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (4320p, performance)",
+   "generated_status": "generated",
+   "preset": "performance",
+   "resolution": "4320"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_performance/post.hlsl",
+   "size": 44820,
+   "type": "pre_post_hlsl",
+   "likely_role": "POST glue (performance)",
+   "generated_status": "generated but manually fused",
+   "preset": "performance"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_performance/pre.hlsl",
+   "size": 7929,
+   "type": "pre_post_hlsl",
+   "likely_role": "PRE glue (performance)",
+   "generated_status": "generated but manually fused",
+   "preset": "performance"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/initializers.bin",
+   "size": 89216,
+   "type": "initializers.bin",
+   "likely_role": "INT8 weights/biases (quality) \u2014 canonical for quality/1080 pilot",
+   "generated_status": "generated",
+   "quantization": "int8",
+   "preset": "quality"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/passes_1080.hlsl",
+   "size": 496305,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (1080p, quality) \u2014 CANONICAL pilot source, pass4 resides here",
+   "generated_status": "generated",
+   "preset": "quality",
+   "resolution": "1080"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/passes_2160.hlsl",
+   "size": 496415,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (2160p, quality)",
+   "generated_status": "generated",
+   "preset": "quality",
+   "resolution": "2160"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/passes_4320.hlsl",
+   "size": 496548,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (4320p, quality)",
+   "generated_status": "generated",
+   "preset": "quality",
+   "resolution": "4320"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/post.hlsl",
+   "size": 43213,
+   "type": "pre_post_hlsl",
+   "likely_role": "POST glue (quality)",
+   "generated_status": "generated but manually fused",
+   "preset": "quality"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_quality/pre.hlsl",
+   "size": 7949,
+   "type": "pre_post_hlsl",
+   "likely_role": "PRE glue (quality)",
+   "generated_status": "generated but manually fused",
+   "preset": "quality"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_ultraperf/initializers.bin",
+   "size": 89216,
+   "type": "initializers.bin",
+   "likely_role": "INT8 weights/biases (ultraperf)",
+   "generated_status": "generated",
+   "quantization": "int8",
+   "preset": "ultraperf"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_ultraperf/passes_1080.hlsl",
+   "size": 497129,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (1080p, ultraperf)",
+   "generated_status": "generated",
+   "preset": "ultraperf",
+   "resolution": "1080"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_ultraperf/passes_2160.hlsl",
+   "size": 497239,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (2160p, ultraperf)",
+   "generated_status": "generated",
+   "preset": "ultraperf",
+   "resolution": "2160"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_ultraperf/passes_4320.hlsl",
+   "size": 497372,
+   "type": "passes_hlsl",
+   "likely_role": "ML2Code neural body 14 passes (4320p, ultraperf)",
+   "generated_status": "generated",
+   "preset": "ultraperf",
+   "resolution": "4320"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_ultraperf/post.hlsl",
+   "size": 43349,
+   "type": "pre_post_hlsl",
+   "likely_role": "POST glue (ultraperf)",
+   "generated_status": "generated but manually fused",
+   "preset": "ultraperf"
+  },
+  {
+   "path": "Kits/FidelityFX/upscalers/fsr4/internal/shaders/fsr4_model_v07_i8_ultraperf/pre.hlsl",
+   "size": 7988,
+   "type": "pre_post_hlsl",
+   "likely_role": "PRE glue (ultraperf)",
+   "generated_status": "generated but manually fused",
+   "preset": "ultraperf"
+  }
+ ],
+ "additional_runtime_sources": {
+  "ml2code_runtime": "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/",
+  "key_operator_files": [
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FasterNetBlock.hlsli",
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/ConvNextBlock.hlsli",
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FNB_CT2D_ADD.hlsli",
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FNB_CT2D.hlsli",
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Conv2D_k3p1b.hlsli",
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/tensor_int8.hlsli",
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/tensor_int32.hlsli",
+   "Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/storage.hlsli"
+  ],
+  "provider_cpp": "Kits/FidelityFX/upscalers/fsr4/dx12/ffx_provider_fsr4_dx12.cpp",
+  "shader_selector": "Kits/FidelityFX/upscalers/fsr4/internal/shader_selector.cpp",
+  "permutations": "Kits/FidelityFX/upscalers/fsr4/internal/fsr4_permutations.h"
+ },
+ "fp8_no_scale_assets": {
+  "note": "FP8 no-scale initializers + pass HLSLs exist (130088 blobs, 3 resolution files) but are separate from INT8 pilot; not inventoried in detail beyond initializers.bin",
+  "initializers_size": 130088,
+  "presets": [
+   "balanced",
+   "drs",
+   "native",
+   "performance",
+   "quality",
+   "ultraperf"
+  ]
+ }
+}

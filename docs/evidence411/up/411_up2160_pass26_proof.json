@@ -1,0 +1,20 @@
+{
+ "pass": 26,
+ "root": "post",
+ "dispatch": "80,45,1",
+ "official_container": "analysis/extracted/4.1.1-official/0169_00534b90_16b3576502c1bfad.dxbc",
+ "official_sha256": "16b3576502c1bfad0826eae7920e9b1d7d08f3ce6552f1710377adf60fa2c4c2",
+ "our_dxbc": "bench/shaders/candidates/up_2160/up2160_pass26.dxbc",
+ "our_dxbc_sha256": "ac23188ed572a5cca4a0395122b2c070325f4379378b817b2651668c1235ad9e",
+ "prestate": "bench/inputs/411_2160/prestate_seed4112160.bin",
+ "t18": "bench/inputs/up2160_synth/t18_up.bin (3c42fc6e)",
+ "post_inputs": "bench/inputs/up2160_synth/post1440/ (render 853x480 output 2560x1440, UP-law cbv1, seed 41126126)",
+ "harness_note": "temporary 13-UAV post root (u12 dummy) reverted after proof; stock 12-UAV harness cannot create the official UP POST PSO (u12 debug UAV)",
+ "compared": {
+  "u11": 83232256,
+  "u1": 29491200,
+  "u2": 14745600,
+  "u6": 14745600
+ },
+ "mismatch_bytes": 0
+}

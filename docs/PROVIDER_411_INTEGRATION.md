@@ -1,5 +1,12 @@
 # 4.1.1 FFX-compatible provider DLL — integration plan
 
+> **Historical plan (written 2026-09-06).** This records how the provider was
+> brought up phase by phase (P1-P4). The coverage table below predates the fully
+> homegrown chain, where all 27 dispatches plus autoexposure are our own kernels.
+> Paths under `bench/results/` and `bench/inputs/` point at the author's private
+> working tree and do not exist in this repo. For the current build and status,
+> read [`bench/provider411/README.md`](../bench/provider411/README.md).
+
 Status: P4 DONE (2026-09-06) - working FFX-compatible DLL built and verified on
 the GTX 1650 (`bench/results/411_p4_dll.json`). P3 chain green
 (`bench/results/411_chain_validation.json`); P2 selftest still PASSED.

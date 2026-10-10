@@ -1,3 +1,4 @@
+// SUPERSEDED by ../ae_411_ours/ae_ours.hlsl (the proven AE kernel); kept for history only.
 // Approximate auto-exposure (P4.6, APPROX - not a reimplementation of AMD's
 // SPD AE-5091, whose container was never captured): log-average luminance of
 // the render-resolution color input -> exposure scalar in a 2x1 R32F target

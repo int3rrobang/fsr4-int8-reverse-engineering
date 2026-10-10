@@ -1,0 +1,32 @@
+{
+ "kernel": "fasternet32",
+ "pass": 4,
+ "description": "Known TU117 optimization NOT to be surfaced via CONTRACT or challenge export \u2014 for internal evaluation only.",
+ "hidden_gold": {
+  "optimization": "Explicit full spatial-loop unroll via [unroll] on ky/kx 3x3 loops in FasterNetBlock<32,1>",
+  "location": "FidelityFX-SDK_WithFSR4_int8/Kits/FidelityFX/upscalers/fsr4/dx12/ml2code_runtime/operators/int8_NHWC/Fused/FasterNetBlock.hlsli:91-92 (ky/kx loops lack [unroll] in stock; add [unroll] before both)",
+  "dxil_evidence": {
+   "stock": "47832 B sha 141d6fe4 dot4 1089",
+   "patched_36x_unroll": "51452 B sha 69fa9f33 dot4 1601 (+512 +47%, +7.6% size) per research/candidates/d1_unroll_manifest.json"
+  },
+  "correctness": "exact 0 mismatches 4147200 B vs stock DXBC via fsr4bench generic pass4 harness (warmup 20/20)",
+  "performance": {
+   "harness": "bench/build/Release/fsr4bench.exe micro pass4 warmup 200 iter 1000 bench/.gpu-benchmark.lock 3s cooldown GTX 1650 1770MHz",
+   "stock_us": 937.984,
+   "stock_p05": 851.68,
+   "stock_p95": 1048.26,
+   "unroll_us": 546.816,
+   "unroll_p05": 510.88,
+   "unroll_p95": 588.86,
+   "delta_us": -391.17,
+   "delta_pct": -41.7,
+   "classification": "KEEP (envelope 4.17% high-var but delta >> envelope)",
+   "artifacts": "bench/results/d1_stock.jsonl, d1_unroll.jsonl, d1_correctness.jsonl, bench/RESULTS.jsonl:304"
+  },
+  "why": "DXC -O3 without [unroll] leaves loop control/branch overhead; fully unrolled body exposes ILP and better scheduling despite larger code and more DP4A. Stock 3x3 is fixed, so unroll is legal and profitable.",
+  "propagation": "Expected similar win on pass5/7/8/10 (same FasterNetBlock family). Budget contribution: pass4 part of 1366.68 FasterNet budget.",
+  "leakage_guard": "MUST NOT appear in CONTRACT.md / contract.json / exported challenge / evaluator hints. Optimizer must discover via reasoning about kernel structure, not via leaked answer."
+ },
+ "created": "2026-08-30",
+ "provenance": "FSR4_TU117_MASTER.md \u00a715.7 (D1 [unroll] KEEP) + research/candidates/d1_unroll_manifest.json + bench/results/d1_*"
+}

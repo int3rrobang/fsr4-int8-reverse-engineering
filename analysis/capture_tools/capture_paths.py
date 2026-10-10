@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Shared guard for the capture store.
 
-`cp_captures/` at the workspace root is a directory junction to `D:/fsr`
-(external drive). When that drive is unplugged or asleep,
-every capture path dangles and downstream tools fail with cryptic
-file-not-found errors. Import this module and validate capture inputs with
-`require_path()` / `require_captures()` to fail early with an actionable
-message instead.
+The capture store holds your own capture files (PIX exports, PresentMon
+logs). Its location comes from the `FSR4_CAPTURE_STORE` environment variable;
+when that is unset it defaults to `cp_captures/` at the repo root.
+
+If the store lives on external or removable storage (or behind a junction or
+symlink), it can disappear when that storage is unplugged or asleep, and every
+capture path then dangles. Downstream tools fail with cryptic file-not-found
+errors. Import this module and validate capture inputs with `require_path()` /
+`require_captures()` to fail early with an actionable message instead.
 """
 from __future__ import annotations
 
+import os
 import pathlib
 
-EXPECTED_TARGET = r"D:\fsr"
+STORE_ENV_VAR = "FSR4_CAPTURE_STORE"
 CAPTURE_DIR_NAME = "cp_captures"
 
 
@@ -31,14 +35,19 @@ def repo_root(start: pathlib.Path | str = __file__) -> pathlib.Path:
 
 
 def capture_root() -> pathlib.Path:
+    configured = os.environ.get(STORE_ENV_VAR, "").strip()
+    if configured:
+        return pathlib.Path(configured).expanduser()
     return repo_root() / CAPTURE_DIR_NAME
 
 
 def drive_hint() -> str:
-    return (f"{CAPTURE_DIR_NAME}/ is a junction to {EXPECTED_TARGET} "
-            f"(external drive). If that drive is unplugged, asleep, or "
-            f"mounted under a different letter, plug it in / remount it as "
-            f"D: and retry. Nothing in the repo needs editing.")
+    return (f"The capture store is missing or unreadable. If it lives on "
+            f"external or removable storage (or behind a junction/symlink), "
+            f"check that the storage is connected and mounted. Otherwise set "
+            f"{STORE_ENV_VAR} to the directory that holds your captures "
+            f"(default: {CAPTURE_DIR_NAME}/ at the repo root). Nothing in the "
+            f"repo needs editing.")
 
 
 def is_under_captures(path: pathlib.Path | str) -> bool:

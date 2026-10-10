@@ -43,9 +43,16 @@ using Microsoft::WRL::ComPtr;
 
 #include "cbv_blobs.inc"
 #include "t18_blob.inc"
+#if FSR411_WITH_DRS
 #include "t18_drs_blob.inc"
+#else
+static const int kT18_DRS_PRESENT = 0;
+#endif
+#if FSR411_WITH_UP
 #include "t18_up_blob.inc"
-#include "weights_drs.inc"
+#else
+static const int kT18_UP_PRESENT = 0;
+#endif
 
 #define FSR411_VER_MAJOR 4
 #define FSR411_VER_MINOR 1
@@ -472,7 +479,7 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
                 upscale->flags);
         return FFX_API_RETURN_ERROR_PARAMETER;
     }
-    // weights_drs (1024 B) is embedded for provenance (weights_drs.inc) but
+    // weights_drs (1024 B) is not embedded in this build (weights_drs.inc removed) but
     // intentionally NOT staged: our PRE path has no pass0_weights/PASS_WEIGHTS
     // concept (zero references across bench/provider411 + bench/src); our
     // kernels read weights from t18 at runtime instead. See drs_wiring.json.
@@ -480,7 +487,6 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
     // weights_drs bytes are absent from the runtime stream. Direct selector
     // decode later proved shipping INT8 DRS selects an a54e552f initializer
     // copy; 101d91f6 is preset-5 UltraPerformance in the second selector.
-    (void)kWeightsDRS; (void)kSizeWeightsDRS;
     // DRS latch (mirrors stock :1582/:1587-1588: bDynamicRes -> Preset::DRS).
     // FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION = (1<<6) = 0x40 (ffx_upscale.h).
     ctx->isDrs = (upscale->flags & FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION) != 0;
@@ -565,13 +571,20 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
         tensorBytes = reinterpret_cast<const unsigned char*>(tensorUp);
         tensorSize = sizeof tensorUp;
     }
+    const unsigned char* t18Bytes = kT18;
+    size_t t18Size = kSizeT18;
+#if FSR411_WITH_UP
+    if (ctx->isUltraPerformance) { t18Bytes = kT18_UP; t18Size = kSizeT18_UP; }
+#endif
+#if FSR411_WITH_DRS
+    if (ctx->isDrs) { t18Bytes = kT18_DRS; t18Size = kSizeT18_DRS; }
+#endif
     if (!ctx->provider.Init(device, cfg, &err) ||
         !ctx->provider.CreatePassPSOs(&err) ||
         !ctx->provider.SetQueue(ctx->queue.Get(), &err) ||
         !ctx->provider.CreateFrameShells(kPreCbv1, kSizePreCbv1, kPostCbv1, kSizePostCbv1,
                                          tensorBytes, tensorSize,
-                                         ctx->isDrs ? kT18_DRS : ctx->isUltraPerformance ? kT18_UP : kT18,
-                                         ctx->isDrs ? kSizeT18_DRS : ctx->isUltraPerformance ? kSizeT18_UP : kSizeT18, &err,
+                                         t18Bytes, t18Size, &err,
                                          upscale->maxUpscaleSize.width,
                                          upscale->maxUpscaleSize.height) ||
         !ctx->provider.ZeroFrameState(&err)) {

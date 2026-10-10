@@ -1,4 +1,8 @@
-# Ghost LOD files (*.dxbc is source-adjacent staging, never AMD-extracted)
+# Compiled shader containers (*.dxbc). Ignored by default because compiled
+# output can embed AMD-derived bytes. Exceptions are force-added on purpose:
+# the bench/kernel_harness/kernels/fasternet32/backends/hlsl/*.dxbc oracles are
+# tracked, and kernels/*/fixtures/weights/*.bin are force-added too (`*.bin` is
+# also ignored). See bench/kernel_harness/PROVENANCE.md before changing these.
 *.dxbc
 # AMD / game binaries and captures — NEVER commit
 *.dll
@@ -12,6 +16,15 @@ extracted/
 fixtures/
 captures/
 results/
+# ...except the flywheel's curated results and fixture metadata (seeds and
+# output hashes only; *.bin stays ignored, the MIT-traced weights are
+# force-added). See bench/kernel_harness/PROVENANCE.md.
+!bench/kernel_harness/results/
+!bench/kernel_harness/kernels/*/fixtures/
+# analysis/analyze_dlls.py outputs describe a DLL you supplied - keep them local
+analysis/*.json
+analysis/*.csv
+analysis/*.jsonl
 # Python
 __pycache__/
 .venv/

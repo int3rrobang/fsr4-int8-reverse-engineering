@@ -1,4 +1,14 @@
-# FSR4 TU117 KernelBench — Updated Final Report (2026-08-29)
+# FSR4 4.0.2 INT8 on TU117 — kernel benchmark report (2026-08-29, archived)
+
+> **Archived snapshot.** This report covers only the first phase of the
+> project: timing AMD's 4.0.2 INT8 kernels and the community 4.0.2b/c patched
+> kernels on a GTX 1650. It predates the 4.1.1 reimplementation, which is now
+> the main work in this repo. It was never fully finalized. Some claims here
+> were later corrected; see §2 of
+> [`docs/notebook/FSR4_TU117_MASTER.md`](../notebook/FSR4_TU117_MASTER.md) for
+> one example, the withdrawn seqN8 claim. Paths such as `cp_captures/`,
+> `bench/shaders/pass*_stock.dxbc` and `bench/provider_stock_pass6_demo.dll`
+> refer to the author's private working tree.
 
 **Hardware:** NVIDIA GTX 1650 Mobile TU117 Turing 4GB no Tensor Cores, D3D12, SM6.6, 1.0 GHz timestamp freq.  
 **SDK:** FidelityFX-SDK_WithFSR4_int8 @ 01446e6, dxcoob 1.8.2505.28, v145.  

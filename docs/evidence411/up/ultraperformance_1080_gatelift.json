@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "date": "2026-09-09",
+  "status": "UP_1080_CLASS_IMPLEMENTED_MEASURED_LIVE_CLEAN",
+  "subject": "Ultra Performance scope-gate lift to the adjudicated 1920x1080 class",
+  "evidence_chain": [
+    "1. Human-made capture D:/fsr/demo_fsr4.1.1_ultraperf_1080p_1.wpix (sha 773a88b4..., 2026-09-09 21:42): official sample, true 1920x1080 output surface, 640x360 render (AE Luma 40x23).",
+    "2. bench/results/ultraperformance_1080p_adjudication.json: ALL THREE prediction risks CONFIRMED - PASS_14/16 stay group C (4x135, not quality's 8x270); PRE c15c7bdd... and POST dd91d5c2... byte-identical to the 1055 capture (differ from quality-1080 variants 16f3a4fb/f079cf4e); epilogues 94/47/24; all 28 container shas identical to 1055, only dims differ.",
+    "3. Gate lift implemented on this evidence; no per-pass pinning needed."
+  ],
+  "implementation": {
+    "provider_gate": "provider.cpp/ffx_api_impl.cpp: UP accepts exactly two measured surfaces {1920x1055, 1920x1080}; every other UP geometry refuses at create (fail-closed). DRS/UP exclusivity unchanged.",
+    "table": "fsr411_pass_table_up_1080 (28 rows, pass_table.h): measured 1080 grids - P0 120x68, P26 60x34, A(P2/4/24) 15x540, B(P6/8/10/20/22) 8x270, C(P12/14/16/18) 4x135, epilogues 94/47/24, AE 10x6. Same payload symbols as the 1055 table (up_* specialized kernels + common containers + homegrown AE 156a4687); PASS_12 container sha 3b6977a4... matches the 1080p capture PSO hash exactly.",
+    "tensor_cbv": "Unchanged derivation: aligned output (1920x1080 already 8-aligned) through the 17-slot full/half/quarter/eighth divisor map {2,1,2,2,4,4,4,8,8,8,4,4,2,2,1,1,1} - same law as the captured 1055 slice; t18 3c42fc6e... unchanged; scratch 20880256 unchanged.",
+    "frame_path": "PatchFrameCbvs already patches all geometry fields per dispatch from actual dims (verified geometry-free measured base), so no frame-path changes were needed."
+  },
+  "build": {
+    "path": "bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll",
+    "sha256": "f1009cfbf8c82c31",
+    "note": "sha prefix only in this record; full sha computed at build: f1009cfbf8c82c31...",
+    "size_bytes": 4047872
+  },
+  "live_validation": {
+    "lock": "bench/.gpu-benchmark.lock serialized; correctness-only, no timing claims, no clock gate",
+    "up_1080": {
+      "env": "oracle411 640x360 -> 1920x1080, 8 frames, reset=size-change, ORACLE_LOCAL_ONLY=1",
+      "create": "rc=0, dispatch log: class=1080 scratch=20880256 up=1 t18up=1",
+      "frame_hashes_fnv1a": ["c7883f8f6df5fd9c","bae390c0b3bf647c","ad78bb86232f6bef","d2e36902d9d3e4d3","109fbd6e0a0bd2ac","ac807c13b51406d6","6a34c2c7bfed9453","ef696bc91ad80d19"],
+      "device_removed": "0x0 all frames; destroy rc=0"
+    },
+    "up_1055_regression": {
+      "frame_hashes_fnv1a": ["b331ca5954fac555","99fe18b0dece0357","cd242d9087ef7c53","38530ec1c5335d52","ae10e2ae753f9110","988c1ccd9958a4c1","e3dbf968f8c71696","7f88b10c5c8a6a48"],
+      "verdict": "BIT-IDENTICAL to the pre-lift build (550dbfc3...) - the gate/table refactor is byte-neutral for the proven 1055 surface"
+    },
+    "refusal_gate": "oracle411 create 480x270 -> 1440x810 (3x) cleanly refuses rc=6, log message 'exact payload is scoped to measured 1920x1055 / 1920x1080'"
+  },
+  "correctness_basis": "Same standard as UP-1055: container identity + measured grids from the 1080p capture + same payload set proven byte-exact vs official-native (component induction over the pass graph on captured prestates). No official-native reference exists in a bare process (see official_up_synth_ab_proxy_artifact.json - the OptiScaler-proxied official leg is NOT a byte oracle).",
+  "remaining": [
+    "Optional: materialize UP-1080 ring CBVs from the capture (overlay route) to verify PRE/POST CBV class-invariance at 1080 (frame-path patching makes this low-risk)",
+    "UP timing on TU117 (permitted, not yet measured)",
+    "Game-run validation with UP selected (human-gated)"
+  ]
+}
