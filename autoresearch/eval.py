@@ -21,7 +21,12 @@ PUBLIC_ROOT = HERE.parent.parent
 sys.path.insert(0, str(PUBLIC_ROOT / "provider" / "scripts"))
 import dxc_cache  # noqa: E402
 
-FIXTURES = {"real": "u11_real_pre.bin", "synth_seed42": "u11_synth_seed42.bin", "synth_zero": "u11_synth_zero.bin"}
+FIXTURES = {
+    "real": "u11_real_pre.bin",
+    "synth_structured": "u11_synth_structured.bin",
+    "synth_seed42": "u11_synth_seed42.bin",
+    "synth_zero": "u11_synth_zero.bin",
+}
 
 
 class FileLock:
@@ -129,15 +134,18 @@ def _materialize_chain(compiled_tpl: dict[str, Any], fixtures_dir: Path, fixture
 
 
 def _bench(exe: Path, baseline: Path, candidate: Path | None,
-           args: argparse.Namespace, lock_path: Path) -> dict[str, Any]:
+           args: argparse.Namespace, lock_path: Path,
+           correctness_only: bool | None = None) -> dict[str, Any]:
     cmd = [str(exe), "--chain", str(baseline),
            "--warmup", str(args.warmup), "--iters", str(args.iters), "--pairs", str(args.pairs),
            "--flush-mb", str(args.flush_mb)]
     if candidate:
         cmd += ["--chain-b", str(candidate)]
+    if getattr(args, "adapter", None):
+        cmd += ["--adapter", str(args.adapter)]
     if args.stable_power:
         cmd.append("--stable-power")
-    if args.correctness_only:
+    if args.correctness_only if correctness_only is None else correctness_only:
         cmd.append("--correctness-only")
     with FileLock(lock_path):
         proc = subprocess.run(cmd, capture_output=True, text=True)
@@ -152,16 +160,23 @@ def _bench(exe: Path, baseline: Path, candidate: Path | None,
     return result
 
 
-def _verdict(result: dict[str, Any], track: str, min_psnr: float,
-             candidate: bool, correctness_only: bool) -> str:
-    if not candidate:
-        return "BASELINE_PROFILE"
+def _fixture_correctness(result: dict[str, Any], track: str, min_psnr: float) -> tuple[bool, int]:
     corr = result.get("correctness") or {}
     mismatch = corr.get("mismatch_bytes")
     psnr = corr.get("psnr_db")
+    ok = True
     if track == "EXACT" and mismatch is not None and mismatch > 0:
-        return "REJECT_INCORRECT"
+        ok = False
     if track == "APPROX_FAST" and psnr is not None and psnr < min_psnr:
+        ok = False
+    return ok, int(mismatch or 0)
+
+
+def _verdict(result: dict[str, Any], track: str, min_psnr: float,
+             candidate: bool, correctness_only: bool, correctness_ok: bool = True) -> str:
+    if not candidate:
+        return "BASELINE_PROFILE"
+    if not correctness_ok:
         return "REJECT_INCORRECT"
     if correctness_only:
         return "PASS_CORRECTNESS_ONLY"
@@ -177,12 +192,36 @@ def _verdict(result: dict[str, Any], track: str, min_psnr: float,
     return "REJECT_NOISE"
 
 
+def _emit_omp_metrics(result: dict[str, Any] | None, total_mismatch: int,
+                      candidate_present: bool) -> None:
+    chain_ms = 0.0
+    baseline_ms: float | None = None
+    speedup_pct: float | None = None
+    if result:
+        ca = result.get("chain_a") or {}
+        cb = result.get("chain_b") or {}
+        if candidate_present:
+            chain_ms = float(cb.get("median_us") or 0.0) / 1000.0
+            baseline_ms = float(ca.get("median_us") or 0.0) / 1000.0
+            ab = result.get("ab_summary") or {}
+            speedup_pct = float(ab.get("speedup_pct") or 0.0)
+        else:
+            chain_ms = float(ca.get("median_us") or 0.0) / 1000.0
+    print(f"METRIC chain_ms={chain_ms:.6f}")
+    if candidate_present and baseline_ms is not None:
+        print(f"METRIC baseline_ms={baseline_ms:.6f}")
+        print(f"METRIC speedup_pct={(speedup_pct or 0.0):.6f}")
+    print(f"METRIC mismatch_bytes={total_mismatch}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--baseline", type=Path, required=True)
     ap.add_argument("--candidate", type=Path)
     ap.add_argument("--fixtures-dir", type=Path, required=True)
     ap.add_argument("--fixture", choices=FIXTURES, default="real")
+    ap.add_argument("--all-fixtures", action="store_true")
+    ap.add_argument("--adapter", default=None)
     ap.add_argument("--chain-bench", type=Path, default=HERE.parent / "chain_bench/build/Release/chain_bench.exe")
     ap.add_argument("--dxc", default=None)
     ap.add_argument("--rga", default=None)
@@ -200,6 +239,7 @@ def main() -> int:
     ap.add_argument("--record", action="store_true")
     ap.add_argument("--note")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--omp-metrics", action="store_true")
     args = ap.parse_args()
     try:
         if args.vega_fix and args.vega_fp16:
@@ -208,12 +248,23 @@ def main() -> int:
         if not dxc:
             raise ValueError("dxc not found; pass --dxc")
         fixtures_dir = args.fixtures_dir.expanduser().resolve()
-        fixture_name = FIXTURES[args.fixture]
-        if args.fixture == "real" and not (fixtures_dir / fixture_name).is_file():
-            args.fixture = "synth_seed42"
-            fixture_name = FIXTURES[args.fixture]
-        if not (fixtures_dir / fixture_name).is_file():
-            raise ValueError(f"fixture not found: {fixtures_dir / fixture_name}")
+        if args.all_fixtures:
+            checked = [name for name in FIXTURES if (fixtures_dir / FIXTURES[name]).is_file()]
+            if not checked:
+                raise ValueError(f"no fixtures found in {fixtures_dir}")
+            primary = next((n for n in ("real", "synth_structured", "synth_seed42") if n in checked), checked[0])
+        else:
+            name = args.fixture
+            if name == "real" and not (fixtures_dir / FIXTURES[name]).is_file():
+                for fallback in ("synth_structured", "synth_seed42"):
+                    if (fixtures_dir / FIXTURES[fallback]).is_file():
+                        name = fallback
+                        break
+            if not (fixtures_dir / FIXTURES[name]).is_file():
+                raise ValueError(f"fixture not found: {fixtures_dir / FIXTURES[name]}")
+            primary = name
+            checked = [name]
+        args.fixture = primary
         track = args.track or (_json_file(args.candidate or args.baseline).get("track", "EXACT"))
         if track not in ("EXACT", "APPROX_FAST"):
             raise ValueError(f"unsupported track: {track}")
@@ -225,25 +276,55 @@ def main() -> int:
         chit = cnew = 0
         if args.candidate:
             candidate, chit, cnew = _compile_template(args.candidate.resolve(), dxc, cache_dir, temp_dir / "candidate", vega_mode)
-        baseline_json = temp_dir / "baseline.json"
-        baseline_json.write_text(json.dumps(_materialize_chain(baseline, fixtures_dir, fixture_name)), encoding="utf8")
-        candidate_json = None
-        if candidate is not None:
-            candidate_json = temp_dir / "candidate.json"
-            candidate_json.write_text(json.dumps(_materialize_chain(candidate, fixtures_dir, fixture_name)), encoding="utf8")
         output: dict[str, Any] = {
-            "schema": "autoresearch_eval_v1", "track": track, "fixture": args.fixture,
+            "schema": "autoresearch_eval_v1", "track": track, "fixture": primary,
+            "fixtures_checked": checked,
             "compile": {"cache_hits": bhit + chit, "compiled": bnew + cnew},
             "dry_run": args.dry_run,
         }
+        total_mismatch = 0
+        primary_result: dict[str, Any] | None = None
         if args.dry_run:
+            baseline_json = temp_dir / "baseline.json"
+            baseline_json.write_text(json.dumps(_materialize_chain(baseline, fixtures_dir, FIXTURES[primary])), encoding="utf8")
+            candidate_json = None
+            if candidate is not None:
+                candidate_json = temp_dir / "candidate.json"
+                candidate_json.write_text(json.dumps(_materialize_chain(candidate, fixtures_dir, FIXTURES[primary])), encoding="utf8")
             output.update({"baseline_chain": str(baseline_json), "candidate_chain": str(candidate_json) if candidate_json else None,
                            "verdict": "DRY_RUN_OK"})
         else:
-            result = _bench(args.chain_bench.resolve(), baseline_json, candidate_json,
-                            args, _lock_path(args.lock_file))
-            output["chain_bench"] = result
-            output["verdict"] = _verdict(result, track, args.min_psnr_db, candidate is not None, args.correctness_only)
+            results: dict[str, dict[str, Any]] = {}
+            for fx in checked:
+                baseline_json = temp_dir / f"baseline_{fx}.json"
+                baseline_json.write_text(json.dumps(_materialize_chain(baseline, fixtures_dir, FIXTURES[fx])), encoding="utf8")
+                candidate_json = None
+                if candidate is not None:
+                    candidate_json = temp_dir / f"candidate_{fx}.json"
+                    candidate_json.write_text(json.dumps(_materialize_chain(candidate, fixtures_dir, FIXTURES[fx])), encoding="utf8")
+                results[fx] = _bench(args.chain_bench.resolve(), baseline_json, candidate_json,
+                                     args, _lock_path(args.lock_file),
+                                     correctness_only=args.correctness_only or (fx != primary))
+            primary_result = results[primary]
+            correctness_by_fixture: dict[str, Any] = {}
+            correctness_ok = True
+            if candidate is not None:
+                for fx in checked:
+                    ok, mism = _fixture_correctness(results[fx], track, args.min_psnr_db)
+                    correctness_by_fixture[fx] = {
+                        "mismatch_bytes": mism,
+                        "psnr_db": (results[fx].get("correctness") or {}).get("psnr_db"),
+                        "ok": ok,
+                    }
+                    total_mismatch += mism
+                    correctness_ok = correctness_ok and ok
+            else:
+                total_mismatch = int((primary_result.get("correctness") or {}).get("mismatch_bytes") or 0)
+            output["chain_bench"] = primary_result
+            output["correctness_by_fixture"] = correctness_by_fixture
+            output["total_mismatch_bytes"] = total_mismatch
+            output["verdict"] = _verdict(primary_result, track, args.min_psnr_db, candidate is not None,
+                                         args.correctness_only, correctness_ok)
         if args.rga:
             output["rga"] = {"requested": args.rga, "status": "not_available_in_chain_bench_contract"}
         if args.record:
@@ -256,6 +337,10 @@ def main() -> int:
                 with ledger.open("a", encoding="utf8") as stream:
                     stream.write(json.dumps(record, separators=(",", ":")) + "\n")
         print(json.dumps(output, separators=(",", ":")))
+        if args.omp_metrics:
+            _emit_omp_metrics(primary_result, total_mismatch, candidate is not None)
+            if output.get("verdict") == "REJECT_INCORRECT":
+                return 1
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(json.dumps({"schema": "autoresearch_eval_v1", "verdict": "BUILD_FAIL", "error": str(exc)}, separators=(",", ":")))

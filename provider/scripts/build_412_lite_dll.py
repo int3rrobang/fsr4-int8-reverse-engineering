@@ -193,18 +193,62 @@ def verify_vega_dxil(dxc, dxbc_path):
         sys.exit(2)
 
 
+def discover_targets() -> dict[str, dict]:
+    """Discover plugin GPU targets from provider/shaders/targets/*/target.json."""
+    targets: dict[str, dict] = {}
+    targets_root = SHADERS / "targets"
+    if not targets_root.is_dir():
+        return targets
+    for cfg_path in sorted(targets_root.glob("*/target.json")):
+        data = json.loads(cfg_path.read_text(encoding="utf8"))
+        if data.get("schema") != "fsr4_lite_target_v1":
+            continue
+        tdir = cfg_path.parent
+        overrides = {}
+        for pix, rel in data.get("overrides", {}).items():
+            p = (tdir / rel).resolve()
+            if not p.is_file():
+                raise FileNotFoundError(f"target {data['name']} missing override shader: {p}")
+            overrides[pix] = p.relative_to(PUBLIC_ROOT).as_posix()
+        spec = dict(data)
+        spec["dir"] = tdir
+        spec["overrides"] = overrides
+        targets[data["name"]] = spec
+        for alias in data.get("aliases", []):
+            targets[alias] = spec
+    return targets
+
+
+def cmake_generator_args(generator: str | None) -> list[str]:
+    """Return CMake generator/architecture flags (auto-detects VS on Windows)."""
+    if generator:
+        args = ["-G", generator]
+        if "Visual Studio" in generator:
+            args += ["-A", "x64"]
+        return args
+    # Omitting -G lets CMake auto-select the latest installed Visual Studio on
+    # Windows (VS 2026 / 2022 / 2019) while enforcing x64.
+    return ["-A", "x64"]
+
+
 def main():
+    plugin_targets = discover_targets()
+    builtin_targets = ("generic", "vega-fix", "vega-fp16")
+    all_target_names = list(builtin_targets) + [
+        name for name in sorted(plugin_targets) if name not in builtin_targets
+    ]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dll", required=True, help="Path to user-supplied official AMD FSR 4.1.2 Lite DLL")
-    ap.add_argument("--ffx-sdk-root", required=True, help="Path to FidelityFX-SDK checkout")
+    ap.add_argument("--dll", help="Path to user-supplied official AMD FSR 4.1.2 Lite DLL")
+    ap.add_argument("--ffx-sdk-root", help="Path to FidelityFX-SDK checkout")
     ap.add_argument("--dxc", default=None, help="Path to dxc.exe")
     ap.add_argument("--cmake", default=None, help="Path to cmake.exe")
+    ap.add_argument("--generator", default=None, help="Optional CMake generator (default: auto-detect Visual Studio x64)")
     ap.add_argument("--build-dir", default=None)
     ap.add_argument("--gen-dir", default=None)
-    ap.add_argument("--target", choices=("generic", "vega-fix", "vega-opt", "vega-fp16"), default=None,
-                    help="Shader/backend target: generic (hardware DP4A), vega-fix (Vega-safe DP4A), "
-                         "vega-opt (Vega/GCN5 FP32-matmul ~2x faster, bit-exact, 288 KiB t18), "
-                         "vega-fp16 (experimental approximate FP16 dot4)")
+    ap.add_argument("--target", choices=all_target_names, default=None,
+                    help="Shader/backend target (builtin: generic, vega-fix, vega-fp16; "
+                         "plugin targets from provider/shaders/targets/*/target.json). Use --list-targets to inspect.")
+    ap.add_argument("--list-targets", action="store_true", help="List available builtin and plugin targets and exit")
     ap.add_argument("--vega-fix", action="store_true", help="Alias for --target vega-fix")
     ap.add_argument("--vega-fp16", action="store_true", help="Alias for --target vega-fp16")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4), help="Parallel DXC compile workers")
@@ -214,6 +258,20 @@ def main():
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
 
+    if args.list_targets:
+        print("Builtin targets: generic, vega-fix, vega-fp16")
+        seen = set()
+        for spec in plugin_targets.values():
+            if spec["name"] in seen:
+                continue
+            seen.add(spec["name"])
+            aliases = f" (aliases: {', '.join(spec.get('aliases', []))})" if spec.get("aliases") else ""
+            print(f"Plugin target  : {spec['name']}{aliases} — {spec.get('description', '')}")
+        return 0
+
+    if not args.dll or not args.ffx_sdk_root:
+        ap.error("--dll and --ffx-sdk-root are required unless --list-targets is set")
+
     if args.vega_fix and args.vega_fp16:
         print("Cannot combine --vega-fix and --vega-fp16")
         return 2
@@ -221,7 +279,9 @@ def main():
         print("Cannot combine --target with legacy --vega-fix/--vega-fp16")
         return 2
     target = args.target or ("vega-fix" if args.vega_fix else ("vega-fp16" if args.vega_fp16 else "generic"))
-    vega_opt = (target == "vega-opt")
+    plugin_spec = plugin_targets.get(target)
+    t18_layout = plugin_spec.get("t18_layout", "std") if plugin_spec else "std"
+    vega_opt = (t18_layout == "vega_fp32")
     vega_mode = "dyn" if target == "vega-fix" else ("fp16" if target == "vega-fp16" else None)
 
     dxc = args.dxc or shutil.which("dxc")
@@ -234,7 +294,8 @@ def main():
         return 2
 
     ffx_sdk = Path(args.ffx_sdk_root).resolve()
-    default_build = PROVIDER_DIR / ("build_lite_vega_opt" if vega_opt else "build_lite_1080")
+    default_build_name = plugin_spec.get("default_build_dir", f"build_lite_{target.replace('-', '_')}") if plugin_spec else "build_lite_1080"
+    default_build = PROVIDER_DIR / default_build_name
     build_dir = Path(args.build_dir).resolve() if args.build_dir else default_build.resolve()
     gen = Path(args.gen_dir).resolve() if args.gen_dir else (build_dir / "gen")
     dxbc_dir = gen / "dxbc"
@@ -243,16 +304,16 @@ def main():
 
     manifest = json.loads(LITE_MANIFEST.read_text(encoding="utf8"))
 
-    # 1. Carve t21_lite_std / t21_lite_up (and expand FP32 regions for vega-opt)
+    # 1. Carve t21_lite_std / t21_lite_up (and expand FP32 regions if target requests vega_fp32)
     print("== step 1/4: carve t21_lite_std/t21_lite_up from official 4.1.2 Lite DLL ==")
     raw_t18 = carve_lite_t18(Path(args.dll), manifest["t18_size"], manifest["t18_sha256"],
                              "t21_lite_std", 0xc04a00)
     raw_t18_up = carve_lite_t18(Path(args.dll), LITE_UP_SIZE, LITE_UP_SHA,
                                 "t21_lite_up", 0xc24a00)
-    if vega_opt:
+    if t18_layout == "vega_fp32":
         t18 = expand_t18_vega_opt(raw_t18)
         t18_up = expand_t18_vega_opt(raw_t18_up)
-        print(f"  expanded vega-opt unified t18 buffers to {len(t18)} B (int8 + POST FP32 + pass1..3 FP32)")
+        print(f"  expanded {target} unified t18 buffers to {len(t18)} B (int8 + POST FP32 + pass1..3 FP32)")
     else:
         t18 = raw_t18 + bytes(INIT_BUF_SIZE - len(raw_t18))
         t18_up = raw_t18_up + bytes(INIT_BUF_SIZE - len(raw_t18_up))
@@ -283,21 +344,14 @@ def main():
         "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/internal/shaders"),
     ]
 
-    vega_opt_overrides = {
-        "FFX_FSR4_PASS_0": "provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl",
-        "FFX_FSR4_PASS_2": "provider/shaders/targets/vega_gfx9/lite_pass1_vega.hlsl",
-        "FFX_FSR4_PASS_4": "provider/shaders/targets/vega_gfx9/lite_pass2_vega.hlsl",
-        "FFX_FSR4_PASS_6": "provider/shaders/targets/vega_gfx9/lite_pass3_vega.hlsl",
-        "FFX_FSR4_PASS_26": "provider/shaders/targets/vega_gfx9/lite_postpass_vega.hlsl",
-    }
+    target_overrides = plugin_spec["overrides"] if plugin_spec else {}
+    target_has_dot4 = plugin_spec.get("has_dot4", True) if plugin_spec else True
 
     def kernel_for(pix: str, default_rel: str) -> str:
-        if vega_opt and pix in vega_opt_overrides:
-            return vega_opt_overrides[pix]
-        return default_rel
+        return target_overrides.get(pix, default_rel)
 
     def has_dot4_for(p: dict) -> bool:
-        return bool(p.get("has_dot4")) and not vega_opt
+        return bool(p.get("has_dot4")) and target_has_dot4
 
     jobs = []
     for p in manifest["passes"]:
@@ -321,15 +375,16 @@ def main():
             verify_vega=bool(has_dot4_for(p) and vega_mode), label=pix,
         ))
 
-    if vega_opt:
+    if "FFX_FSR4_PASS_0" in target_overrides and (plugin_spec or {}).get("pre_supports_all_scales", True):
+        pre_rel = target_overrides["FFX_FSR4_PASS_0"]
         pre_sources = {
-            1: ("provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-            2: ("provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-            4: ("provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+            1: (pre_rel, "fsr4_model_v07_fp8_no_scale_prepass"),
+            2: (pre_rel, "fsr4_model_v07_fp8_no_scale_prepass"),
+            4: (pre_rel, "fsr4_model_v07_fp8_no_scale_prepass"),
         }
     else:
         pre_sources = {
-            1: ("provider/shaders/reimpl411/pre_rev_411.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+            1: (target_overrides.get("FFX_FSR4_PASS_0", "provider/shaders/reimpl411/pre_rev_411.hlsl"), "fsr4_model_v07_fp8_no_scale_prepass"),
             2: ("provider/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
             4: ("provider/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
         }
@@ -353,7 +408,7 @@ def main():
                         args=tuple(cargs), out=out, verify_vega=False, label=f"k{scale}_{pix}",
                     ))
                 elif pix == "FFX_FSR4_PASS_1":
-                    src = PUBLIC_ROOT / p["kernel"]
+                    src = PUBLIC_ROOT / kernel_for(pix, p["kernel"])
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}.dxbc"
                     cargs = ["-T", p["profile"], "-E", p["entry"], "-O3", f"-DLITE_K={scale}"]
                     jobs.append(dxc_cache.CompileJob(
@@ -376,7 +431,7 @@ def main():
                     ))
 
     # Colour variants (cs1/2/3) of PRE (k=1,2,4) and each Lite POST variant (k=1,2,4 x Std/UP).
-    post_has_dot4 = not vega_opt
+    post_has_dot4 = target_has_dot4
     color_families = [
         ("pre_lite", "shaders_ffx_fsr4_pass_0",
          PUBLIC_ROOT / pre_sources[1][0],
@@ -563,8 +618,8 @@ def main():
                 sha = hashlib.sha256(lite_variants[(scale, pix, selected_up)]).hexdigest()
                 if pix == "FFX_FSR4_PASS_0":
                     kernel = pre_sources[scale][0]
-                elif pix in vega_opt_overrides and vega_opt:
-                    kernel = vega_opt_overrides[pix]
+                elif pix in target_overrides:
+                    kernel = target_overrides[pix]
             if root == "epi (26033)":
                 d = [dispatch[0] * scale, dispatch[1], dispatch[2]]
             else:
@@ -728,11 +783,14 @@ def main():
         return 0
 
     # 4. CMake build
-    print(f"== step 4/4: CMake build (FSR411_LITE_1080=ON, FSR411_VEGA_OPT={'ON' if vega_opt else 'OFF'}) ==")
+    cmake_defs = {"FSR411_VEGA_OPT": "ON" if vega_opt else "OFF"}
+    if plugin_spec:
+        cmake_defs.update(plugin_spec.get("cmake_defines", {}))
+    print(f"== step 4/4: CMake build (target={target}, FSR411_LITE_1080=ON, {cmake_defs}) ==")
     cfg = [cmake, "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir),
-           "-G", "Visual Studio 18 2026", "-A", "x64",
+           *cmake_generator_args(args.generator),
            "-DFSR411_LITE_1080=ON",
-           f"-DFSR411_VEGA_OPT={'ON' if vega_opt else 'OFF'}",
+           *[f"-D{k}={v}" for k, v in cmake_defs.items()],
            f"-DFSR411_GEN_DIR={gen}", f"-DFFX_SDK_ROOT={ffx_sdk}"]
     run(cfg)
     run([cmake, "--build", str(build_dir), "--config", "Release", "--parallel", "4"])

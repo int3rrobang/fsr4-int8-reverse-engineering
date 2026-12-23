@@ -8,10 +8,10 @@
   "passes": [
     {
       "name": "pass0_post",
-      "hlsl": "provider/shaders/reimpl411/pass0_post.hlsl",
+      "hlsl": "provider/shaders/reimpl412_lite/lite_pass0_post.hlsl",
       "entry": "main",
       "profile": "cs_6_4",
-      "defines": [],
+      "defines": ["LITE_K=1"],
       "enable_16bit_types": false,
       "has_dot4": false,
       "root": "epi",
@@ -48,7 +48,7 @@
       "enable_16bit_types": false,
       "has_dot4": true,
       "root": "compute",
-      "dispatch": [8, 270, 1]
+      "dispatch": [15, 135, 1]
     },
     {
       "name": "lite_pass2_post",
@@ -70,7 +70,7 @@
       "enable_16bit_types": false,
       "has_dot4": true,
       "root": "compute",
-      "dispatch": [8, 270, 1]
+      "dispatch": [15, 135, 1]
     },
     {
       "name": "lite_pass3_post",

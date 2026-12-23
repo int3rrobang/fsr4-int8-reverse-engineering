@@ -13,7 +13,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parent.parent
 sys.path.insert(0, str(PUBLIC_ROOT / "provider" / "scripts"))
-from build_412_lite_dll import LITE_UP_SHA, LITE_UP_SIZE, carve_lite_t18, tensor_slice_bytes  # noqa: E402
+from build_412_lite_dll import (  # noqa: E402
+    LITE_UP_SHA,
+    LITE_UP_SIZE,
+    carve_lite_t18,
+    expand_t18_vega_opt,
+    tensor_slice_bytes,
+)
 
 T18_SIZE = 131072
 T18_STD_SIZE = 27392
@@ -37,11 +43,50 @@ def _padded_source(path: Path, size: int, label: str) -> bytes:
     return data + bytes(size - len(data))
 
 
+def _sb(value: int) -> int:
+    """Clamp an integer feature to int8 and return its unsigned byte."""
+    return max(-128, min(127, value)) & 0xFF
+
+
+def _structured_plane() -> bytes:
+    """Deterministic 960x540x16 int8 feature plane with a 1-pixel zero border.
+
+    Combines smooth gradients, step edges, checkerboard high-frequency blocks
+    and clamped extremes so synthetic runs exercise a meaningful, non-noise
+    input on machines without a captured frame.
+    """
+    width, height, channels = 960, 540, 16
+    stride = (width + 2) * channels
+    buf = bytearray(VALID_PLANE_SIZE)
+    for y in range(height):
+        gy = (y * 255) // (height - 1) - 128
+        row_off = (y + 1) * stride + channels
+        row = bytearray(width * channels)
+        for x in range(width):
+            gx = (x * 255) // (width - 1) - 128
+            step = 100 if ((x // 64) & 1) else -100
+            checker = 100 if (((x // 8) + (y // 8)) & 1) else -100
+            extreme = 127 if (((x // 32) + (y // 32)) & 1) else -128
+            off = x * channels
+            row[off + 0] = _sb(gx)
+            row[off + 1] = _sb(gy)
+            row[off + 2] = _sb((gx + gy) // 2)
+            row[off + 3] = _sb(gx - gy)
+            for k in range(4):
+                row[off + 4 + k] = _sb(step + k * 12 - 18)
+                row[off + 8 + k] = _sb(checker + k * 8 - 12)
+                row[off + 12 + k] = _sb(extreme)
+        buf[row_off:row_off + width * channels] = row
+    return bytes(buf)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dll", type=Path, help="User-supplied official FSR 4.1.2 Lite DLL")
     parser.add_argument("--cbv0-bin", type=Path, help="Optional exact 272-byte tensor-size CBV")
     parser.add_argument("--pre-u11", type=Path, help="Optional captured post-PRE u11 data")
+    parser.add_argument("--expand-fp32", action="store_true",
+                        help="Also write FP32-expanded Vega-opt t18 buffers")
     parser.add_argument("--out-dir", type=Path, required=True, help="Disposable output directory, outside the repository")
     args = parser.parse_args()
 
@@ -52,15 +97,30 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     records: dict[str, dict[str, object]] = {}
 
+    carved_std = None
+    carved_up = None
     if args.dll:
-        std = carve_lite_t18(args.dll, T18_STD_SIZE, T18_STD_SHA, "t21_lite_std", T18_STD_OFFSET)
-        _put_fixture(out_dir, "t18_lite_std.bin", std + bytes(T18_SIZE - len(std)), records)
+        carved_std = carve_lite_t18(args.dll, T18_STD_SIZE, T18_STD_SHA, "t21_lite_std", T18_STD_OFFSET)
+        _put_fixture(out_dir, "t18_lite_std.bin", carved_std + bytes(T18_SIZE - len(carved_std)), records)
         try:
-            up = carve_lite_t18(args.dll, LITE_UP_SIZE, LITE_UP_SHA, "t21_lite_up", T18_UP_OFFSET)
+            carved_up = carve_lite_t18(args.dll, LITE_UP_SIZE, LITE_UP_SHA, "t21_lite_up", T18_UP_OFFSET)
         except SystemExit:
-            up = None
-        if up is not None:
-            _put_fixture(out_dir, "t18_lite_up.bin", up + bytes(T18_SIZE - len(up)), records)
+            carved_up = None
+        if carved_up is not None:
+            _put_fixture(out_dir, "t18_lite_up.bin", carved_up + bytes(T18_SIZE - len(carved_up)), records)
+
+    if args.expand_fp32:
+        std_src = carved_std
+        if std_src is None and (out_dir / "t18_lite_std.bin").is_file():
+            std_src = (out_dir / "t18_lite_std.bin").read_bytes()
+        if std_src is None:
+            raise ValueError("--expand-fp32 requires --dll or an existing t18_lite_std.bin")
+        _put_fixture(out_dir, "t18_lite_std_vega_opt.bin", expand_t18_vega_opt(std_src), records)
+        up_src = carved_up
+        if up_src is None and (out_dir / "t18_lite_up.bin").is_file():
+            up_src = (out_dir / "t18_lite_up.bin").read_bytes()
+        if up_src is not None:
+            _put_fixture(out_dir, "t18_lite_up_vega_opt.bin", expand_t18_vega_opt(up_src), records)
 
     cbv = args.cbv0_bin.read_bytes() if args.cbv0_bin else tensor_slice_bytes(k=1)
     if len(cbv) != 272:
@@ -75,6 +135,8 @@ def main() -> int:
     plane = rng.randbytes(VALID_PLANE_SIZE)
     seeded = plane + bytes(SCRATCH_SIZE - VALID_PLANE_SIZE)
     _put_fixture(out_dir, "u11_synth_seed42.bin", seeded, records)
+    structured = _structured_plane() + bytes(SCRATCH_SIZE - VALID_PLANE_SIZE)
+    _put_fixture(out_dir, "u11_synth_structured.bin", structured, records)
 
     manifest = {
         "schema": "autoresearch_fixtures_v1",

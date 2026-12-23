@@ -66,3 +66,7 @@ endif()
 # CPU-only smoke test: LoadLibrary + 5 exports + query paths (no GPU needed).
 add_executable(ffx411_smoke smoke.cpp)
 target_link_libraries(ffx411_smoke PRIVATE d3d12 dxgi)
+
+# Synthetic GPU end-to-end verifier: exercises create/dispatch/readback/hash/timestamps.
+add_executable(ffx_oracle oracle.cpp)
+target_link_libraries(ffx_oracle PRIVATE d3d12 dxgi)

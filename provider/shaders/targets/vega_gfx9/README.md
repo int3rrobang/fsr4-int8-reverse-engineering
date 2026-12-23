@@ -4,10 +4,11 @@ Hardware-specific, **100% bit-exact** FSR 4.1.2 Lite shaders tuned for AMD GPUs
 without native `v_dot4_i32_i8` (DP4A), such as Radeon Vega 8 (`gfx902`),
 RX Vega 56/64 (`gfx900`), and Renoir/Cezanne (`gfx90c`).
 
-Select this target with:
+Declared via [`target.json`](target.json) and auto-discovered by
+`provider/scripts/build_412_lite_dll.py`:
 
 ```powershell
-python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <4.1.2 Lite DLL> --ffx-sdk-root <SDK>
+python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <4.1.2 Lite DLL> --ffx-sdk-root <SDK> --smoke
 ```
 
 ## Why this target is separate from generic `reimpl412_lite/`
@@ -26,7 +27,7 @@ All partial sums are exact integers in IEEE-754 `float32`, so `mad(a, w, acc)` r
 the integer `dot4add_i8packed` accumulator bit-for-bit across the entire `[-128, 127]` domain
 (including all-`0x80` extreme inputs).
 
-## Unified 294,912 B (`288 KiB`) `t18` initializer layout
+## Unified 294,912 B (`288 KiB`) `t18` initializer layout (`"t18_layout": "vega_fp32"`)
 
 | Byte range | Contents | Consumers |
 |---|---|---|
@@ -35,9 +36,25 @@ the integer `dot4add_i8packed` accumulator bit-for-bit across the entire `[-128,
 | `[131072, 262144)` | Expanded FP32 `pass1..3` weights at `131072 + 4 * X` | `lite_pass{1,2,3}_vega.hlsl` |
 | `[262144, 294912)` | Expanded FP32 `pass1..3` biases at `262144 + X` | `lite_pass{1,2,3}_vega.hlsl` |
 
-## Measured Vega 8 (`gfx902`) standalone 1080p pass speedups (100% bit-exact)
+## Measured Vega 8 (`gfx902`) architecture notes & compiler traps
 
-- `PRE` (`pre_rev_411_vega.hlsl`): `11.74 → 5.50 ms` locked (**2.13×**) / `7.56 → 3.67 ms` boost (**2.06×**), 0 mismatches
-- `Neural pass1..3` (`lite_pass{1,2,3}_vega.hlsl`): `22.22 → 14.19 ms` locked (**1.57×**) / `13.06 → 9.23 ms` boost (**1.42×**), 0 mismatches
-- `POST` (`lite_postpass_vega.hlsl`): `30.71 → 11.39 ms` locked (**2.70×**) / `18.95 → 7.03 ms` boost (**2.70×**), 0 mismatches
-- **Full 1080p frame total:** `64.70 → 31.11 ms` locked (**2.08×**) / `39.59 → 19.95 ms` boost (**1.98×**)
+Documented here (rather than in top-level `AGENTS.md`) so contributors extending this
+target don't re-hit the same hardware quirks:
+
+- **Vega `amdxc64.dll` `dot4` emulation:** `dot4add_i8packed` lowers to 4× quarter-rate `v_mul_i32_i24_sdwa` + adds (`~7.8× FADD`), and constant/folded operands trigger a zero-extension miscompile (`0x80 → +128`). Eliminating `dot4` via FP32 SRV weights fixes both speed and correctness at once.
+- **`ByteAddressBuffer::Load<float16_t4>` is a 16× driver trap on Vega:** measured `58 ms` vs `3.6 ms` for raw `Load4` + bitcast/unpack. Never use typed `Load<float16_t4>` on `gfx902`.
+- **Explicit `mad(a, w, acc)` vs `acc + a * w`:** `acc + a * w` compiled ~1.6× slower (`13.2 ms` vs `8.1 ms`) in `pass1..3`; keep explicit `mad()` in inner matmul loops.
+- **Keep uniform `t18` weights in SRV, not LDS:** uniform `InitializerBuffer.Load4` hits Vega's free scalar unit (`s_buffer_load_dwordx4`) and hides completely behind VALU, whereas staging weights in `groupshared` vectors gets scalarized by DXC and competes with VALU/LDS bandwidth.
+- **Wave64 threadgroup sizing:** `[numthreads(32, 2, 1)]` fills all 64 lanes on `480×270` (`[15, 135, 1]`, zero wasted lanes) and improves 2D L1 locality for the 3×3 stencil.
+- **Never branch with `log()`/texture loads inside unrolled inner loops:** putting `if (useTile) { LDS } else { ApplyMuLawLite(r_input_color[...]) }` inside the 36-tap unrolled `POST` loop duplicated `ApplyMuLawLite` 36× and added `+2.7 ms` of VGPR pressure (`9.58 → 6.91 ms` once hoisted into `[branch] if (useTile) { [unroll] ... } else { [loop] ... }`).
+- **Odd output heights (`1920×1055`):** `pre_rev_411_vega.hlsl` predicates `rw_reprojected_color` on `valid` (`dtid < dim`) and `ScratchBuffer` on `validQuad` (`quad origin < dim`) so all 16 stem channels are still written on partial bottom quad rows.
+
+## Measured Vega 8 (`gfx902`) performance (100% bit-exact)
+
+- **Standalone locked-clock (`SetStablePowerState(TRUE)`):**
+  - `PRE`: `11.74 → 5.50 ms` (**2.13×**), 0 mismatches
+  - `Neural pass1..3`: `22.22 → 14.19 ms` (**1.57×**), 0 mismatches
+  - `POST`: `30.71 → 11.39 ms` (**2.70×**), 0 mismatches
+  - **Total 1080p frame:** `64.70 → 31.11 ms` (**2.08×**)
+- **Full compiled DLL (`oracle411`, boost):** `41.08 → 21.16 ms` (**1.94×**) at 1080p Quality; `26.82 → 10.01 ms` (**2.68×**) at 720p Quality.
+- **Live Sponza (`FidelityFX_FSR.exe`, FG off):** `121.14 → 99.65 ms` (`+21.4%` FPS) at 1080p Quality; `93.97 → 76.98 ms` (`+22.1%` FPS) at 720p Quality (`q_corr = 1.000`, `q_resid = 0.0%`, `badexp = 0`).
