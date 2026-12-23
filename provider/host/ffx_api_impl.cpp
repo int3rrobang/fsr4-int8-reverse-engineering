@@ -64,13 +64,25 @@ static const int kT18_DRS_PRESENT = 0;
 static const int kT18_UP_PRESENT = 0;
 #endif
 
+#if FSR411_LITE_1080 && FSR411_VEGA_OPT
+#define FSR411_VER_MAJOR 4
+#define FSR411_VER_MINOR 1
+#define FSR411_VER_PATCH 2
+#define FSR411_PROVIDER_NAME "4.1.2-lite-vega-opt"
+#elif FSR411_LITE_1080
+#define FSR411_VER_MAJOR 4
+#define FSR411_VER_MINOR 1
+#define FSR411_VER_PATCH 2
+#define FSR411_PROVIDER_NAME "4.1.2-lite-reimpl"
+#else
 #define FSR411_VER_MAJOR 4
 #define FSR411_VER_MINOR 1
 #define FSR411_VER_PATCH 1
+#define FSR411_PROVIDER_NAME "4.1.1-int8-reimpl-tu117"
+#endif
 #define FSR411_SDK_MAKE_VERSION(major, minor, patch) (((major) << 22) | ((minor) << 12) | (patch))
 #define FSR411_PROVIDER_ID \
     (0xF5A5CA1Eull << 32 | (FSR411_SDK_MAKE_VERSION(FSR411_VER_MAJOR, FSR411_VER_MINOR, FSR411_VER_PATCH) & 0xFFFFFFFFull))
-#define FSR411_PROVIDER_NAME "4.1.1-int8-reimpl-tu117"
 
 struct Ffx411Context {
     InternalContextHeader header;
@@ -380,16 +392,16 @@ static ffxReturnCode_t QueryImpl(ffxContext* context, ffxQueryDescHeader* header
                 auto* qc = InnerOf(context);
                 if (qc->maxUpscaleW > 3840 || qc->maxUpscaleH > 2160)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        FSR411_SCRATCH_4320 + 131072ull + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_4320 + fsr411::kInitializerSize + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
                 else if (qc->maxUpscaleW > 1920 || qc->maxUpscaleH > 1080)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        FSR411_SCRATCH_2160 + 131072ull + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_2160 + fsr411::kInitializerSize + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
                 else
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_1080 + fsr411::kInitializerSize + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             } else {
                 desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                    FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                    FSR411_SCRATCH_1080 + fsr411::kInitializerSize + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             }
             desc->gpuMemoryUsageUpscaler->aliasableUsageInBytes = 0;
             return FFX_API_RETURN_OK;
@@ -401,16 +413,16 @@ static ffxReturnCode_t QueryImpl(ffxContext* context, ffxQueryDescHeader* header
                 auto* qc = InnerOf(context);
                 if (qc->maxUpscaleW > 3840 || qc->maxUpscaleH > 2160)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        FSR411_SCRATCH_4320 + 131072ull + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_4320 + fsr411::kInitializerSize + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
                 else if (qc->maxUpscaleW > 1920 || qc->maxUpscaleH > 1080)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        FSR411_SCRATCH_2160 + 131072ull + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_2160 + fsr411::kInitializerSize + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
                 else
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_1080 + fsr411::kInitializerSize + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             } else {
                 desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                    FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                    FSR411_SCRATCH_1080 + fsr411::kInitializerSize + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             }
             desc->gpuMemoryUsageUpscaler->aliasableUsageInBytes = 0;
             return FFX_API_RETURN_OK;
@@ -918,7 +930,7 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
 
 // Non-FFX diagnostics (extra exports, not part of the 5-API contract).
 FFX_API_ENTRY const char* fsr411_provider_status() {
-    return "fsr411 4.1.1-int8-reimpl-tu117 P4; tri-class 1080 (1280x720->1920x1080) + "
+    return "fsr411 " FSR411_PROVIDER_NAME " P4; tri-class 1080 (1280x720->1920x1080) + "
            "2160 (2560x1440->3840x2160) + 4320 (5120x2880->7680x4320); P3 chain-validated end to end per class; "
            "UP universal through 8K (4320 UP payload 9/9 proven); DRS through 8K (quality-aliased); "
            "above-4320 refused at create; fail-closed outside contract; research artifact";
@@ -989,7 +1001,7 @@ FFX_API_ENTRY int fsr411_debug_buf_hash(int which, uint64_t* out) {
     D3D12_RANGE mr{0, 0};
     if (which == 0) {
         std::string err;
-        if (!p->ReadbackBuffer(p->initializer(), 131072, &rb, &err,
+        if (!p->ReadbackBuffer(p->initializer(), fsr411::kInitializerSize, &rb, &err,
                                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) return 2;
         b = rb.data(); n = rb.size();
     } else if (which == 1 || which == 2) {

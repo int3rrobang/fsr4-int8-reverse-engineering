@@ -40,5 +40,5 @@ __pycache__/
 Thumbs.db
 # Local CMake build trees & DXBC cache (see provider/host, legacy/harness_d3d12)
 build/
-build_lite_1080/
+build_lite_*/
 .dxbc_cache/

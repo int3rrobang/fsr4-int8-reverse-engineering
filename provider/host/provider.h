@@ -30,6 +30,9 @@
 #ifndef FSR411_LITE_1080
 #define FSR411_LITE_1080 0
 #endif
+#ifndef FSR411_VEGA_OPT
+#define FSR411_VEGA_OPT 0
+#endif
 
 struct ID3D12Device;
 struct ID3D12RootSignature;
@@ -53,7 +56,11 @@ constexpr uint64_t kScratchSize = 20880256ull;
 constexpr uint64_t kScratchSize2160 = 83232256ull;
 constexpr uint64_t kScratchSize4320 = 332352256ull;
 #endif
+#if FSR411_LITE_1080 && FSR411_VEGA_OPT
+constexpr uint64_t kInitializerSize = 294912ull;   // t18 (int8 + POST FP32 + pass1..3 FP32 weights/biases)
+#else
 constexpr uint64_t kInitializerSize = 131072ull;   // t18 (class-invariant weights)
+#endif
 constexpr uint64_t kTensorCbSize = 512ull;         // 272 B live (17 x uint4)
 constexpr uint32_t kHeapDescriptors = 31;          // 12 UAV (u0..u11) + 19 SRV (t0..t18)
 // Create-time class boundary (mirrors AMD ffx_provider_fsr4_dx12.cpp:1424):
@@ -223,6 +230,7 @@ public:
     // alternating 1440p/4K outputs need no caller action. Refuses zero and
     // above-2160-class sizes explicitly (4320 DRS stays fail-closed).
     bool SetDrsOutputSize(uint32_t w, uint32_t h, std::string* err);
+    bool SetLiteOutputSize(uint32_t w, uint32_t h, std::string* err);
     // ORACLE_STAGES debug: enable inline scratch snapshots + hash them.
     void set_dbg_stages(bool v) { dbgStages_ = v; }
     bool StageHash(int idx, uint64_t* out, std::string* err);
@@ -386,6 +394,13 @@ private:
     // fixed at create, unlike DRS). Only read when isUltraPerformance_.
     uint32_t upOutW_ = 0;
     uint32_t upOutH_ = 0;
+    // Lite per-frame output latch for dynamic sub-class dispatch & tensor CBV
+    // scaling (e.g. 720p or 1055p inside 1080 class, 1440p inside 2160 class).
+    uint32_t liteOutW_ = 0;
+    uint32_t liteOutH_ = 0;
+    uint32_t liteTensorW_ = 0;
+    uint32_t liteTensorH_ = 0;
+    bool PatchLiteTensorCb(std::string* err);
     // Resolves one pass dispatch: verbatim table values except on the
     // DRS-2160 path, which derives grids from drsOutW_/drsOutH_ (PRE =
     // ceil(out/16), POST = ceil(out/32), middles via Drs2160Dispatch).
