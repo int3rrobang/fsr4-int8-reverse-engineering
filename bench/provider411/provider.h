@@ -27,6 +27,9 @@
 #ifndef FSR411_WITH_COLOR_VARIANTS
 #define FSR411_WITH_COLOR_VARIANTS 0
 #endif
+#ifndef FSR411_LITE_1080
+#define FSR411_LITE_1080 0
+#endif
 
 struct ID3D12Device;
 struct ID3D12RootSignature;
@@ -45,7 +48,12 @@ namespace fsr411 {
 // transaction (scratch planes at 0 / 33,273,664, doubled working strides);
 // 4320 class is the Quality 5120x2880 -> 7680x4320 transaction (scratch
 // 332,352,256 B, quadrupled working strides).
+#if FSR411_LITE_1080
+// 4.1.2 Lite 1080p uses scratch planes at 0, 8,342,464, and 16,684,928 (+ 8,342,464 = 25,027,392 B).
+constexpr uint64_t kScratchSize = 25027392ull;
+#else
 constexpr uint64_t kScratchSize = 20880256ull;
+#endif
 constexpr uint64_t kScratchSize2160 = 83232256ull;
 constexpr uint64_t kScratchSize4320 = 332352256ull;
 constexpr uint64_t kInitializerSize = 131072ull;   // t18 (class-invariant weights)

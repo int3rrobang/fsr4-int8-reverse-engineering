@@ -174,7 +174,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&framePreHeap_[r]))))
             FSR411_THROW(err, "create frame pre heap");
-        hd.NumDescriptors = 30;
+        hd.NumDescriptors = 31;
         if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&framePostHeap_[r]))))
             FSR411_THROW(err, "create frame post heap");
     }
@@ -631,7 +631,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         // so the slot is left as the raw alias exactly when stock declares
         // nothing there.
         const uint32_t postExpoSrv = ActiveExposureSrv("FFX_FSR4_PASS_26");
-        for (int i = 0; i < 18; ++i) {
+        for (int i = 0; i < 19; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
             if ((uint32_t)i == postExpoSrv) {
                 WriteTexSRV(device_, hi, frameExpoTex, DXGI_FORMAT_R32_FLOAT);

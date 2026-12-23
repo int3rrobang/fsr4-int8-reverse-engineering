@@ -1,0 +1,129 @@
+{
+  "schema": "fsr412_lite_1080_manifest_v1",
+  "description": "FSR 4.1.2 Lite 1080p Standard (Quality/Balanced/Performance) 9-pass clean-room chain + AE. All neural weights and biases are read dynamically from t18 (t21_lite_std, 27,392 B, SHA-256 4b9898da...).",
+  "t18_size": 27392,
+  "t18_sha256": "4b9898da719dc2dca5dc45fd71dec5f80bdb9886a580fe3038af59efe637d55e",
+  "scratch_size": 25027392,
+  "passes": [
+    {
+      "pix_pass": "FFX_FSR4_SPD_AUTOEXPOSURE_PASS",
+      "role": "AutoExposure SPD",
+      "classification": "EXACT_411",
+      "root": "compute (26039)",
+      "dispatch": [20, 12, 1],
+      "kernel": "bench/shaders/candidates/ae_411_ours/ae_ours.hlsl",
+      "entry": "main",
+      "profile": "cs_6_4",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_0",
+      "role": "PRE 1080p (Lite)",
+      "classification": "EXACT_411",
+      "root": "pre (26176)",
+      "dispatch": [120, 68, 1],
+      "kernel": "bench/shaders/reimpl411/pre_rev_411.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_prepass",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_1",
+      "role": "pass0_post epilogue (960x540 base 0)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [94, 1, 1],
+      "kernel": "bench/shaders/reimpl411/pass0_post.hlsl",
+      "entry": "main",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_2",
+      "role": "Lite pass1 (ConvNeXt 16ch + 2x2 downsample -> 32ch)",
+      "classification": "EXACT_411",
+      "root": "nocbv (26044)",
+      "dispatch": [30, 135, 1],
+      "kernel": "bench/shaders/reimpl412_lite/lite_pass1.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass1",
+      "profile": "cs_6_6",
+      "enable_16bit_types": false,
+      "has_dot4": true
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_3",
+      "role": "Lite pass1_post epilogue (480x270x32ch base 16684928)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [47, 1, 1],
+      "kernel": "bench/shaders/reimpl412_lite/lite_pass1_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass1_post",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_4",
+      "role": "Lite pass2 (FasterNet 32ch @ 480x270)",
+      "classification": "EXACT_411",
+      "root": "compute (26039)",
+      "dispatch": [8, 270, 1],
+      "kernel": "bench/shaders/reimpl412_lite/lite_pass2.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass2",
+      "profile": "cs_6_6",
+      "enable_16bit_types": false,
+      "has_dot4": true
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_5",
+      "role": "Lite pass2_post epilogue (480x270x32ch base 0)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [47, 1, 1],
+      "kernel": "bench/shaders/reimpl412_lite/lite_pass2_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass2_post",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_6",
+      "role": "Lite pass3 (FasterNet 32ch + 2x2 CT2D upsample + skip)",
+      "classification": "EXACT_411",
+      "root": "compute (26039)",
+      "dispatch": [8, 270, 1],
+      "kernel": "bench/shaders/reimpl412_lite/lite_pass3.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass3",
+      "profile": "cs_6_6",
+      "enable_16bit_types": false,
+      "has_dot4": true
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_7",
+      "role": "Lite pass3_post epilogue (960x540 base 16684928)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [94, 1, 1],
+      "kernel": "bench/shaders/reimpl412_lite/lite_pass3_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass3_post",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_26",
+      "role": "Lite POST 1080p (ConvNeXt 16ch + 2x2 CT2D + Gaussian/MuLaw)",
+      "classification": "EXACT_411",
+      "root": "post (26065)",
+      "dispatch": [60, 34, 1],
+      "kernel": "bench/shaders/reimpl412_lite/lite_postpass.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_postpass",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": true
+    }
+  ]
+}

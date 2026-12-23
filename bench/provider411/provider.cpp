@@ -90,6 +90,7 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
         activeTable_ = ::fsr411_pass_table;
         activeCount_ = ::fsr411_pass_count;
 #endif
+#if !FSR411_LITE_1080
     } else if (cfg_.maxUpscaleW <= kMaxUpscale2160W && cfg_.maxUpscaleH <= kMaxUpscale2160H) {
         imgClass_ = ImgClass::C2160;
         scratchSize_ = kScratchSize2160;
@@ -122,10 +123,11 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
         activeTable_ = ::fsr411_pass_table_4320;
         activeCount_ = ::fsr411_pass_count_4320;
 #endif
+#endif
     } else {
         std::ostringstream oss;
         oss << "upscale class " << cfg_.maxUpscaleW << "x" << cfg_.maxUpscaleH
-            << " above 7680x4320 refused (fail-closed, mirrors stock AMD)";
+            << " refused (fail-closed)";
         FSR411_THROW(err, oss.str());
     }
 #if !FSR411_WITH_DRS
@@ -208,11 +210,13 @@ bool Provider::CreateRootSignatures(std::string* err) {
         if (FAILED(device_->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), IID_PPV_ARGS(&rootNoCbv_))))
             FSR411_THROW(err, "create nocbv root 26044");
     }
-    // ---- 26065 (post): UAV12 + SRV18 + root CBV b1 ----
+    // ---- 26065 (post): UAV12 + SRV19 + root CBV b1 ----
+    // (19 SRVs spans t0..t18 so Lite postpass can read weights dynamically from t18;
+    //  4.1.1 postpass only uses t3/t9/t17 and is unaffected.)
     {
         D3D12_DESCRIPTOR_RANGE rUav = {}; rUav.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV; rUav.NumDescriptors = 12;
         rUav.BaseShaderRegister = 0; rUav.RegisterSpace = 0; rUav.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
-        D3D12_DESCRIPTOR_RANGE rSrv = {}; rSrv.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rSrv.NumDescriptors = 18;
+        D3D12_DESCRIPTOR_RANGE rSrv = {}; rSrv.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rSrv.NumDescriptors = 19;
         rSrv.BaseShaderRegister = 0; rSrv.RegisterSpace = 0; rSrv.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
         D3D12_ROOT_PARAMETER ps[3] = {};
         ps[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -842,10 +846,16 @@ bool Provider::RecordMiddlePasses(ID3D12GraphicsCommandList* cl, std::vector<Pas
     // DRS-2160 stages the per-output tensor CB before the middles bind it
     // (no-op on every other path).
     if (!PatchDrsTensorCb(err)) return false;
-    // Numeric middle passes PASS_1..PASS_25 in dispatch order (common raw heap).
+    // Numeric middle passes in dispatch order (common raw heap).
+#if FSR411_LITE_1080
+    for (int num = 1; num <= 7; ++num) {
+        if (!RecordOneMiddlePass(cl, num, reports, err)) return false;
+    }
+#else
     for (int num = 1; num <= 25; ++num) {
         if (!RecordOneMiddlePass(cl, num, reports, err)) return false;
     }
+#endif
     return true;
 }
 
