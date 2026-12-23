@@ -212,8 +212,9 @@ std::string getEnvStr(const char* name) {
     return out;
 }
 
-bool selectAdapter(IDXGIFactory4* f, ComPtr<IDXGIAdapter1>& out, std::string& name) {
-    std::string needle = toLower(getEnvStr("FSR411_ADAPTER"));
+bool selectAdapter(IDXGIFactory4* f, ComPtr<IDXGIAdapter1>& out, std::string& name,
+                   const std::string& explicitNeedle = std::string()) {
+    std::string needle = toLower(explicitNeedle.empty() ? getEnvStr("FSR411_ADAPTER") : explicitNeedle);
     ComPtr<IDXGIAdapter1> tu, match, first;
     std::string nt, nm, nf;
     for (UINT i = 0;; ++i) {
@@ -747,7 +748,7 @@ std::string statsJson(const std::string& name, size_t n, const Stats& s,
 }
 
 struct Options {
-    std::string a, b, ref, dump, jsonOut;
+    std::string a, b, ref, dump, jsonOut, adapter;
     int warmup = 20, iters = 50, pairs = 5, flushMb = 0;
     bool stablePower = false, correctnessOnly = false;
 };
@@ -765,6 +766,7 @@ Options parseArgs(int argc, char** argv) {
         else if (k == "--ref-out") o.ref = nextVal();
         else if (k == "--dump-out") o.dump = nextVal();
         else if (k == "--json-out") o.jsonOut = nextVal();
+        else if (k == "--adapter") o.adapter = nextVal();
         else if (k == "--warmup") o.warmup = std::stoi(nextVal());
         else if (k == "--iters") o.iters = std::stoi(nextVal());
         else if (k == "--pairs") o.pairs = std::stoi(nextVal());
@@ -788,7 +790,7 @@ int main(int argc, char** argv) {
         checkHr(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
         ComPtr<IDXGIAdapter1> adapter;
         std::string adapterName;
-        if (!selectAdapter(factory.Get(), adapter, adapterName))
+        if (!selectAdapter(factory.Get(), adapter, adapterName, o.adapter))
             throw std::runtime_error("no hardware adapter found");
 
         Gpu g;

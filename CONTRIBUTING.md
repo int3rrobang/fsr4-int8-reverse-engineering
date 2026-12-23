@@ -1,0 +1,37 @@
+# Contributing
+
+Contributions are welcome in two tracks — you don't even have to write shaders to help map performance across GPUs!
+
+## Track 1: Submit a GPU Verification & Timing Report (No Shader Coding Needed)
+
+If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/Ampere/Ada/Blackwell, Intel Arc, etc.):
+
+1. Build the generic (or any relevant target) FSR 4.1.2 Lite DLL using your own copy of the official 4.1.2 Lite DLL and a FidelityFX-SDK checkout:
+   ```powershell
+   python provider/scripts/build_412_lite_dll.py --target generic --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
+   ```
+2. Run the 12-case GPU verifier & per-pass timer (`ffx_oracle.exe` is built alongside `ffx411_smoke.exe`):
+   ```powershell
+   python provider/scripts/verify_dll.py `
+     --dll provider/host/build_lite_1080/Release/amd_fidelityfx_upscaler_dx12.dll `
+     --json-out gpu_report.json
+   ```
+3. Open an Issue or PR sharing `gpu_report.json` (which contains only adapter name, pass timings, hashes, and pass/fail flags — no local paths or usernames).
+
+## Track 2: Contribute a Kernel Optimization or New GPU Target
+
+1. **Architecture-specific optimizations** belong in a self-contained folder under `provider/shaders/targets/<arch>/`:
+   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json)). `build_412_lite_dll.py` auto-discovers it with **zero script edits** for standard or `vega_fp32` `t18` layouts.
+   - Override HLSL files (must support `LITE_K=1,2,4`, `LITE_UP=0,1`, `FFX_MLSR_COLORSPACE=0..3`, odd output heights, and NativeAA `1.0×`).
+   - `README.md` recording the target GPU(s), measured speedups, and any architecture-specific notes or compiler traps.
+2. **Hardware-agnostic DP4A optimizations** that keep standard `dot4add_i8packed` and the 27 KB `t18` layout can go directly into `provider/shaders/reimpl412_lite/`.
+3. **Coding agents:** Point your agent at [`AGENTS.md`](AGENTS.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md).
+
+## PR Requirements
+
+- **Exactness:** Shipping targets must pass `provider/scripts/verify_dll.py` (`12/12 PASS`, `badexp=0`, `0` mismatched bytes vs baseline). Approximate experiments belong in `autoresearch/tracks/`.
+- **Full 4.1.1 integrity:** Do not break `provider/shaders/kernel_pins.json` or `ffx411_smoke`.
+- **Licensing & repo hygiene:**
+  - All new code must carry `SPDX-License-Identifier: MIT` (retaining AMD's MIT notice where derived from MIT-licensed FidelityFX files).
+  - Do not commit bulky compiled binaries (`*.dll`, `*.exe`, `*.pdb`, `*.dxbc`), proprietary game captures, or personal absolute paths/usernames.
+  - Permissively licensed (MIT / CC0 / CC-BY) reference scripts and attributed assets are welcome; large binary fixtures should be hosted in Releases rather than git history.

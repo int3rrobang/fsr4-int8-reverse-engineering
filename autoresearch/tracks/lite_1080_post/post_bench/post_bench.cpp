@@ -98,8 +98,182 @@ std::string getEnvStr(const char* name) {
     return out;
 }
 
-bool selectAdapter(IDXGIFactory4* f, ComPtr<IDXGIAdapter1>& out, std::string& name) {
-    std::string needle = toLower(getEnvStr("FSR411_ADAPTER"));
+// ---- Deterministic synthetic fixture generators (--synthetic) ----
+constexpr uint64_t kPlaneSize = 8342464ull;
+constexpr uint64_t kPlaneOffS2 = 2ull * kPlaneSize;  // LITE_OFF_S2
+
+uint8_t sb8(int v) {
+    v = std::max(-128, std::min(127, v));
+    return static_cast<uint8_t>(v & 0xFF);
+}
+
+uint16_t f2h(float f) {
+    uint32_t x = 0;
+    memcpy(&x, &f, 4);
+    uint32_t sign = (x >> 16) & 0x8000u;
+    uint32_t e = (x >> 23) & 0xFFu;
+    uint32_t mant = x & 0x7FFFFFu;
+    if (e == 0xFFu) return static_cast<uint16_t>(sign | 0x7C00u | (mant ? 0x200u : 0u));
+    int exp = static_cast<int>(e) - 127 + 15;
+    if (exp <= 0) {
+        if (exp < -10) return static_cast<uint16_t>(sign);
+        mant = (mant | 0x800000u) >> (1 - exp);
+        return static_cast<uint16_t>(sign | (mant >> 13));
+    }
+    if (exp >= 31) return static_cast<uint16_t>(sign | 0x7C00u);
+    return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | (mant >> 13));
+}
+
+uint32_t enc11(float v) {
+    if (!(v > 0.0f)) return 0;
+    int e = 0;
+    float m = std::frexp(v, &e);
+    m *= 2.0f;
+    --e;
+    int exp = e + 15;
+    if (exp <= 0) return 0;
+    if (exp >= 31) exp = 30;
+    uint32_t mant = static_cast<uint32_t>((m - 1.0f) * 64.0f + 0.5f);
+    if (mant >= 64) { mant = 0; ++exp; if (exp >= 31) { exp = 30; mant = 63; } }
+    return (static_cast<uint32_t>(exp) << 6) | mant;
+}
+
+uint32_t enc10(float v) {
+    if (!(v > 0.0f)) return 0;
+    int e = 0;
+    float m = std::frexp(v, &e);
+    m *= 2.0f;
+    --e;
+    int exp = e + 15;
+    if (exp <= 0) return 0;
+    if (exp >= 31) exp = 30;
+    uint32_t mant = static_cast<uint32_t>((m - 1.0f) * 32.0f + 0.5f);
+    if (mant >= 32) { mant = 0; ++exp; if (exp >= 31) { exp = 30; mant = 31; } }
+    return (static_cast<uint32_t>(exp) << 5) | mant;
+}
+
+uint32_t encR11G11B10(float r, float g, float b) {
+    return (enc11(r) & 0x7FFu) | ((enc11(g) & 0x7FFu) << 11) | ((enc10(b) & 0x3FFu) << 22);
+}
+
+void wrF32(std::vector<uint8_t>& b, size_t off, float v) { memcpy(b.data() + off, &v, 4); }
+void wrU32(std::vector<uint8_t>& b, size_t off, uint32_t v) { memcpy(b.data() + off, &v, 4); }
+void wrH16(std::vector<uint8_t>& b, size_t off, float v) {
+    uint16_t h = f2h(v);
+    memcpy(b.data() + off, &h, 2);
+}
+
+std::vector<uint8_t> synthPlane() {
+    const uint32_t w = 960, h = 540, ch = 16;
+    const size_t stride = static_cast<size_t>(w + 2) * ch;
+    std::vector<uint8_t> buf(kPlaneSize, 0);
+    for (uint32_t y = 0; y < h; ++y) {
+        int gy = static_cast<int>((y * 255u) / (h - 1)) - 128;
+        size_t rowOff = static_cast<size_t>(y + 1) * stride + ch;
+        for (uint32_t x = 0; x < w; ++x) {
+            int gx = static_cast<int>((x * 255u) / (w - 1)) - 128;
+            int step = ((x / 64) & 1) ? 100 : -100;
+            int checker = (((x / 8) + (y / 8)) & 1) ? 100 : -100;
+            int extreme = (((x / 32) + (y / 32)) & 1) ? 127 : -128;
+            size_t off = rowOff + static_cast<size_t>(x) * ch;
+            buf[off + 0] = sb8(gx);
+            buf[off + 1] = sb8(gy);
+            buf[off + 2] = sb8((gx + gy) / 2);
+            buf[off + 3] = sb8(gx - gy);
+            for (int k = 0; k < 4; ++k) {
+                buf[off + 4 + k] = sb8(step + k * 12 - 18);
+                buf[off + 8 + k] = sb8(checker + k * 8 - 12);
+                buf[off + 12 + k] = sb8(extreme);
+            }
+        }
+    }
+    return buf;
+}
+
+std::vector<uint8_t> synthScratchPost() {
+    std::vector<uint8_t> buf(kU11Size, 0);
+    auto plane = synthPlane();
+    memcpy(buf.data() + kPlaneOffS2, plane.data(), plane.size());
+    return buf;
+}
+
+std::vector<uint8_t> synthColorR11G11B10(uint32_t w, uint32_t h) {
+    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4, 0);
+    for (uint32_t y = 0; y < h; ++y) {
+        float fy = static_cast<float>(y) / static_cast<float>(h);
+        for (uint32_t x = 0; x < w; ++x) {
+            float fx = static_cast<float>(x) / static_cast<float>(w);
+            float edge = ((x / 40) & 1) ? 1.0f : 0.0f;
+            float r = 0.05f + 0.5f * fx + 0.15f * edge;
+            float g = 0.05f + 0.5f * fy;
+            float b = 0.10f + 0.3f * (1.0f - fx);
+            float dx = fx - 0.6f, dy = fy - 0.35f;
+            if (dx * dx + dy * dy < 0.0006f) { r += 2.0f; g += 2.0f; b += 2.0f; }
+            uint32_t packed = encR11G11B10(r, g, b);
+            memcpy(out.data() + (static_cast<size_t>(y) * w + x) * 4, &packed, 4);
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> synthReprojRGBA16F(uint32_t w, uint32_t h) {
+    std::vector<uint8_t> out(static_cast<size_t>(w) * h * 8, 0);
+    for (uint32_t y = 0; y < h; ++y) {
+        float fy = static_cast<float>(y) / static_cast<float>(h);
+        for (uint32_t x = 0; x < w; ++x) {
+            float fx = static_cast<float>(x) / static_cast<float>(w);
+            float edge = ((x / 96) & 1) ? 1.0f : 0.0f;
+            float r = 0.15f + 0.6f * fx + 0.2f * edge;
+            float g = 0.10f + 0.7f * fy;
+            float b = 0.20f + 0.4f * (1.0f - fx) * fy;
+            float dx = fx - 0.3f, dy = fy - 0.7f;
+            if (dx * dx + dy * dy < 0.0004f) { r += 1.0f; g += 1.0f; b += 1.0f; }
+            size_t off = (static_cast<size_t>(y) * w + x) * 8;
+            wrH16(out, off + 0, r);
+            wrH16(out, off + 2, g);
+            wrH16(out, off + 4, b);
+            wrH16(out, off + 6, 1.0f);
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> synthExposure2x1() {
+    std::vector<uint8_t> out(8, 0);
+    wrF32(out, 0, 1.0f);
+    wrF32(out, 4, 1.0f);
+    return out;
+}
+
+std::vector<uint8_t> synthT18() {
+    std::vector<uint8_t> out(131072, 0);
+    uint32_t state = 0x12345678u;
+    for (size_t i = 0; i < out.size(); ++i) {
+        state = state * 1664525u + 1013904223u;
+        out[i] = sb8(static_cast<int>((state >> 24) & 0x1Fu) - 16);
+    }
+    return out;
+}
+
+std::vector<uint8_t> synthCbv(size_t size) {
+    std::vector<uint8_t> b(size, 0);
+    wrF32(b, 0, 1.0f / 1920.0f); wrF32(b, 4, 1.0f / 1080.0f);   // inv_size
+    wrF32(b, 8, 1.5f); wrF32(b, 12, 1.5f);                      // scale
+    wrF32(b, 16, 2.0f / 3.0f); wrF32(b, 20, 2.0f / 3.0f);       // inv_scale
+    wrF32(b, 24, 0.0f); wrF32(b, 28, 0.0f);                     // jitter
+    wrF32(b, 32, 1.0f); wrF32(b, 36, 1.0f);                     // mv_scale
+    wrF32(b, 40, 1920.0f); wrF32(b, 44, 1080.0f);               // tex_size
+    wrF32(b, 48, 1280.0f); wrF32(b, 52, 720.0f);                // max_renderSize
+    wrF32(b, 56, 0.0f); wrF32(b, 60, 0.0f);                     // fMotionVectorJitterCancellation
+    wrU32(b, 64, 1920); wrU32(b, 68, 1080); wrU32(b, 72, 0); wrU32(b, 76, 1280);
+    wrU32(b, 80, 720); wrF32(b, 84, 1.0f); wrF32(b, 88, 1.0f); wrU32(b, 92, 0);
+    wrF32(b, 96, 0.0f); wrF32(b, 100, 0.0f);                    // rcas_sharpness, pad
+    return b;
+}
+
+bool selectAdapter(IDXGIFactory4* f, ComPtr<IDXGIAdapter1>& out, std::string& name,
+                   const std::string& explicitNeedle = std::string()) {
+    std::string needle = toLower(explicitNeedle.empty() ? getEnvStr("FSR411_ADAPTER") : explicitNeedle);
     ComPtr<IDXGIAdapter1> tu, match, first;
     std::string nt, nm, nf;
     for (UINT i = 0;; ++i) {
@@ -428,12 +602,12 @@ PSNRInfo computeR11G11B10PSNR(const std::vector<uint8_t>& a, const std::vector<u
 struct Options {
     std::string dxbcA, dxbcB, t18A, t18B, postDir, u11Path, cbvPath;
     std::string t3Path, t9Path, t17Path, u1Path, u2Path, u6Path;
-    std::string jsonOut, dumpPrefix;
+    std::string jsonOut, dumpPrefix, adapter;
     UINT dAx = 60, dAy = 34, dAz = 1;
     UINT dBx = 60, dBy = 34, dBz = 1;
     bool hasB = false;
     int warmup = 10, iters = 20, pairs = 5;
-    bool stablePower = false, correctnessOnly = false;
+    bool stablePower = false, correctnessOnly = false, synthetic = false;
 };
 
 void parseDispatch(const std::string& s, UINT& x, UINT& y, UINT& z) {
@@ -468,6 +642,8 @@ Options parseArgs(int argc, char** argv) {
         else if (k == "--u6-before") o.u6Path = nextVal();
         else if (k == "--json-out") o.jsonOut = nextVal();
         else if (k == "--dump-prefix") o.dumpPrefix = nextVal();
+        else if (k == "--adapter") o.adapter = nextVal();
+        else if (k == "--synthetic") o.synthetic = true;
         else if (k == "--warmup") o.warmup = std::stoi(nextVal());
         else if (k == "--iters") o.iters = std::stoi(nextVal());
         else if (k == "--pairs") o.pairs = std::stoi(nextVal());
@@ -475,7 +651,9 @@ Options parseArgs(int argc, char** argv) {
         else if (k == "--correctness-only") o.correctnessOnly = true;
         else throw std::runtime_error("unknown option: " + k);
     }
-    if (o.dxbcA.empty() || o.postDir.empty() || o.u11Path.empty() || o.t18A.empty())
+    if (o.dxbcA.empty())
+        throw std::runtime_error("--dxbc-a is required");
+    if (!o.synthetic && (o.postDir.empty() || o.u11Path.empty() || o.t18A.empty()))
         throw std::runtime_error("--dxbc-a, --post-dir, --u11, --t18-a are required");
     if (o.warmup < 0 || o.iters < 1 || o.pairs < 1)
         throw std::runtime_error("invalid warmup/iters/pairs");
@@ -603,7 +781,7 @@ int main(int argc, char** argv) {
         checkHr(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
         ComPtr<IDXGIAdapter1> adapter;
         std::string adapterName;
-        if (!selectAdapter(factory.Get(), adapter, adapterName))
+        if (!selectAdapter(factory.Get(), adapter, adapterName, o.adapter))
             throw std::runtime_error("no hardware adapter found");
 
         Gpu g;
@@ -646,22 +824,42 @@ int main(int argc, char** argv) {
         }
 
         // ---- Load fixtures & create resources ----
-        g.t3 = g.createTex(DXGI_FORMAT_R11G11B10_FLOAT, kInW, kInH, readBytes(t3Path),
+        std::vector<uint8_t> bytesT3, bytesT9, bytesT17, bytesU1, bytesU2, bytesU6, bytesU11, bytesCbv;
+        if (o.synthetic) {
+            bytesT3 = synthColorR11G11B10(kInW, kInH);
+            bytesT9 = synthReprojRGBA16F(kOutW, kOutH);
+            bytesT17 = synthExposure2x1();
+            bytesU1.assign(static_cast<size_t>(kOutW) * kOutH * 8, 0);
+            bytesU2.assign(static_cast<size_t>(kOutW) * kOutH * 4, 0);
+            bytesU6.assign(static_cast<size_t>(kOutW) * kOutH * 4, 0);
+            bytesU11 = synthScratchPost();
+            bytesCbv = synthCbv(24576);
+        } else {
+            bytesT3 = readBytes(t3Path);
+            bytesT9 = readBytes(t9Path);
+            bytesT17 = readBytes(t17Path);
+            bytesU1 = readBytes(u1Path);
+            bytesU2 = readBytes(u2Path);
+            bytesU6 = readBytes(u6Path);
+            bytesU11 = readBytes(o.u11Path);
+            bytesCbv = readBytes(cbvPath);
+        }
+        g.t3 = g.createTex(DXGI_FORMAT_R11G11B10_FLOAT, kInW, kInH, bytesT3,
                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false);
-        g.t9 = g.createTex(DXGI_FORMAT_R16G16B16A16_FLOAT, kOutW, kOutH, readBytes(t9Path),
+        g.t9 = g.createTex(DXGI_FORMAT_R16G16B16A16_FLOAT, kOutW, kOutH, bytesT9,
                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false);
-        g.t17 = g.createTex(DXGI_FORMAT_R32_FLOAT, 2, 1, readBytes(t17Path),
+        g.t17 = g.createTex(DXGI_FORMAT_R32_FLOAT, 2, 1, bytesT17,
                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, false);
-        g.u1 = g.createTex(DXGI_FORMAT_R16G16B16A16_FLOAT, kOutW, kOutH, readBytes(u1Path),
+        g.u1 = g.createTex(DXGI_FORMAT_R16G16B16A16_FLOAT, kOutW, kOutH, bytesU1,
                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
-        g.u2 = g.createTex(DXGI_FORMAT_R11G11B10_FLOAT, kOutW, kOutH, readBytes(u2Path),
+        g.u2 = g.createTex(DXGI_FORMAT_R11G11B10_FLOAT, kOutW, kOutH, bytesU2,
                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
-        g.u6 = g.createTex(DXGI_FORMAT_R8G8B8A8_UNORM, kOutW, kOutH, readBytes(u6Path),
+        g.u6 = g.createTex(DXGI_FORMAT_R8G8B8A8_UNORM, kOutW, kOutH, bytesU6,
                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true);
 
         // u11 scratch (raw buffer, read-only in POST)
         {
-            auto bytes = readBytes(o.u11Path);
+            const auto& bytes = bytesU11;
             if (bytes.size() != kU11Size)
                 throw std::runtime_error("u11 size mismatch: " + std::to_string(bytes.size()));
             g.u11 = g.makeBuf(kU11Size, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST,
@@ -695,12 +893,18 @@ int main(int argc, char** argv) {
             g.submit();
             return res;
         };
-        const auto t18ABytes = readBytes(o.t18A);
+        std::vector<uint8_t> t18ABytes, t18BBytes;
+        if (o.synthetic) {
+            t18ABytes = o.t18A.empty() ? synthT18() : readBytes(o.t18A);
+            if (o.hasB) t18BBytes = o.t18B.empty() ? t18ABytes : readBytes(o.t18B);
+        } else {
+            t18ABytes = readBytes(o.t18A);
+            if (o.hasB) t18BBytes = readBytes(o.t18B.empty() ? o.t18A : o.t18B);
+        }
         if (t18ABytes.empty()) throw std::runtime_error("empty t18-a");
         g.t18A = makeRawSrvBuf(t18ABytes);
         uint64_t t18BSz = 0;
         if (o.hasB) {
-            const auto t18BBytes = readBytes(o.t18B.empty() ? o.t18A : o.t18B);
             t18BSz = std::max<uint64_t>(4, (t18BBytes.size() + 3) & ~size_t(3));
             if (o.t18B.empty()) {
                 g.t18B = g.t18A;
@@ -713,7 +917,7 @@ int main(int argc, char** argv) {
 
         // cbv1 upload (24,576 B)
         {
-            auto bytes = readBytes(cbvPath);
+            const auto& bytes = bytesCbv;
             if (bytes.size() != 24576)
                 throw std::runtime_error("cbv1.bin must be 24576 B, got " + std::to_string(bytes.size()));
             g.cbv = g.makeBuf(bytes.size(), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);

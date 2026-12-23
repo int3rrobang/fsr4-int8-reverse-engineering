@@ -1,0 +1,42 @@
+# Repository Guide (`AGENTS.md`)
+
+Clean-room HLSL reimplementation, D3D12 FFX provider host, and kernel
+autoresearch harness for AMD FSR 4.1.1 / 4.1.2 Full (28-pass) and
+FSR 4.1.2 Lite (10-pass) INT8 upscalers.
+
+## Repository Map
+
+- `provider/host/` — Single-source C++ FFX provider DLL (`amd_fidelityfx_upscaler_dx12.dll`), CPU smoke test (`ffx411_smoke`), and GPU end-to-end synthetic verifier (`ffx_oracle`).
+- `provider/shaders/reimpl411/`, `reimpl2160/`, `reimpl4320/`, `*_up/` — Pinned Full 4.1.1 / 4.1.2 kernels (`kernel_pins.json`).
+- `provider/shaders/reimpl412_lite/` — Hardware-agnostic DP4A 4.1.2 Lite kernels (canonical reference).
+- `provider/shaders/targets/<arch>/` — Architecture-specific Lite targets auto-discovered via `target.json`. Put per-GPU hardware notes and compiler quirks inside each target's `README.md`, not here.
+- `provider/scripts/` — Builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), GPU verification matrix (`verify_dll.py`), and static utilities.
+- `autoresearch/` — Hot-reload D3D12 pass-graph benchmark (`chain_bench/`), evaluator (`eval.py`), fixture generator (`prepare_fixtures.py`), `omp` hook scripts (`measure.sh`, `checks.sh`), candidate `tracks/`, and `results/results.jsonl`.
+- `analysis/` — Read-only PE/DXBC inspection utilities.
+- `docs/` — Evidence records, architecture notes, and lab notebook.
+- `legacy/` — Archived 4.0.2 TU117 tooling (do not mix new work here).
+
+## Core Invariants
+
+1. **Keep `reimpl412_lite/` hardware-agnostic.** Only promote optimizations that preserve standard `dot4add_i8packed` and the standard `t18` layout into `reimpl412_lite/`. Put architecture-specific rewrites (different `t18` layouts, non-DP4A math, vendor-specific scheduling) under `provider/shaders/targets/<arch>/` with a `target.json`.
+2. **Do not break Full 4.1.1 pins.** `build_411_dll.py` fails closed against `provider/shaders/kernel_pins.json`.
+3. **Exactness is the default bar for shipping.** Every kernel promoted into `provider/shaders/` must verify `0` mismatched bytes (`ffx_oracle` / `verify_dll.py`) and `badexp=0` (no NaN/Inf). Approximate experiments stay in `autoresearch/tracks/` unless explicitly opt-in.
+4. **Repo hygiene & licensing.** Never commit proprietary game captures, personal paths/usernames, or bulky compiled binaries (`*.dll`, `*.exe`, `*.pdb`, `*.dxbc`, `*.bin` outside explicitly tracked fixtures). Permissively licensed (MIT / CC0 / CC-BY) source code, scripts, and attributed assets are welcome; host large binary fixtures in Releases rather than git history.
+5. **Serialize live GPU runs.** Always acquire the cross-process lock (`autoresearch/.gpu.lock`, built into `eval.py` and `verify_dll.py`) before running GPU benchmarks or parallel subagents.
+
+## Essential Commands
+
+```powershell
+# List available Lite targets (builtin + provider/shaders/targets/*/target.json)
+python provider/scripts/build_412_lite_dll.py --list-targets
+
+# Build FSR 4.1.2 Lite DLL + CPU smoke test (auto-detects Visual Studio x64)
+python provider/scripts/build_412_lite_dll.py --target generic --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
+
+# Verify a built DLL on GPU across the 12-case matrix + per-pass timestamps
+python provider/scripts/verify_dll.py --dll <built.dll> [--ref <ref.dll>] [--adapter <substr>] [--json-out report.json]
+```
+
+## Skills
+
+- For kernel/pass-graph optimization loops, parallel GPU benchmarking, `omp /autoresearch` integration, and promoting a new GPU target, load [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md).

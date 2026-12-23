@@ -85,10 +85,11 @@ out of an official DLL that you supply.
 
 | Path | What it is |
 |---|---|
-| [`provider/host/`](provider/host/README.md) | FFX-compatible provider C++ host code, CMake build, and CPU smoke test |
-| [`provider/shaders/`](provider/shaders/reimpl411/README.md) | Clean-room HLSL kernels: 28-pass **4.1.1 / 4.1.2 Full** (`reimpl411/`, `reimpl2160/`, `reimpl4320/`, `*_up/`), parameterized 10-pass **4.1.2 Lite** (`reimpl412_lite/`), Vega/GCN5 target ([`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)), `vega_dot4_fix.hlsli`, and `kernel_pins.json` |
-| `provider/scripts/` | Bring-your-own-DLL builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), `extract_411_official.py`, and Vega DXIL auditor (`vega_dot4_dyn_dxil.py`) |
-| [`autoresearch/`](autoresearch/README.md) | v2 D3D12 HLSL & pass-graph optimization loop workspace (Vega 8 + cross-GPU) |
+| [`provider/host/`](provider/host/README.md) | FFX-compatible provider C++ host code, CMake build, CPU smoke test (`ffx411_smoke`), and synthetic GPU verifier (`ffx_oracle`) |
+| [`provider/shaders/`](provider/shaders/reimpl411/README.md) | Clean-room HLSL kernels: 28-pass **4.1.1 / 4.1.2 Full** (`reimpl411/`, `reimpl2160/`, `reimpl4320/`, `*_up/`), parameterized 10-pass **4.1.2 Lite** (`reimpl412_lite/`), plugin GPU targets ([`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)), `vega_dot4_fix.hlsli`, and `kernel_pins.json` |
+| `provider/scripts/` | Bring-your-own-DLL builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), GPU verification matrix (`verify_dll.py`), `extract_411_official.py`, and Vega DXIL auditor (`vega_dot4_dyn_dxil.py`) |
+| [`autoresearch/`](autoresearch/README.md) | v2 D3D12 HLSL & pass-graph optimization loop (`chain_bench`, `eval.py`, `prepare_fixtures.py`, `omp /autoresearch` hooks) |
+| [`.agents/skills/`](.agents/skills/fsr4-autoresearch/SKILL.md) | Cross-agent skill (`fsr4-autoresearch`) + top-level [`AGENTS.md`](AGENTS.md) for autonomous GPU kernel optimization |
 | [`legacy/flywheel_tu117/`](legacy/flywheel_tu117/README.md) | Archived 4.0.2 TU117 multi-backend flywheel (HLSL/CUDA/Triton contracts, evaluator, blind-challenge exporter) |
 | [`legacy/harness_d3d12/`](legacy/harness_d3d12/README.md) | Archived `fsr4bench` single-pass D3D12 harness + fuzz/corpus workloads |
 | [`legacy/tools_402/`](legacy/tools_402/README.md) | Archived PowerShell helpers for building the 4.0.2 INT8 provider from an SDK checkout, probing D3D12, and capturing game runs |
@@ -97,10 +98,10 @@ out of an official DLL that you supply.
 
 ## Quick start
 
-You need Windows 10/11, Visual Studio with MSVC v143 or newer, CMake, and
-`dxc` on `PATH`. Use DXC 1.9.2602.17 if you want the provider build: it
-refuses kernels compiled to different bytes. Run all commands from the repo
-root.
+You need Windows 10/11, Visual Studio (2019 / 2022 / 2026 Build Tools with MSVC v142+), CMake, and
+`dxc` on `PATH` (use DXC 1.9.2602.17 for the pinned Full 4.1.1 build). For `--ffx-sdk-root`, clone AMD's MIT-licensed
+[FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) checkout that includes
+`Kits/FidelityFX/api/include` and `Kits/FidelityFX/upscalers/fsr4/`. Run all commands from the repo root.
 
 **Compile one reimplemented kernel** (needs nothing proprietary):
 
@@ -133,12 +134,18 @@ python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <official 
 
 # AMD Vega / RDNA1 drop-in fallback (keeps original 27 KB t18 layout):
 python provider/scripts/build_412_lite_dll.py --target vega-fix --dll <official 4.1.2 lite dll> --ffx-sdk-root <SDK checkout> --smoke
+# List all available builtin + plugin GPU targets:
+python provider/scripts/build_412_lite_dll.py --list-targets
+
+# Verify a built DLL on GPU across the 12-case matrix + per-pass timestamps:
+python provider/scripts/verify_dll.py --dll provider/host/build_lite_vega_opt/Release/amd_fidelityfx_upscaler_dx12.dll --json-out gpu_report.json
 ```
 
 The script takes the weights from your DLL (hash-checked; it refuses to
-continue on a mismatch), compiles our kernels, and links the DLL. `--smoke`
-then runs a CPU-only test of its exports. The output stays on your machine.
-Details: [`provider/host/README.md`](provider/host/README.md).
+continue on a mismatch), compiles our kernels, and links the DLL (auto-detecting
+Visual Studio x64, or pass `--generator`). `--smoke` runs a CPU-only test of its
+exports, and `verify_dll.py` runs the 12-case GPU verification matrix via
+`ffx_oracle.exe`. Details: [`provider/host/README.md`](provider/host/README.md).
 
 **Inspect a provider DLL** (read-only; it never loads or runs the DLL):
 
@@ -155,28 +162,27 @@ cmake --build legacy/harness_d3d12/build --config Release
 python legacy/harness_d3d12/workloads/correctness_fuzz.py --stock <your stock.dxbc> --candidate <your candidate.dxbc> --trials 200
 ```
 
-## What is not here
+## What is not in git
 
-The rule is that **code structure is open and data is closed**:
+To keep git history lean and provenance clean:
 
-- No AMD binaries: no provider DLLs, no extracted shader containers, no weight
-  files.
-- No game data: no captures, PIX files, or buffers.
-- No built DLLs.
+- No bulky compiled binaries (`*.dll`, `*.exe`, `*.pdb`, `*.dxbc`).
+- No proprietary game captures or personal paths.
+- Permissively licensed (MIT / CC0 / CC-BY) source code, scripts, and attributed
+  reference fixtures are welcome (with large binary fixtures hosted in Releases
+  rather than git).
 
-There is one principled exception. Constants that AMD itself distributed under
-the MIT license (the 4.0.2 SDK tree and the 4.1.1 signed provider) may appear
-inside our reimplemented kernels, with AMD's notice attached.
-[`NOTICE.md`](NOTICE.md) records the provenance.
+Constants that AMD distributed under the MIT license (the FidelityFX SDK tree
+and the 4.1.1 signed provider) may appear inside our reimplemented kernels, with
+AMD's notice attached. [`NOTICE.md`](NOTICE.md) records the provenance.
 
 ## Contributing
 
-PRs adding AMD DLLs, game captures, built binaries, personal paths, or
-constants derived from the community 4.0.2b/c builds will be refused. Kernel
-contributions must trace every constant to MIT-distributed AMD files and carry
-the header described in
-[`provider/shaders/reimpl411/README.md`](provider/shaders/reimpl411/README.md).
-Discussion of measured facts (hashes, timings, dispatch geometry) is welcome.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for both contribution tracks:
+submitting GPU verification/timing reports via `verify_dll.py`, or contributing
+new per-GPU shader targets under `provider/shaders/targets/<arch>/`.
+For autonomous optimization workflows, see [`AGENTS.md`](AGENTS.md) and
+[`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md).
 
 ## License
 

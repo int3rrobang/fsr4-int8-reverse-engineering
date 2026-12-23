@@ -1,0 +1,21 @@
+{
+  "schema": "fsr4_lite_target_v1",
+  "name": "vega-opt",
+  "aliases": ["vega_gfx9"],
+  "description": "AMD Vega / GCN5 (gfx902, gfx900, gfx90c) 100% bit-exact FP32-matmul target with zero dot4AddPacked calls (~2x speedup).",
+  "gpus": ["AMD Radeon Vega 8 (gfx902)", "AMD Radeon RX Vega 56/64 (gfx900)", "AMD Radeon Vega 7/8 Renoir/Cezanne (gfx90c)"],
+  "t18_layout": "vega_fp32",
+  "cmake_defines": {
+    "FSR411_VEGA_OPT": "ON"
+  },
+  "default_build_dir": "build_lite_vega_opt",
+  "overrides": {
+    "FFX_FSR4_PASS_0": "pre_rev_411_vega.hlsl",
+    "FFX_FSR4_PASS_2": "lite_pass1_vega.hlsl",
+    "FFX_FSR4_PASS_4": "lite_pass2_vega.hlsl",
+    "FFX_FSR4_PASS_6": "lite_pass3_vega.hlsl",
+    "FFX_FSR4_PASS_26": "lite_postpass_vega.hlsl"
+  },
+  "pre_supports_all_scales": true,
+  "has_dot4": false
+}

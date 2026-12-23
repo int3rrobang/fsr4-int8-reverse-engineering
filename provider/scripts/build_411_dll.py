@@ -400,6 +400,8 @@ def main():
     ap.add_argument("--dll", required=True, help="your official amd_fidelityfx_upscaler_dx12.dll")
     ap.add_argument("--ffx-sdk-root", default=None, help="FidelityFX-SDK checkout (or $FFX_SDK_ROOT); required for RCAS")
     ap.add_argument("--dxc", default=None, help="dxc path (default: PATH lookup)")
+    ap.add_argument("--cmake", default=None, help="cmake path (default: PATH lookup)")
+    ap.add_argument("--generator", default=None, help="optional CMake generator (default: auto-detect Visual Studio x64)")
     ap.add_argument("--build-dir", default=str(PROVIDER_DIR / "build"))
     ap.add_argument("--gen-dir", default=None, help="codegen output (default: <build>/gen)")
     ap.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
@@ -869,14 +871,15 @@ def main():
 
     # 4. CMake build.
     print("== step 4/4: CMake build ==")
-    # Force the Visual Studio generator: the FFX provider must link the
-    # MSVC runtime (a MinGW/GCC default would smuggle in libgcc/libstdc++
-    # dependencies no game machine provides, and mishandles the .def).
-    cfg = ["cmake", "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir),
-           "-G", "Visual Studio 18 2026", "-A", "x64",
+    # Auto-detect the installed Visual Studio generator on Windows (-A x64),
+    # or honor --generator when provided.
+    cmake_exe = args.cmake or shutil.which("cmake") or "cmake"
+    gen_args = ["-G", args.generator, *(["-A", "x64"] if "Visual Studio" in args.generator else [])] if args.generator else ["-A", "x64"]
+    cfg = [cmake_exe, "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir),
+           *gen_args,
            f"-DFSR411_GEN_DIR={gen}", f"-DFFX_SDK_ROOT={ffx_sdk}"]
     run(cfg)
-    run(["cmake", "--build", str(build_dir), "--config", "Release",
+    run([cmake_exe, "--build", str(build_dir), "--config", "Release",
          "--parallel", "4"])
     cands = sorted(build_dir.rglob("*fidelityfx_upscaler_dx12.dll"))
     if not cands:
