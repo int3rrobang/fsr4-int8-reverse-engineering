@@ -4,6 +4,20 @@
 // All weights and biases are read dynamically from InitializerBuffer (t18); zero embedded weights.
 
 #include "../vega_dot4_fix.hlsli"
+#ifndef LITE_K
+#define LITE_K 1
+#endif
+#ifndef LITE_UP
+#define LITE_UP 0
+#endif
+#define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
+#define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
+#define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
+#define LITE_HALF_16 (LITE_STRIDE_16H * (270u * LITE_K + 2u))
+#define LITE_OFF_S1 (LITE_STRIDE_16 * (540u * LITE_K + 2u))
+#define LITE_OFF_S2 (2u * LITE_OFF_S1)
+#define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
+
 
 cbuffer CsTensorSizes : register(b0)
 {
@@ -32,7 +46,7 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
     FSR4_VEGA_ZERO_INIT(gid);
     uint x = dtid.x;
     uint y = dtid.y;
-    if (x >= 480u || y >= 270u)
+    if (x >= 480u * LITE_K || y >= 270u * LITE_K)
         return;
 
     // ---- Stage 1: partial 3x3 on ch 0..15 from u11[0], weights t18[13952..16255], bias t18[16256..16319], rq >> 8 ----
@@ -52,7 +66,7 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
         [unroll] for (uint kx = 0; kx < 3; kx++)
         {
             uint tap = ky * 3u + kx;
-            uint addr = (y + ky) * 7712u + (x + kx) * 16u;
+            uint addr = (y + ky) * LITE_STRIDE_16H + (x + kx) * 16u;
             uint4 d = ScratchBuffer.Load4(addr);
             if (ky == 1u && kx == 1u)
                 center_lo = d;
@@ -84,8 +98,8 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
     }
 
     // Passthrough ch 16..31 from u11[2097664]
-    uint center_off = (y + 1u) * 7712u + (x + 1u) * 16u;
-    uint4 center_hi = ScratchBuffer.Load4(2097664u + center_off);
+    uint center_off = (y + 1u) * LITE_STRIDE_16H + (x + 1u) * 16u;
+    uint4 center_hi = ScratchBuffer.Load4(LITE_HALF_16 + center_off);
     feat[4] = center_hi.x;
     feat[5] = center_hi.y;
     feat[6] = center_hi.z;
@@ -183,8 +197,8 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
         {
             uint ox = (x << 1) + ux;
             uint oy = (y << 1) + uy;
-            uint plane_off = (oy + 1u) * 15392u + (ox + 1u) * 16u;
-            uint4 skip_d = ScratchBuffer.Load4(8342464u + plane_off);
+            uint plane_off = (oy + 1u) * LITE_STRIDE_16 + (ox + 1u) * 16u;
+            uint4 skip_d = ScratchBuffer.Load4(LITE_OFF_S1 + plane_off);
             uint skip_arr[4] = { skip_d.x, skip_d.y, skip_d.z, skip_d.w };
 
             uint w_sub_base = 20864u + uy * 1024u + ux * 512u;
@@ -218,7 +232,7 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
                 );
                 out_w[g] = (uint)pack_clamp_s8(q);
             }
-            ScratchBuffer.Store4(16684928u + plane_off, uint4(out_w[0], out_w[1], out_w[2], out_w[3]));
+            ScratchBuffer.Store4(LITE_OFF_S2 + plane_off, uint4(out_w[0], out_w[1], out_w[2], out_w[3]));
         }
     }
 }

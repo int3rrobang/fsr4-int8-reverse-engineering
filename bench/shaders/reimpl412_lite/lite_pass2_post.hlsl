@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Clean-room FSR 4.1.2 Lite 1080p pass2_post epilogue (zero-pads u11[0] & u11[2097664], 480x270, stride 7712).
 
+#ifndef LITE_K
+#define LITE_K 1
+#endif
+#ifndef LITE_UP
+#define LITE_UP 0
+#endif
+#define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
+#define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
+#define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
+#define LITE_HALF_16 (LITE_STRIDE_16H * (270u * LITE_K + 2u))
+#define LITE_OFF_S1 (LITE_STRIDE_16 * (540u * LITE_K + 2u))
+#define LITE_OFF_S2 (2u * LITE_OFF_S1)
+#define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
+
 cbuffer CsTensorSizes : register(b0)
 {
     uint4 tensorSizes[17];
@@ -13,8 +27,8 @@ void fsr4_model_v07_fp8_no_scale_pass2_post(uint3 dtid : SV_DispatchThreadID)
     uint tid = dtid.x;
     uint x = tensorSizes[4].x;
     uint y = tensorSizes[4].y;
-    uint a = 481u - x;
-    uint b = 271u - y;
+    uint a = (480u * LITE_K + 1u) - x;
+    uint b = (270u * LITE_K + 1u) - y;
     uint c = min(a, 5u);
     uint d = min(b, 1u);
     uint e = x + 1u;
@@ -34,7 +48,7 @@ void fsr4_model_v07_fp8_no_scale_pass2_post(uint3 dtid : SV_DispatchThreadID)
     int r = int(idx) % int(div);
     uint ox2 = uint(r) + ox;
     uint oy2 = uint(q) + oy;
-    uint base = 7712u * oy2 + (ox2 << 4);
+    uint base = LITE_STRIDE_16H * oy2 + (ox2 << 4);
     ScratchBuffer.Store4(base, uint4(0, 0, 0, 0));
-    ScratchBuffer.Store4(base + 2097664u, uint4(0, 0, 0, 0));
+    ScratchBuffer.Store4(base + LITE_HALF_16, uint4(0, 0, 0, 0));
 }

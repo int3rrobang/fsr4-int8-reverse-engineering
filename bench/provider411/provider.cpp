@@ -72,6 +72,36 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
     // re-latches per dispatch from the actual output texture.
     drsOutW_ = cfg_.maxUpscaleW;
     drsOutH_ = cfg_.maxUpscaleH;
+#if FSR411_LITE_1080
+    if (cfg_.maxUpscaleW <= kMaxUpscale1080W && cfg_.maxUpscaleH <= kMaxUpscale1080H) {
+        imgClass_ = ImgClass::C1080;
+        scratchSize_ = kScratchSize;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up
+                                           : ::fsr411_pass_table;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up
+                                           : ::fsr411_pass_count;
+    } else if (cfg_.maxUpscaleW <= kMaxUpscale2160W && cfg_.maxUpscaleH <= kMaxUpscale2160H) {
+        imgClass_ = ImgClass::C2160;
+        scratchSize_ = kScratchSize2160;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_2160
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up_2160
+                                           : ::fsr411_pass_table_2160;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs_2160
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up_2160
+                                           : ::fsr411_pass_count_2160;
+    } else if (cfg_.maxUpscaleW <= kMaxUpscale4320W && cfg_.maxUpscaleH <= kMaxUpscale4320H) {
+        imgClass_ = ImgClass::C4320;
+        scratchSize_ = kScratchSize4320;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_4320
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up_4320
+                                           : ::fsr411_pass_table_4320;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs_4320
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up_4320
+                                           : ::fsr411_pass_count_4320;
+    }
+#else
     if (cfg_.maxUpscaleW <= kMaxUpscale1080W && cfg_.maxUpscaleH <= kMaxUpscale1080H) {
         imgClass_ = ImgClass::C1080;
         scratchSize_ = kScratchSize;
@@ -90,7 +120,6 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
         activeTable_ = ::fsr411_pass_table;
         activeCount_ = ::fsr411_pass_count;
 #endif
-#if !FSR411_LITE_1080
     } else if (cfg_.maxUpscaleW <= kMaxUpscale2160W && cfg_.maxUpscaleH <= kMaxUpscale2160H) {
         imgClass_ = ImgClass::C2160;
         scratchSize_ = kScratchSize2160;
@@ -123,13 +152,13 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
         activeTable_ = ::fsr411_pass_table_4320;
         activeCount_ = ::fsr411_pass_count_4320;
 #endif
-#endif
     } else {
         std::ostringstream oss;
         oss << "upscale class " << cfg_.maxUpscaleW << "x" << cfg_.maxUpscaleH
             << " refused (fail-closed)";
         FSR411_THROW(err, oss.str());
     }
+#endif
 #if !FSR411_WITH_DRS
     if (isDrs_) FSR411_THROW(err, "DRS not available in this build (DRS payloads not staged; fail-closed)");
 #endif
@@ -505,6 +534,14 @@ int Provider::FindPassIndex(const char* pix_pass) const {
 // Class completeness gates: 2160/4320 dispatch only with the full proven set
 // (PRE + 12 neurals + 13 epis + POST). Anything less refuses (fail-closed).
 bool Provider::CheckClassComplete(std::string* err) const {
+#if FSR411_LITE_1080
+    if (activeCount_ != kPassCountLite) {
+        std::ostringstream oss;
+        oss << "fail-closed: Lite class incomplete (" << activeCount_
+            << "/" << kPassCountLite << ") - refusing dispatch";
+        FSR411_THROW(err, oss.str());
+    }
+#else
     if (imgClass_ == ImgClass::C2160 && activeCount_ != kPassCount2160Full) {
         std::ostringstream oss;
         oss << "fail-closed: 2160 class incomplete (" << activeCount_ << "/"
@@ -517,6 +554,7 @@ bool Provider::CheckClassComplete(std::string* err) const {
             << kPassCount4320Full << " proven) - refusing dispatch";
         FSR411_THROW(err, oss.str());
     }
+#endif
     return true;
 }
 

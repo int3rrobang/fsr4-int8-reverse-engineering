@@ -4,6 +4,19 @@
 // All weights and biases are read dynamically from InitializerBuffer (t18); zero embedded weights.
 
 #include "../vega_dot4_fix.hlsli"
+#ifndef LITE_K
+#define LITE_K 1
+#endif
+#ifndef LITE_UP
+#define LITE_UP 0
+#endif
+#define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
+#define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
+#define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
+#define LITE_HALF_16 (LITE_STRIDE_16H * (270u * LITE_K + 2u))
+#define LITE_OFF_S1 (LITE_STRIDE_16 * (540u * LITE_K + 2u))
+#define LITE_OFF_S2 (2u * LITE_OFF_S1)
+#define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
 #include "../reimpl411/ffx_fsr4_gpu_colorspace_common.h"
 
 cbuffer MLSR_Optimized_Constants : register(b1)
@@ -111,7 +124,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
             int lx = ix - 1 + (int)kx, ly = iy - 1 + (int)ky;
             if (lx < 0 || ly < 0 || lx >= w2 || ly >= h2)
                 continue;
-            uint addr = 16684928u + (uint)((iy + (int)ky) * 15392 + (ix + (int)kx) * 16);
+            uint addr = LITE_OFF_S2 + (uint)((iy + (int)ky) * int(LITE_STRIDE_16) + (ix + (int)kx) * 16);
             uint4 d = ScratchBuffer.Load4(addr);
             uint tap_base = 23040u + (ky * 3u + kx) * 256u;
             [unroll] for (uint ff = 0; ff < 16; ff++)
@@ -131,10 +144,10 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
     [unroll] for (uint f2 = 0; f2 < 4; f2++)
     {
         int4 q = int4(
-            rq_even_s(acc[f2 * 4 + 0], 8u),
-            rq_even_s(acc[f2 * 4 + 1], 8u),
-            rq_even_s(acc[f2 * 4 + 2], 8u),
-            rq_even_s(acc[f2 * 4 + 3], 8u)
+            rq_even_s(acc[f2 * 4 + 0], LITE_UP ? 7u : 8u),
+            rq_even_s(acc[f2 * 4 + 1], LITE_UP ? 7u : 8u),
+            rq_even_s(acc[f2 * 4 + 2], LITE_UP ? 7u : 8u),
+            rq_even_s(acc[f2 * 4 + 3], LITE_UP ? 7u : 8u)
         );
         conv_result[f2] = (uint)pack_clamp_s8(q);
     }
@@ -166,7 +179,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
 
     // ---- PW2 (32ch -> 16ch) + integer residual, weights t18[26112..26623], bias t18[26624..26687] ----
     // Residual from u11[16684928 + (iy+1)*15392 + (ix+1)*16]: rq_even((s8_res << 5) + acc, 6)
-    uint4 rd = ScratchBuffer.Load4(16684928u + (uint)((iy + 1) * 15392 + (ix + 1) * 16));
+    uint4 rd = ScratchBuffer.Load4(LITE_OFF_S2 + (uint)((iy + 1) * int(LITE_STRIDE_16) + (ix + 1) * 16));
     uint rd_arr[4] = { rd.x, rd.y, rd.z, rd.w };
     uint packedVss[4];
     [unroll] for (uint g = 0; g < 4; g++)
@@ -190,12 +203,18 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
             c[oc] = a;
         }
         int4 r4 = unpack_s8s32(rd_arr[g]);
+        #if LITE_UP
+        float4 a = float4((float)c[0], (float)c[1], (float)c[2], (float)c[3]) * 9.765625e-04f;
+        float4 b4 = float4(unpack_s8s32(rd_arr[g])) * 6.25e-02f;
+        int4 q = int4(round((b4 + a) * 8.0f));
+#else
         int4 q = int4(
             rq_even_s((r4.x << 5) + c[0], 6u),
             rq_even_s((r4.y << 5) + c[1], 6u),
             rq_even_s((r4.z << 5) + c[2], 6u),
             rq_even_s((r4.w << 5) + c[3], 6u)
         );
+#endif
         packedVss[g] = (uint)pack_clamp_s8(q);
     }
 
@@ -220,6 +239,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
     int2 lr_i0 = (int2)round(lr_f0);
     int2 lr_max = int2((int)width_lr - 1, (int)height_lr - 1);
 
+#if !LITE_UP
     float3 tile[4][4];
     [unroll] for (uint tx = 0; tx < 4; tx++)
     {
@@ -230,6 +250,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
             tile[tx][ty] = ApplyMuLawLite(r_input_color[int2(cx, cy)], exposure);
         }
     }
+#endif
 
     // ---- CT2D 2x2 + epilogue per output px (scale = 1/1024 = 9.765625e-04f) ----
     [unroll] for (uint pk = 0; pk < 4; pk++)
@@ -287,9 +308,15 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
                 float t = xd * (xd * sfx2 + yd * cc) + (yd * yd) * sfy2;
                 float g = exp((-0.5f / (0.47f * 0.47f)) * t);
                 tw += g;
+#if LITE_UP
+                int2 cp = clamp(p, int2(0, 0), lr_max);
+                float3 color = ApplyMuLawLite(r_input_color[cp], exposure);
+                up += color * g;
+#else
                 uint tx = (uint)clamp(base_d.x + (int)dx, 0, 3);
                 uint ty = (uint)clamp(base_d.y + (int)dy, 0, 3);
                 up += tile[tx][ty] * g;
+#endif
             }
         }
         up /= tw;

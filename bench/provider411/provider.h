@@ -43,19 +43,16 @@ struct fsr411_pass_entry;  // defined in pass_table.h (provider.cpp TU)
 
 namespace fsr411 {
 
-// Measured scratch/initializer geometry per upscale class. 1080 class is the
-// Quality 960x540 transaction; 2160 class is the Quality 2560x1440 -> 3840x2160
-// transaction (scratch planes at 0 / 33,273,664, doubled working strides);
-// 4320 class is the Quality 5120x2880 -> 7680x4320 transaction (scratch
-// 332,352,256 B, quadrupled working strides).
+// Scratch/initializer geometry per upscale class.
 #if FSR411_LITE_1080
-// 4.1.2 Lite 1080p uses scratch planes at 0, 8,342,464, and 16,684,928 (+ 8,342,464 = 25,027,392 B).
 constexpr uint64_t kScratchSize = 25027392ull;
+constexpr uint64_t kScratchSize2160 = 99820992ull;
+constexpr uint64_t kScratchSize4320 = 398707392ull;
 #else
 constexpr uint64_t kScratchSize = 20880256ull;
-#endif
 constexpr uint64_t kScratchSize2160 = 83232256ull;
 constexpr uint64_t kScratchSize4320 = 332352256ull;
+#endif
 constexpr uint64_t kInitializerSize = 131072ull;   // t18 (class-invariant weights)
 constexpr uint64_t kTensorCbSize = 512ull;         // 272 B live (17 x uint4)
 constexpr uint32_t kHeapDescriptors = 31;          // 12 UAV (u0..u11) + 19 SRV (t0..t18)
@@ -77,6 +74,7 @@ constexpr uint32_t kUltraPerformance2160W = 2560, kUltraPerformance2160H = 1440;
 constexpr uint32_t kUltraPerformance4kW = 3840, kUltraPerformance4kH = 2160;
 constexpr uint32_t kMaxUpscale2160W = 3840, kMaxUpscale2160H = 2160;
 constexpr uint32_t kMaxUpscale4320W = 7680, kMaxUpscale4320H = 4320;
+constexpr int kPassCountLite = 10;      // AE + PRE + numeric middle passes 1..7 + POST
 constexpr int kPassCount2160Full = 27;  // PRE + 12 neurals + 13 epis + POST
 constexpr int kPassCount4320Full = 27;  // PRE + 12 neurals + 13 epis + POST
 

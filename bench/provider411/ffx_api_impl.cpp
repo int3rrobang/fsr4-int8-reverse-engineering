@@ -39,6 +39,16 @@
 
 namespace {
 
+#if FSR411_LITE_1080
+#define FSR411_SCRATCH_1080 25027392ull
+#define FSR411_SCRATCH_2160 99820992ull
+#define FSR411_SCRATCH_4320 398707392ull
+#else
+#define FSR411_SCRATCH_1080 20880256ull
+#define FSR411_SCRATCH_2160 83232256ull
+#define FSR411_SCRATCH_4320 332352256ull
+#endif
+
 using Microsoft::WRL::ComPtr;
 
 #include "cbv_blobs.inc"
@@ -370,16 +380,16 @@ static ffxReturnCode_t QueryImpl(ffxContext* context, ffxQueryDescHeader* header
                 auto* qc = InnerOf(context);
                 if (qc->maxUpscaleW > 3840 || qc->maxUpscaleH > 2160)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        332352256ull + 131072ull + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_4320 + 131072ull + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
                 else if (qc->maxUpscaleW > 1920 || qc->maxUpscaleH > 1080)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        83232256ull + 131072ull + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_2160 + 131072ull + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
                 else
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        20880256ull + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             } else {
                 desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                    20880256ull + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                    FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             }
             desc->gpuMemoryUsageUpscaler->aliasableUsageInBytes = 0;
             return FFX_API_RETURN_OK;
@@ -391,16 +401,16 @@ static ffxReturnCode_t QueryImpl(ffxContext* context, ffxQueryDescHeader* header
                 auto* qc = InnerOf(context);
                 if (qc->maxUpscaleW > 3840 || qc->maxUpscaleH > 2160)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        332352256ull + 131072ull + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_4320 + 131072ull + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
                 else if (qc->maxUpscaleW > 1920 || qc->maxUpscaleH > 1080)
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        83232256ull + 131072ull + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_2160 + 131072ull + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
                 else
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                        20880256ull + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                        FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             } else {
                 desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                    20880256ull + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                    FSR411_SCRATCH_1080 + 131072ull + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             }
             desc->gpuMemoryUsageUpscaler->aliasableUsageInBytes = 0;
             return FFX_API_RETURN_OK;

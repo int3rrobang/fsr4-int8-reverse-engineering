@@ -47,9 +47,9 @@ target_include_directories(fsr411_ffx PRIVATE
     ${FFX_INTERNAL_INCLUDE}
 )
 target_link_libraries(fsr411_ffx PRIVATE d3d12 dxgi)
-option(FSR411_LITE_1080 "Build FSR 4.1.2 Lite 1080p lane" OFF)
+option(FSR411_LITE_1080 "Build FSR 4.1.2 Lite lanes" OFF)
 if(FSR411_LITE_1080)
-    target_compile_definitions(fsr411_ffx PRIVATE FSR411_LITE_1080=1 FSR411_WITH_UP=0 FSR411_WITH_DRS=0 FSR411_WITH_COLOR_VARIANTS=1)
+    target_compile_definitions(fsr411_ffx PRIVATE FSR411_LITE_1080=1 FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)
 else()
     target_compile_definitions(fsr411_ffx PRIVATE FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)
 endif()

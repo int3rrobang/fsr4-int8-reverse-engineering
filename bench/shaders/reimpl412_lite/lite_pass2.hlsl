@@ -4,6 +4,20 @@
 // All weights and biases are read dynamically from InitializerBuffer (t18); zero embedded weights.
 
 #include "../vega_dot4_fix.hlsli"
+#ifndef LITE_K
+#define LITE_K 1
+#endif
+#ifndef LITE_UP
+#define LITE_UP 0
+#endif
+#define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
+#define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
+#define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
+#define LITE_HALF_16 (LITE_STRIDE_16H * (270u * LITE_K + 2u))
+#define LITE_OFF_S1 (LITE_STRIDE_16 * (540u * LITE_K + 2u))
+#define LITE_OFF_S2 (2u * LITE_OFF_S1)
+#define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
+
 
 cbuffer CsTensorSizes : register(b0)
 {
@@ -34,7 +48,7 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
     uint y = dtid.y;
     uint sx = tensorSizes[4].x;
     uint sy = tensorSizes[4].y;
-    if (x >= 480u || y >= 270u || x >= sx || y >= sy)
+    if (x >= 480u * LITE_K || y >= 270u * LITE_K || x >= sx || y >= sy)
         return;
 
     // ---- Stage 1: partial 3x3 on ch 0..15 from u11[16684928], weights t18[7040..9343], bias t18[9344..9407], rq >> 8 ----
@@ -54,7 +68,7 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
         [unroll] for (uint kx = 0; kx < 3; kx++)
         {
             uint tap = ky * 3u + kx;
-            uint addr = 16684928u + (y + ky) * 7712u + (x + kx) * 16u;
+            uint addr = LITE_OFF_S2 + (y + ky) * LITE_STRIDE_16H + (x + kx) * 16u;
             uint4 d = ScratchBuffer.Load4(addr);
             if (ky == 1u && kx == 1u)
                 center_lo = d;
@@ -86,8 +100,8 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
     }
 
     // Passthrough ch 16..31 from u11[16684928 + 2097664]
-    uint center_off = (y + 1u) * 7712u + (x + 1u) * 16u;
-    uint4 center_hi = ScratchBuffer.Load4(16684928u + 2097664u + center_off);
+    uint center_off = (y + 1u) * LITE_STRIDE_16H + (x + 1u) * 16u;
+    uint4 center_hi = ScratchBuffer.Load4(LITE_OFF_S3 + center_off);
     feat[4] = center_hi.x;
     feat[5] = center_hi.y;
     feat[6] = center_hi.z;
@@ -167,5 +181,5 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
     }
 
     ScratchBuffer.Store4(center_off, uint4(out_lo[0], out_lo[1], out_lo[2], out_lo[3]));
-    ScratchBuffer.Store4(2097664u + center_off, uint4(out_hi[0], out_hi[1], out_hi[2], out_hi[3]));
+    ScratchBuffer.Store4(LITE_HALF_16 + center_off, uint4(out_hi[0], out_hi[1], out_hi[2], out_hi[3]));
 }

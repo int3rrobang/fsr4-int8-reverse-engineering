@@ -4,6 +4,20 @@
 // Vega-safe dot4 support via vega_dot4_fix.hlsli (FSR4_VEGA_DOT4_DYN / FSR4_VEGA_FP16_DOT4).
 
 #include "../vega_dot4_fix.hlsli"
+#ifndef LITE_K
+#define LITE_K 1
+#endif
+#ifndef LITE_UP
+#define LITE_UP 0
+#endif
+#define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
+#define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
+#define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
+#define LITE_HALF_16 (LITE_STRIDE_16H * (270u * LITE_K + 2u))
+#define LITE_OFF_S1 (LITE_STRIDE_16 * (540u * LITE_K + 2u))
+#define LITE_OFF_S2 (2u * LITE_OFF_S1)
+#define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
+
 
 ByteAddressBuffer InitializerBuffer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);
@@ -54,10 +68,10 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
         {
             int lx = ix - 1 + (int)kx;
             int ly = iy - 1 + (int)ky;
-            if (lx < 0 || ly < 0 || lx >= 960 || ly >= 540)
+            if (lx < 0 || ly < 0 || lx >= int(960u * LITE_K) || ly >= int(540u * LITE_K))
                 continue;
 
-            uint in_addr = (uint)((iy + (int)ky) * 15392 + (ix + (int)kx) * 16);
+            uint in_addr = (uint)((iy + (int)ky) * int(LITE_STRIDE_16) + (ix + (int)kx) * 16);
             uint4 d = ScratchBuffer.Load4(in_addr);
             uint tap_base = 1152u + (ky * 3u + kx) * 256u;
 
@@ -129,7 +143,7 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
 
     // ---- Stage 3: PW2 (32ch -> 16ch) + residual, weights t18[4224..4735], bias t18[4736..4799] ----
     // Residual: rq_even((s8_res << 5) + acc, 6)
-    uint center_addr = (uint)((iy + 1) * 15392 + (ix + 1) * 16);
+    uint center_addr = (uint)((iy + 1) * int(LITE_STRIDE_16) + (ix + 1) * 16);
     uint4 res_d = ScratchBuffer.Load4(center_addr);
     uint res_w[4] = { res_d.x, res_d.y, res_d.z, res_d.w };
 
@@ -174,15 +188,15 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
     GroupMemoryBarrierWithGroupSync();
 
     // Write full-res skip to u11[8342464 + (y+1)*15392 + (x+1)*16]
-    if (x < 960u && y < 540u)
+    if (x < 960u * LITE_K && y < 540u * LITE_K)
     {
-        ScratchBuffer.Store4(8342464u + center_addr, uint4(pw2_out[0], pw2_out[1], pw2_out[2], pw2_out[3]));
+        ScratchBuffer.Store4(LITE_OFF_S1 + center_addr, uint4(pw2_out[0], pw2_out[1], pw2_out[2], pw2_out[3]));
     }
 
     // ---- Stage 4: 2x2 downsample (960x540x16 -> 480x270x32) ----
     uint dx = x >> 1;
     uint dy = y >> 1;
-    if (dx < 480u && dy < 270u)
+    if (dx < 480u * LITE_K && dy < 270u * LITE_K)
     {
         uint quad_lane = (sub_y << 1) + sub_x; // 0..3
         uint ch_base   = quad_lane << 3;       // 0, 8, 16, 24
@@ -238,8 +252,8 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
         uint p0 = (uint)pack_clamp_s8(q0);
         uint p1 = (uint)pack_clamp_s8(q1);
 
-        uint plane = (quad_lane >> 1) * 2097664u;
-        uint out_addr = 16684928u + plane + (dy + 1u) * 7712u + (dx + 1u) * 16u + (ch_base & 8u);
+        uint plane = (quad_lane >> 1) * LITE_HALF_16;
+        uint out_addr = LITE_OFF_S2 + plane + (dy + 1u) * LITE_STRIDE_16H + (dx + 1u) * 16u + (ch_base & 8u);
         ScratchBuffer.Store2(out_addr, uint2(p0, p1));
     }
 }

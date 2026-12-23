@@ -32,6 +32,8 @@ PUBLIC_ROOT = HERE.parents[2]
 PROVIDER_DIR = PUBLIC_ROOT / "bench/provider411"
 SHADERS = PUBLIC_ROOT / "bench/shaders"
 LITE_MANIFEST = SHADERS / "reimpl412_lite/manifest_412_lite_1080.json"
+LITE_UP_SIZE = 27392
+LITE_UP_SHA = "4c57292d9963e82dec86134060eef0c2b66214cd1a31a9e9bc73739b5fe2d1d7"
 CAS_HLSL = PROVIDER_DIR / "cas_sharpen.hlsl"
 
 AE_SYM = "shaders_ffx_fsr4_spd_autoexposure_pass"
@@ -97,26 +99,23 @@ def emit_c_array(name, data, declare, out_lines, per_line=16):
     out_lines.append("};")
 
 
-def carve_lite_t18(dll_path: Path, expected_size: int, expected_sha: str) -> bytes:
+def carve_lite_t18(dll_path: Path, expected_size: int, expected_sha: str,
+                   label: str, known_offset: int) -> bytes:
     data = dll_path.read_bytes()
-    # Fast path: known 4.1.2l-exact offset 0xc04a00
-    for off in (0xc04a00,):
-        if off + expected_size <= len(data):
-            cand = data[off:off + expected_size]
-            if hashlib.sha256(cand).hexdigest() == expected_sha:
-                print(f"  carved t21_lite_std ({expected_size} B) @ 0x{off:x}, sha256={expected_sha[:16]}... OK")
-                return cand
-    # Fallback: scan 16-byte aligned blocks for matching SHA-256 on first 16 B prefix
-    # (prepass weights are non-zero; check 256-byte aligned first, then 16-byte)
+    if known_offset + expected_size <= len(data):
+        cand = data[known_offset:known_offset + expected_size]
+        if hashlib.sha256(cand).hexdigest() == expected_sha:
+            print(f"  carved {label} ({expected_size} B) @ 0x{known_offset:x}, sha256={expected_sha[:16]}... OK")
+            return cand
     for step in (256, 16):
         for off in range(0, len(data) - expected_size + 1, step):
             if data[off:off + 4] == b"\x00\x00\x00\x00":
                 continue
             cand = data[off:off + expected_size]
             if hashlib.sha256(cand).hexdigest() == expected_sha:
-                print(f"  carved t21_lite_std ({expected_size} B) @ 0x{off:x}, sha256={expected_sha[:16]}... OK")
+                print(f"  carved {label} ({expected_size} B) @ 0x{off:x}, sha256={expected_sha[:16]}... OK")
                 return cand
-    print(f"ERROR: could not find 4.1.2 Lite Standard t18 ({expected_size} B, sha256 {expected_sha}) in {dll_path}")
+    print(f"ERROR: could not find {label} ({expected_size} B, sha256 {expected_sha}) in {dll_path}")
     sys.exit(2)
 
 
@@ -149,6 +148,7 @@ def main():
     ap.add_argument("--dll", required=True, help="Path to user-supplied official AMD FSR 4.1.2 Lite DLL")
     ap.add_argument("--ffx-sdk-root", required=True, help="Path to FidelityFX-SDK checkout")
     ap.add_argument("--dxc", default=None, help="Path to dxc.exe")
+    ap.add_argument("--cmake", default=None, help="Path to cmake.exe")
     ap.add_argument("--build-dir", default=str(PROVIDER_DIR / "build_lite_1080"))
     ap.add_argument("--gen-dir", default=None)
     ap.add_argument("--vega-fix", action="store_true", help="Compile bit-exact Vega 8 dot4 fix (-DFSR4_VEGA_DOT4_DYN=1)")
@@ -166,6 +166,10 @@ def main():
     if not dxc:
         print("dxc.exe not found; pass --dxc")
         return 2
+    cmake = args.cmake or shutil.which("cmake")
+    if not cmake and not args.codegen_only:
+        print("cmake.exe not found; pass --cmake")
+        return 2
 
     ffx_sdk = Path(args.ffx_sdk_root).resolve()
     build_dir = Path(args.build_dir).resolve()
@@ -177,8 +181,12 @@ def main():
 
     # 1. Carve t21_lite_std
     print("== step 1/4: carve t21_lite_std from official 4.1.2 Lite DLL ==")
-    raw_t18 = carve_lite_t18(Path(args.dll), manifest["t18_size"], manifest["t18_sha256"])
+    raw_t18 = carve_lite_t18(Path(args.dll), manifest["t18_size"], manifest["t18_sha256"],
+                             "t21_lite_std", 0xc04a00)
+    raw_t18_up = carve_lite_t18(Path(args.dll), LITE_UP_SIZE, LITE_UP_SHA,
+                                "t21_lite_up", 0xc24a00)
     t18 = raw_t18 + bytes(INIT_BUF_SIZE - len(raw_t18))
+    t18_up = raw_t18_up + bytes(INIT_BUF_SIZE - len(raw_t18_up))
 
     # 2. Compile Lite kernels + colour variants + RCAS
     print(f"== step 2/4: compile Lite 1080p kernels (vega={vega_mode or 'off'}) ==")
@@ -225,17 +233,91 @@ def main():
             compiled[pix] = blob
         print(f"  {pix:30s} {src.name:24s} -> {len(blob):6d} B")
 
-    # Colour variants (cs1/2/3) of PRE and Lite POST
+    # Compile the resolution-specialized Lite kernels (k=1, 2, 4):
+    # - PASS_0 (prepass) and PASS_1 (pass0_post) use the 1080/2160/4320 stride kernels
+    #   from reimpl411/reimpl2160/reimpl4320.
+    # - Passes 2..7 and POST (PASS_26, Standard + UP) use LITE_K / LITE_UP defines.
+    pre_sources = {
+        1: ("bench/shaders/reimpl411/pre_rev_411.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+        2: ("bench/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+        4: ("bench/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+    }
+    p0_post_sources = {
+        1: ("bench/shaders/reimpl411/pass0_post.hlsl", "main"),
+        2: ("bench/shaders/reimpl2160/pass0_post_2160.hlsl", "main"),
+        4: ("bench/shaders/reimpl4320/pass0_post_4320.hlsl", "main"),
+    }
+    lite_rows = {p["pix_pass"]: p for p in manifest["passes"]}
+    lite_variants = {}
+    custom_pix = [f"FFX_FSR4_PASS_{n}" for n in (0, 1, 2, 3, 4, 5, 6, 7, 26)]
+    for scale in (1, 2, 4):
+        for pix in custom_pix:
+            p = lite_rows[pix]
+            ups = (False, True) if pix == "FFX_FSR4_PASS_26" else (False,)
+            for up in ups:
+                if scale == 1 and not up:
+                    blob = compiled[pix]
+                elif pix == "FFX_FSR4_PASS_0":
+                    rel_src, entry = pre_sources[scale]
+                    out = dxbc_dir / f"{sym_for(pix)}_k{scale}.dxbc"
+                    cmd = [dxc, "-T", "cs_6_6", "-E", entry, "-O3", "-no-warnings",
+                           "-enable-16bit-types", *pre_defines,
+                           "-Fo", str(out), str(PUBLIC_ROOT / rel_src)]
+                    run(cmd)
+                    blob = out.read_bytes()
+                elif pix == "FFX_FSR4_PASS_1":
+                    rel_src, entry = p0_post_sources[scale]
+                    out = dxbc_dir / f"{sym_for(pix)}_k{scale}.dxbc"
+                    cmd = [dxc, "-T", "cs_6_4", "-E", entry, "-O3",
+                           "-Fo", str(out), str(PUBLIC_ROOT / rel_src)]
+                    run(cmd)
+                    blob = out.read_bytes()
+                else:
+                    src = PUBLIC_ROOT / p["kernel"]
+                    out = dxbc_dir / f"{sym_for(pix)}_k{scale}{'_up' if up else ''}.dxbc"
+                    cmd = [dxc, "-T", p["profile"], "-E", p["entry"], "-O3",
+                           "-Fo", str(out), str(src), f"-DLITE_K={scale}",
+                           f"-DLITE_UP={1 if up else 0}"]
+                    if p.get("enable_16bit_types"):
+                        cmd.append("-enable-16bit-types")
+                    if p.get("has_dot4"):
+                        cmd += vega_flags
+                    run(cmd)
+                    if p.get("has_dot4") and vega_mode:
+                        verify_vega_dxil(dxc, out)
+                    blob = out.read_bytes()
+                lite_variants[(scale, pix, up)] = blob
+                print(f"  Lite k={scale} {'UP ' if up else ''}{pix}: {len(blob)} B")
+
+    # Colour variants (cs1/2/3) of PRE (k=1,2,4) and each Lite POST variant (k=1,2,4 x Std/UP).
     color_families = [
         ("pre_lite", "shaders_ffx_fsr4_pass_0",
-         PUBLIC_ROOT / "bench/shaders/reimpl411/pre_rev_411.hlsl",
+         PUBLIC_ROOT / pre_sources[1][0],
+         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False),
+        ("pre_lite_k2", "shaders_ffx_fsr4_pass_0_k2",
+         PUBLIC_ROOT / pre_sources[2][0],
+         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False),
+        ("pre_lite_k4", "shaders_ffx_fsr4_pass_0_k4",
+         PUBLIC_ROOT / pre_sources[4][0],
          "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False),
         ("post_lite", "shaders_ffx_fsr4_pass_26",
          PUBLIC_ROOT / "bench/shaders/reimpl412_lite/lite_postpass.hlsl",
          "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True),
     ]
+    for scale in (2, 4):
+        color_families.append(
+            (f"post_lite_k{scale}", f"shaders_ffx_fsr4_pass_26_k{scale}",
+             PUBLIC_ROOT / "bench/shaders/reimpl412_lite/lite_postpass.hlsl",
+             "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True, scale, False))
+    for scale in (1, 2, 4):
+        color_families.append(
+            (f"post_lite_up_k{scale}", f"shaders_ffx_fsr4_pass_26_k{scale}_up",
+             PUBLIC_ROOT / "bench/shaders/reimpl412_lite/lite_postpass.hlsl",
+             "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True, scale, True))
     color_out = []
-    for stem, base_sym, src, entry, prof, f16, has_dot4 in color_families:
+    for family in color_families:
+        stem, base_sym, src, entry, prof, f16, has_dot4 = family[:7]
+        scale, up = family[7:] if len(family) > 7 else (1, False)
         variants = {}
         for cs in COLOR_CS:
             out = dxbc_dir / f"{stem}_cs{cs}.dxbc"
@@ -243,8 +325,10 @@ def main():
                    f"-DFFX_MLSR_COLORSPACE={cs}", "-Fo", str(out), str(src)]
             if f16:
                 cmd.append("-enable-16bit-types")
-            if stem == "pre_lite":
+            if stem.startswith("pre_lite"):
                 cmd += pre_defines
+            if len(family) > 7:
+                cmd += [f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
             if has_dot4:
                 cmd += vega_flags
             run(cmd)
@@ -272,6 +356,7 @@ def main():
     # 3. Codegen
     print("== step 3/4: emit provider411 codegen ==")
     blobs, decls, rows = [], [], []
+    table_entries = []
     emitted = set()
     blob_count = 0
 
@@ -295,12 +380,25 @@ def main():
             blob_count += 1
             blobs.append(f'extern "C" const char* kernel_{sym} = "{p["kernel"]}";')
         d = p["dispatch"] or [0, 0, 0]
+        table_entries.append((pix, p["role"], p["classification"], p.get("root"),
+                              d, sym, hashlib.sha256(data).hexdigest(), p["kernel"]))
         rows.append(
             f'    {{ "{pix}", "{p["role"]}", {CLASS_ENUM[p["classification"]]}, '
             f'{ROOT_ENUM[p["root"]] if p.get("root") else "FSR411_ROOT_EPI"}, '
             f'{{{d[0]}u, {d[1]}u, {d[2]}u}}, {sym}, fsr411_size_{sym}, '
             f'"{sha}", kernel_{sym} }},'
         )
+
+    variant_symbols = {}
+    for (scale, pix, up), data in lite_variants.items():
+        base = sym_for(pix)
+        sym = base if scale == 1 and not up else f"{base}_k{scale}{'_up' if up else ''}"
+        p = lite_rows[pix]
+        variant_symbols[(scale, pix, up)] = sym
+        if sym not in emitted:
+            emit_blob(sym, data, f"{pix} Lite k={scale} {'UP' if up else 'Standard'}")
+            blob_count += 1
+            blobs.append(f'extern "C" const char* kernel_{sym} = "{p["kernel"]}";')
 
     (gen / "shader_blobs.cpp").write_text(
         "// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.\n"
@@ -318,6 +416,46 @@ def main():
             "extern const unsigned int fsr411_blob_count;"]
     (gen / "shader_blobs.h").write_text("\n".join(hdr) + "\n", encoding="utf8")
 
+    table_families = [
+        ("", 1), ("_2160", 2), ("_4320", 4),
+        ("_up", 1), ("_up_2160", 2), ("_up_4320", 4),
+        ("_drs", 1), ("_drs_2160", 2), ("_drs_4320", 4),
+    ]
+    table_decls = []
+    table_defs = []
+    scratch_sizes = {1: 25027392, 2: 99820992, 4: 398707392}
+    for suffix, scale in table_families:
+        name = f"fsr411_pass_table{suffix}"
+        count = f"fsr411_pass_count{suffix}"
+        table_decls += [f"extern const struct fsr411_pass_entry {name}[];",
+                        f"extern const int {count};"]
+        if suffix in ("", "_2160", "_4320"):
+            table_decls.append(f"extern const unsigned int fsr411_lite_scratch_size{suffix};")
+            table_defs.append(
+                f"const unsigned int fsr411_lite_scratch_size{suffix} = {scratch_sizes[scale]}u;")
+        family_rows = []
+        is_up = suffix.startswith("_up")
+        for pix, role, classification, root, dispatch, sym, sha, kernel in table_entries:
+            if pix in custom_pix:
+                selected_up = is_up and pix == "FFX_FSR4_PASS_26"
+                sym = variant_symbols[(scale, pix, selected_up)]
+                sha = hashlib.sha256(lite_variants[(scale, pix, selected_up)]).hexdigest()
+                if pix == "FFX_FSR4_PASS_0":
+                    kernel = pre_sources[scale][0]
+                elif pix == "FFX_FSR4_PASS_1":
+                    kernel = p0_post_sources[scale][0]
+            if root == "epi (26033)":
+                d = [dispatch[0] * scale, dispatch[1], dispatch[2]]
+            else:
+                d = [dispatch[0] * scale, dispatch[1] * scale, dispatch[2]]
+            family_rows.append(
+                f'    {{ "{pix}", "{role}", {CLASS_ENUM[classification]}, '
+                f'{ROOT_ENUM[root] if root else "FSR411_ROOT_EPI"}, '
+                f'{{{d[0]}u, {d[1]}u, {d[2]}u}}, {sym}, fsr411_size_{sym}, '
+                f'"{sha}", "{kernel}" }},')
+        table_defs += [f"const struct fsr411_pass_entry {name}[] = {{",
+                       *family_rows, "};",
+                       f"const int {count} = {len(family_rows)};", ""]
     (gen / "pass_table.h").write_text(
         "// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.\n"
         "#pragma once\n#include <stdint.h>\n#include \"shader_blobs.h\"\n\n"
@@ -338,13 +476,10 @@ def main():
         "    const unsigned char* dxbc;\n    uint32_t dxbc_size;\n"
         "    const char* dxbc_sha256;\n    const char* kernel_path;\n};\n\n"
         "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
-        "extern const struct fsr411_pass_entry fsr411_pass_table[];\n"
-        "extern const int fsr411_pass_count;\n"
+        + "\n".join(table_decls) + "\n"
         "#ifdef __cplusplus\n}\n#endif\n\n"
         "#ifdef FSR411_PASS_TABLE_IMPLEMENTATION\n#include <stddef.h>\n"
-        "const struct fsr411_pass_entry fsr411_pass_table[] = {\n" +
-        "\n".join(rows) + "\n};\n"
-        f"const int fsr411_pass_count = {len(rows)};\n#endif\n", encoding="utf8")
+        + "\n".join(table_defs) + "#endif\n", encoding="utf8")
 
     # CAS
     cas_cpp = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
@@ -406,6 +541,18 @@ def main():
     emit_c_array("kT18", t18, "static const unsigned char", t18_lines)
     t18_lines.append("static const size_t kSizeT18 = sizeof(kT18);")
     (gen / "t18_blob.inc").write_text("\n".join(t18_lines) + "\n", encoding="utf8")
+    t18_up_lines = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+                    f"// t21_lite_up ({len(raw_t18_up)} B) zero-padded to {len(t18_up)} B."]
+    emit_c_array("kT18_UP", t18_up, "static const unsigned char", t18_up_lines)
+    t18_up_lines += ["static const size_t kSizeT18_UP = sizeof(kT18_UP);",
+                     "static const int kT18_UP_PRESENT = 1;"]
+    (gen / "t18_up_blob.inc").write_text("\n".join(t18_up_lines) + "\n", encoding="utf8")
+    t18_drs_lines = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+                     f"// t21_lite_std ({len(raw_t18)} B) also backs the DRS initializer."]
+    emit_c_array("kT18_DRS", t18, "static const unsigned char", t18_drs_lines)
+    t18_drs_lines += ["static const size_t kSizeT18_DRS = sizeof(kT18_DRS);",
+                      "static const int kT18_DRS_PRESENT = 1;"]
+    (gen / "t18_drs_blob.inc").write_text("\n".join(t18_drs_lines) + "\n", encoding="utf8")
 
     # AE
     ae_lines = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit."]
@@ -461,12 +608,12 @@ def main():
 
     # 4. CMake build
     print("== step 4/4: CMake build (FSR411_LITE_1080=ON) ==")
-    cfg = ["cmake", "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir),
+    cfg = [cmake, "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir),
            "-G", "Visual Studio 18 2026", "-A", "x64",
            "-DFSR411_LITE_1080=ON",
            f"-DFSR411_GEN_DIR={gen}", f"-DFFX_SDK_ROOT={ffx_sdk}"]
     run(cfg)
-    run(["cmake", "--build", str(build_dir), "--config", "Release", "--parallel", "4"])
+    run([cmake, "--build", str(build_dir), "--config", "Release", "--parallel", "4"])
     cands = sorted(build_dir.rglob("*fidelityfx_upscaler_dx12.dll"))
     if not cands:
         print("built DLL not found under", build_dir)
