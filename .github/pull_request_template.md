@@ -5,10 +5,11 @@
 - **GPU tested:**
 - **Driver / OS:**
 - **Target (`--target`):**
-- **Track:** [ ] Exact (`0` mismatches)  [ ] Approximate (`autoresearch/tracks/` only)  [ ] Docs / Tooling
+- **Accuracy tier (`accuracy_tier`):** [ ] exact (`0` mismatches)  [ ] inexact (PSNR/quantile/temporal gates)  [ ] approximate (visual comparison attached)  [ ] Docs / Tooling
 
 ## Verification
 - [ ] `ffx411_smoke` PASS
-- [ ] `python provider/scripts/verify_dll.py` (`12/12 PASS`, `badexp=0`)
+- [ ] `python provider/scripts/verify_dll.py --tier <exact|inexact|approximate>` (`14/14 PASS`, `badexp=0`)
 - [ ] Before/after per-pass timings attached (note whether `--stable-power` / locked clocks or boost)
+- [ ] For `approximate`: `>=5%` speedup, P1–P4 verification ladder, and visual side-by-side / real-scene comparison attached
 - [ ] Privacy & binary check clean (no personal paths, no proprietary captures, no `.dll`/`.exe`/`.dxbc` committed)

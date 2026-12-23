@@ -609,26 +609,44 @@ void recordPassChain(Gpu& g, const Chain& c, UINT srvStartSlot, bool withTimesta
 
 struct Metrics {
     uint64_t mismatch = 0;
+    uint64_t total_bytes = 0;
     int maxabs = 0;
     double mae = 0.0;
     double psnr = 999.0;
+    double mismatch_pct = 0.0;
+    double signed_bias = 0.0;
+    uint64_t hist_d1 = 0;
+    uint64_t hist_d2 = 0;
+    uint64_t hist_d3_4 = 0;
+    uint64_t hist_gt4 = 0;
 };
 
 Metrics compareSlices(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
     if (a.size() != b.size()) throw std::runtime_error("reference size differs from compare_size");
     Metrics m;
-    double sum = 0.0, sq = 0.0;
+    m.total_bytes = static_cast<uint64_t>(a.size());
+    double sum = 0.0, sq = 0.0, signed_sum = 0.0;
     for (size_t i = 0; i < a.size(); ++i) {
         if (a[i] != b[i]) ++m.mismatch;
-        int d = std::abs(static_cast<int>(static_cast<int8_t>(a[i])) -
-                         static_cast<int>(static_cast<int8_t>(b[i])));
+        int av = static_cast<int>(static_cast<int8_t>(a[i]));
+        int bv = static_cast<int>(static_cast<int8_t>(b[i]));
+        int diff = av - bv;
+        signed_sum += static_cast<double>(diff);
+        int d = std::abs(diff);
         m.maxabs = std::max(m.maxabs, d);
         sum += d;
         sq += static_cast<double>(d) * d;
+        if (d == 1) ++m.hist_d1;
+        else if (d == 2) ++m.hist_d2;
+        else if (d >= 3 && d <= 4) ++m.hist_d3_4;
+        else if (d > 4) ++m.hist_gt4;
     }
     if (!a.empty()) {
-        m.mae = sum / static_cast<double>(a.size());
-        double rmse = std::sqrt(sq / static_cast<double>(a.size()));
+        const double n = static_cast<double>(a.size());
+        m.mae = sum / n;
+        m.signed_bias = signed_sum / n;
+        m.mismatch_pct = 100.0 * static_cast<double>(m.mismatch) / n;
+        double rmse = std::sqrt(sq / n);
         m.psnr = rmse > 0.0 ? 20.0 * std::log10(255.0 / rmse) : 999.0;
     }
     return m;
@@ -906,9 +924,16 @@ int main(int argc, char** argv) {
             << ",\"compare_size\":" << ca.size
             << ",\"exact\":" << (!haveCmp || m.mismatch == 0 ? "true" : "false")
             << ",\"mismatch_bytes\":" << (haveCmp ? m.mismatch : 0)
+            << ",\"mismatch_pct\":" << (haveCmp ? m.mismatch_pct : 0.0)
             << ",\"max_abs_i8\":" << (haveCmp ? m.maxabs : 0)
             << ",\"mae_i8\":" << (haveCmp ? m.mae : 0.0)
-            << ",\"psnr_db\":" << (haveCmp ? (m.psnr >= 999.0 ? "null" : std::to_string(m.psnr)) : "null") << "}"
+            << ",\"signed_bias\":" << (haveCmp ? m.signed_bias : 0.0)
+            << ",\"psnr_db\":" << (haveCmp ? (m.psnr >= 999.0 ? "null" : std::to_string(m.psnr)) : "null")
+            << ",\"hist_d1\":" << (haveCmp ? m.hist_d1 : 0)
+            << ",\"hist_d2\":" << (haveCmp ? m.hist_d2 : 0)
+            << ",\"hist_d3_4\":" << (haveCmp ? m.hist_d3_4 : 0)
+            << ",\"hist_gt4\":" << (haveCmp ? m.hist_gt4 : 0)
+            << ",\"total_bytes\":" << (haveCmp ? m.total_bytes : 0) << "}"
             << ",\"chain_a\":" << statsJson(ca.name, ca.passes.size(), sa, spa, ca);
         if (!o.b.empty()) {
             out << ",\"chain_b\":" << statsJson(cb.name, cb.passes.size(), sb, spb, cb)

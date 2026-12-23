@@ -155,6 +155,7 @@ struct Options {
     bool ae = false;
     bool stages = false;
     bool json = false;
+    bool reportDiff = false;
     int colorspace = 0;
     bool hasSharpen = false;
     float sharpen = 0.0f;
@@ -168,6 +169,7 @@ struct FrameResult {
     uint64_t fnv = 0;
     double nz_ratio = 0.0;
     uint64_t badexp = 0;
+    double d_temp = 0.0;
     bool readback_ok = false;
     std::vector<uint8_t> bytes;
     std::vector<double> passes_us;
@@ -188,6 +190,13 @@ struct RefFrameCmp {
     uint64_t mismatch_bytes = 0;
     bool exact = false;
     double max_abs_diff = 0.0;
+    double rmse = 0.0;
+    double psnr_db = 999.0;
+    double signed_bias = 0.0;
+    double p999_abs_diff = 0.0;
+    double q_corr = 1.0;
+    double q_resid = 0.0;
+    double border_max_abs_diff = 0.0;
 };
 
 // ---------------------------------------------------------------------------
@@ -293,6 +302,29 @@ static RGB DecodeR11G11B10(uint32_t w) {
     return c;
 }
 
+static double LumOfWord(uint32_t w) {
+    RGB c = DecodeR11G11B10(w);
+    const double r = std::isfinite(c.r) ? (double)c.r : 0.0;
+    const double g = std::isfinite(c.g) ? (double)c.g : 0.0;
+    const double b = std::isfinite(c.b) ? (double)c.b : 0.0;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// Mean absolute per-pixel luminance change between two consecutive frames.
+static double ComputeTempDiff(const std::vector<uint8_t>& prev,
+                              const std::vector<uint8_t>& cur) {
+    const size_t npix = std::min(prev.size(), cur.size()) / 4;
+    if (npix == 0) return 0.0;
+    double sum = 0.0;
+    for (size_t i = 0; i < npix; ++i) {
+        uint32_t wa, wb;
+        memcpy(&wa, prev.data() + i * 4, 4);
+        memcpy(&wb, cur.data() + i * 4, 4);
+        sum += std::fabs(LumOfWord(wa) - LumOfWord(wb));
+    }
+    return sum / (double)npix;
+}
+
 static bool ParseWH(const char* s, uint32_t& w, uint32_t& h) {
     char* e1 = nullptr;
     unsigned long sw = strtoul(s, &e1, 10);
@@ -341,6 +373,7 @@ static void PrintUsage(FILE* f) {
         "  --mv x,y              constant motion vector (default 0,0)\n"
         "  --adapter <substr>    case-insensitive adapter description filter\n"
         "  --stages              read per-pass GPU timestamps on the last frame\n"
+        "  --report-diff         report reference diffs without failing the exit code\n"
         "  --json                print a single JSON object to stdout\n");
 }
 
@@ -845,6 +878,9 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
             }
         }
 
+        if (f > 0 && fr.readback_ok && !r.frames.empty() && r.frames.back().readback_ok)
+            fr.d_temp = ComputeTempDiff(r.frames.back().bytes, fr.bytes);
+
         if (o.stages && PTs && fr.removed == 0 && f == o.frames - 1) {
             uint64_t ts[64] = {0};
             uint64_t freq = 0;
@@ -972,6 +1008,8 @@ int main(int argc, char** argv) {
             o.adapter = need("--adapter");
         } else if (a == "--stages") {
             o.stages = true;
+        } else if (a == "--report-diff") {
+            o.reportDiff = true;
         } else if (a == "--json") {
             o.json = true;
         } else if (a == "--help" || a == "-h") {
@@ -1013,6 +1051,17 @@ int main(int argc, char** argv) {
     if (haveRef) {
         const size_t n = std::max(primary.frames.size(), ref.frames.size());
         cmp.resize(n);
+        const uint32_t ow = o.outputW, oh = o.outputH;
+        auto fabsdiff = [](double x, double y) {
+            const double d = std::fabs(x - y);
+            return std::isfinite(d) ? d : 1e30;
+        };
+        auto lumOf = [](const RGB& c) {
+            const double r = std::isfinite(c.r) ? (double)c.r : 0.0;
+            const double g = std::isfinite(c.g) ? (double)c.g : 0.0;
+            const double b = std::isfinite(c.b) ? (double)c.b : 0.0;
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
         for (size_t i = 0; i < n; ++i) {
             RefFrameCmp c;
             const bool haveA = i < primary.frames.size() && primary.frames[i].readback_ok;
@@ -1026,21 +1075,97 @@ int main(int argc, char** argv) {
                     if (a[j] != b[j]) ++mism;
                 c.mismatch_bytes = mism;
                 c.exact = (mism == 0 && a.size() == b.size());
-                double maxd = 0.0;
+
                 const size_t npix = common / 4;
+                std::vector<double> abs_diffs;
+                abs_diffs.reserve(npix);
+                std::vector<double> lum_a, lum_b;
+                lum_a.reserve(npix);
+                lum_b.reserve(npix);
+                double maxd = 0.0, border_max = 0.0;
+                double sq = 0.0, signed_sum = 0.0, ref_peak = 0.0;
+                uint64_t channel_count = 0;
                 for (size_t j = 0; j < npix; ++j) {
                     uint32_t wa, wb;
                     memcpy(&wa, a.data() + j * 4, 4);
                     memcpy(&wb, b.data() + j * 4, 4);
-                    if (wa == wb) continue;
                     RGB ca = DecodeR11G11B10(wa);
                     RGB cb = DecodeR11G11B10(wb);
-                    const double d = std::max(std::fabs((double)ca.r - cb.r),
-                                              std::max(std::fabs((double)ca.g - cb.g),
-                                                       std::fabs((double)ca.b - cb.b)));
-                    if (d > maxd) maxd = d;
+                    const double la = lumOf(ca);
+                    const double lb = lumOf(cb);
+                    lum_a.push_back(la);
+                    lum_b.push_back(lb);
+                    if (std::isfinite(cb.r)) ref_peak = std::max(ref_peak, (double)cb.r);
+                    if (std::isfinite(cb.g)) ref_peak = std::max(ref_peak, (double)cb.g);
+                    if (std::isfinite(cb.b)) ref_peak = std::max(ref_peak, (double)cb.b);
+                    channel_count += 3;
+                    if (wa == wb) {
+                        abs_diffs.push_back(0.0);
+                        continue;
+                    }
+                    const double dr = fabsdiff(ca.r, cb.r);
+                    const double dg = fabsdiff(ca.g, cb.g);
+                    const double db = fabsdiff(ca.b, cb.b);
+                    const double dp = std::max(dr, std::max(dg, db));
+                    if (dp > maxd) maxd = dp;
+                    sq += dr * dr + dg * dg + db * db;
+                    const double sr = std::isfinite((double)ca.r - (double)cb.r) ? (double)ca.r - (double)cb.r : 1e30;
+                    const double sg = std::isfinite((double)ca.g - (double)cb.g) ? (double)ca.g - (double)cb.g : 1e30;
+                    const double sb = std::isfinite((double)ca.b - (double)cb.b) ? (double)ca.b - (double)cb.b : 1e30;
+                    signed_sum += sr + sg + sb;
+                    abs_diffs.push_back(dp);
+                    const size_t x = j % ow;
+                    const size_t y = j / ow;
+                    if (x < 4 || x + 4 >= ow || y < 4 || y + 4 >= oh) {
+                        if (dp > border_max) border_max = dp;
+                    }
                 }
                 c.max_abs_diff = std::isfinite(maxd) ? maxd : 1e30;
+                c.rmse = channel_count ? std::sqrt(sq / (double)channel_count) : 0.0;
+                c.psnr_db = (c.rmse > 0.0 && std::isfinite(c.rmse))
+                                ? 20.0 * std::log10(std::max(1.0, ref_peak) / c.rmse)
+                                : 999.0;
+                c.signed_bias = channel_count ? signed_sum / (double)channel_count : 0.0;
+                c.border_max_abs_diff = border_max;
+                if (!abs_diffs.empty()) {
+                    std::sort(abs_diffs.begin(), abs_diffs.end());
+                    size_t idx = (size_t)std::floor(0.999 * (double)(abs_diffs.size() - 1));
+                    if (idx >= abs_diffs.size()) idx = abs_diffs.size() - 1;
+                    c.p999_abs_diff = abs_diffs[idx];
+                }
+                if (!lum_a.empty()) {
+                    std::sort(lum_a.begin(), lum_a.end());
+                    std::sort(lum_b.begin(), lum_b.end());
+                    const int Q = 64;
+                    const size_t last = lum_a.size() - 1;
+                    std::vector<double> qc(Q), qr(Q), rel(Q);
+                    for (int q = 0; q < Q; ++q) {
+                        size_t idx = (size_t)std::llround((double)q * (double)last / (double)(Q - 1));
+                        if (idx > last) idx = last;
+                        qc[q] = lum_a[idx];
+                        qr[q] = lum_b[idx];
+                    }
+                    double mc = 0.0, mr = 0.0;
+                    for (int q = 0; q < Q; ++q) { mc += qc[q]; mr += qr[q]; }
+                    mc /= (double)Q;
+                    mr /= (double)Q;
+                    double cov = 0.0, vc = 0.0, vr = 0.0;
+                    for (int q = 0; q < Q; ++q) {
+                        const double x = qc[q] - mc, y = qr[q] - mr;
+                        cov += x * y;
+                        vc += x * x;
+                        vr += y * y;
+                    }
+                    if (vc <= 0.0 || vr <= 0.0) {
+                        c.q_corr = (vc <= 0.0 && vr <= 0.0 && std::fabs(mc - mr) <= 1e-12) ? 1.0 : 0.0;
+                    } else {
+                        c.q_corr = cov / std::sqrt(vc * vr);
+                    }
+                    for (int q = 0; q < Q; ++q)
+                        rel[q] = std::fabs(qc[q] - qr[q]) / std::max(std::fabs(qr[q]), 1e-4);
+                    std::sort(rel.begin(), rel.end());
+                    c.q_resid = (Q % 2) ? rel[Q / 2] : 0.5 * (rel[Q / 2 - 1] + rel[Q / 2]);
+                }
             } else {
                 c.exact = false;
                 c.mismatch_bytes = haveA ? (uint64_t)primary.frames[i].bytes.size() : 0;
@@ -1051,12 +1176,14 @@ int main(int argc, char** argv) {
     }
 
     bool ok = RunOk(primary, o.frames);
+    bool exact_ok = true;
     if (haveRef) {
         if (!RunOk(ref, o.frames)) ok = false;
         if (cmp.size() != (size_t)o.frames) ok = false;
         for (const RefFrameCmp& c : cmp)
-            if (!c.exact) ok = false;
+            if (!c.exact) exact_ok = false;
     }
+    if (!o.reportDiff && !exact_ok) ok = false;
 
     const std::vector<double>* lastPasses = nullptr;
     if (!primary.frames.empty()) lastPasses = &primary.frames.back().passes_us;
@@ -1085,10 +1212,10 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < primary.frames.size(); ++i) {
             const FrameResult& fr = primary.frames[i];
             fprintf(f, "    {\"frame\": %d, \"reset\": %s, \"rc\": %u, \"removed\": %u, "
-                       "\"fnv\": \"%016llx\", \"nz_ratio\": %.6f, \"badexp\": %llu, \"passes_us\": ",
+                       "\"fnv\": \"%016llx\", \"nz_ratio\": %.6f, \"badexp\": %llu, \"d_temp\": %.9g, \"passes_us\": ",
                     fr.frame, fr.frame == 0 ? "true" : "false", fr.rc, fr.removed,
                     (unsigned long long)fr.fnv, FiniteOrZero(fr.nz_ratio),
-                    (unsigned long long)fr.badexp);
+                    (unsigned long long)fr.badexp, FiniteOrZero(fr.d_temp));
             JsonPassArray(f, fr.passes_us);
             fprintf(f, "}%s\n", i + 1 < primary.frames.size() ? "," : "");
         }
@@ -1108,7 +1235,9 @@ int main(int argc, char** argv) {
                 const bool haveRefFrame = i < ref.frames.size();
                 fprintf(f, "      {\"frame\": %zu, \"rc\": %u, \"removed\": %u, \"fnv\": \"%016llx\", "
                            "\"badexp\": %llu, \"mismatch_bytes\": %llu, \"exact\": %s, "
-                           "\"max_abs_diff\": %.9g}%s\n",
+                           "\"max_abs_diff\": %.9g, \"rmse\": %.9g, \"psnr_db\": %.9g, "
+                           "\"signed_bias\": %.9g, \"p999_abs_diff\": %.9g, \"q_corr\": %.9g, "
+                           "\"q_resid\": %.9g, \"border_max_abs_diff\": %.9g}%s\n",
                         i,
                         haveRefFrame ? ref.frames[i].rc : 0,
                         haveRefFrame ? ref.frames[i].removed : 0,
@@ -1117,6 +1246,13 @@ int main(int argc, char** argv) {
                         (unsigned long long)c.mismatch_bytes,
                         c.exact ? "true" : "false",
                         FiniteOrZero(c.max_abs_diff),
+                        FiniteOrZero(c.rmse),
+                        FiniteOrZero(c.psnr_db),
+                        FiniteOrZero(c.signed_bias),
+                        FiniteOrZero(c.p999_abs_diff),
+                        FiniteOrZero(c.q_corr),
+                        FiniteOrZero(c.q_resid),
+                        FiniteOrZero(c.border_max_abs_diff),
                         i + 1 < cmp.size() ? "," : "");
             }
             fprintf(f, "    ]\n  }\n");
@@ -1129,9 +1265,10 @@ int main(int argc, char** argv) {
         printf("dll: %s  provider_version: %s  create_rc: %u\n",
                primary.dll_name.c_str(), primary.provider_version.c_str(), primary.create_rc);
         for (const FrameResult& fr : primary.frames) {
-            printf("frame %d: rc=%u removed=0x%x fnv=%016llx nz=%.6f badexp=%llu",
+            printf("frame %d: rc=%u removed=0x%x fnv=%016llx nz=%.6f badexp=%llu d_temp=%.6g",
                    fr.frame, fr.rc, fr.removed, (unsigned long long)fr.fnv,
-                   FiniteOrZero(fr.nz_ratio), (unsigned long long)fr.badexp);
+                   FiniteOrZero(fr.nz_ratio), (unsigned long long)fr.badexp,
+                   FiniteOrZero(fr.d_temp));
             for (size_t p = 0; p < fr.passes_us.size(); ++p)
                 printf(" pass%zu=%.1fus", p, fr.passes_us[p]);
             printf("\n");
@@ -1143,9 +1280,15 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < cmp.size(); ++i) {
                 const RefFrameCmp& c = cmp[i];
                 const uint64_t rfnv = i < ref.frames.size() ? ref.frames[i].fnv : 0;
-                printf("ref frame %zu: fnv=%016llx mismatch_bytes=%llu exact=%s max_abs_diff=%.9g\n",
+                printf("ref frame %zu: fnv=%016llx mismatch_bytes=%llu exact=%s max_abs_diff=%.9g "
+                       "rmse=%.9g psnr_db=%.9g signed_bias=%.9g p999_abs_diff=%.9g "
+                       "q_corr=%.9g q_resid=%.9g border_max_abs_diff=%.9g\n",
                        i, (unsigned long long)rfnv, (unsigned long long)c.mismatch_bytes,
-                       c.exact ? "yes" : "no", FiniteOrZero(c.max_abs_diff));
+                       c.exact ? "yes" : "no", FiniteOrZero(c.max_abs_diff),
+                       FiniteOrZero(c.rmse), FiniteOrZero(c.psnr_db),
+                       FiniteOrZero(c.signed_bias), FiniteOrZero(c.p999_abs_diff),
+                       FiniteOrZero(c.q_corr), FiniteOrZero(c.q_resid),
+                       FiniteOrZero(c.border_max_abs_diff));
             }
         }
         printf("result: %s\n", ok ? "PASS" : "FAIL");

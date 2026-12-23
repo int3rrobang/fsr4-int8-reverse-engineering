@@ -54,7 +54,7 @@ Always check `stable_power_enabled` in `chain_bench` JSON output and record how 
 | **Fallback (no lock available)** | Interleaved A/B (`--pairs 5` to `7`, alternating `A→B` / `B→A`) + cooldown between runs | Cancels slow thermal/boost drift; never compare unlocked runs against locked runs. |
 
 - **Multi-GPU systems:** Always pass `--adapter <substring>` (or set `FSR411_ADAPTER`) so every leg targets the intended GPU.
-- **Acceptance bar:** Interleaved A/B (`--pairs 5`, `--warmup 30`, `--iters 100`), requiring `speedup_pct >= 1.0` AND `paired_t_stat <= -2.5`. Never compare unlocked boost runs against locked-clock runs.
+- **Acceptance bar:** Interleaved A/B (`--pairs 5`, `--warmup 30`, `--iters 100`), requiring `speedup_pct >= 1.0` AND `paired_t_stat <= -2.5` for `EXACT`/`INEXACT`, and `speedup_pct >= 5.0` AND `paired_t_stat <= -2.5` for `APPROXIMATE`. Never compare unlocked boost runs against locked-clock runs.
 
 ## 3. Running Experiments (`eval.py` & `omp /autoresearch`)
 
@@ -83,10 +83,29 @@ python autoresearch/eval.py `
 
 Multiple parallel agents or worktrees may run independent loops concurrently across different passes (`PRE`, `pass1..3`, `POST`) — `eval.py` serializes GPU execution automatically on `.gpu.lock`.
 
-## 4. Two-Track Correctness Policy
+## 4. Three-Tier Accuracy Policy (`exact` / `inexact` / `approximate`)
 
-- **Track A (`EXACT`):** `mismatch_bytes == 0` across **all** available fixtures (`--all-fixtures`: structured, random, zero, plus real if present). Required before promoting into `provider/shaders/`.
-- **Track B (`APPROX_FAST`):** Measured against `--min-psnr-db` (default `40.0 dB`), plus end-to-end visual/temporal stability (`badexp=0`, `d_temp`). Stays inside `autoresearch/tracks/` unless explicitly introduced as an opt-in experimental target.
+`eval.py --track` and `verify_dll.py --tier` share one three-tier accuracy system:
+
+- **`EXACT`** (`exact`): `mismatch_bytes == 0` across **all** available fixtures (`--all-fixtures`: structured, random, zero, plus real if present). Default shipping bar; `KEEP_EXACT`.
+- **`INEXACT`** (`inexact`): `psnr_db >= 50.0` (override with `--min-psnr-db`), `max_abs_i8 <= 2`, `hist_gt4 == 0`, `abs(signed_bias) <= 0.05`, `hist_d2 / total_bytes <= 0.005`. End-to-end `verify_dll.py --tier inexact` additionally gates on `psnr_db >= 48`, `abs(signed_bias) <= 0.005`, `q_corr >= 0.9999`, `p999_abs_diff <= 0.02`, `border_max_abs_diff <= 0.05`, and temporal stability on `temporal_mv_1080`. `KEEP` verdict is `KEEP_INEXACT` at the normal `>= 1%` A/B bar. **First-class GPU targets** — promote into `provider/shaders/targets/<arch>/` with `"accuracy_tier": "inexact"` and attach a `verify_dll.py --tier inexact` report.
+- **`APPROXIMATE`** (`approximate`): `psnr_db >= 40.0` (default when `--min-psnr-db` is unset), `abs(signed_bias) <= 0.5`; end-to-end gates `psnr_db >= 38`, `abs(signed_bias) <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, and a looser temporal-stability bound. Requires `speedup_pct >= 5.0` AND `paired_t_stat <= -2.5` (`KEEP_APPROX`) to justify the quality trade, **and** the P1–P4 ladder (synthetic → multi-scene → temporal/RCAS → visual side-by-side / real-scene verification). Mandatory visual proof must be attached to any PR promoting an `approximate` target. (`APPROX_FAST` is a deprecated alias for `APPROXIMATE`.)
+
+### Automated Mutation Test Suite
+
+`autoresearch/tests/mutation_test.py` injects real shader bugs into temporary copies of the Lite kernels (never modifying tracked files) and verifies that the harnesses actually kill them, while calibrating that benign 1-LSB noise is rejected by `EXACT` but accepted by `INEXACT`/`APPROXIMATE`:
+
+```powershell
+# Chain-level mutants (needs fixtures + built chain_bench)
+python autoresearch/tests/mutation_test.py --mode chain --fixtures-dir <fixtures_dir>
+
+# End-to-end DLL mutants (needs official Lite DLL, reference DLL, SDK, oracle)
+python autoresearch/tests/mutation_test.py --mode all `
+  --fixtures-dir <fixtures_dir> --dll <official_lite.dll> --ref-dll <ref.dll> `
+  --ffx-sdk-root <SDK> --oracle <ffx_oracle.exe> --json-out mutation_report.json
+```
+
+It prints a `Mutant | EXACT | INEXACT | APPROXIMATE | Status` table and exits `0` iff every expectation passes. Run it after changing any gate threshold or verification logic.
 
 ## 5. Promoting a Verified Winner to a Target
 
@@ -100,9 +119,10 @@ Multiple parallel agents or worktrees may run independent loops concurrently acr
    ```powershell
    python provider/scripts/build_412_lite_dll.py --target <name> --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
    ```
-3. Run the full 12-case GPU verification matrix + per-pass timestamps:
+3. Run the full 14-case GPU verification matrix + per-pass timestamps under the target's declared `accuracy_tier`:
    ```powershell
-   python provider/scripts/verify_dll.py --dll <new.dll> --ref <generic_or_baseline.dll> --json-out <report.json>
+   python provider/scripts/verify_dll.py --dll <new.dll> --ref <generic_or_baseline.dll> `
+     --tier exact --json-out <report.json>
    ```
-   Confirm `12/12 PASS`, `badexp=0`, and `0` mismatched bytes vs reference.
+   Confirm `14/14 PASS`, `badexp=0`, and (for `exact`) `0` mismatched bytes vs reference. Declare `"accuracy_tier"` in `target.json` (`exact` / `inexact` / `approximate`); `--list-targets` prints it.
 4. Run the privacy & binary audit before opening a PR (see `CONTRIBUTING.md`).
