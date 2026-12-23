@@ -5,12 +5,14 @@ and runs its INT8 neural network on a GPU AMD never targeted: an NVIDIA
 GTX 1650 (TU117, Turing, no tensor cores). It has two parts:
 
 1. **Reverse engineering (main track).** We rewrote every GPU kernel of the
-   official FSR 4.1.1 INT8 pipeline — and the 10-pass **FSR 4.1.2 Lite** INT8
-   pipeline across all 9 lane tables (`1080 / 2160 / 4320 × Standard / UP / DRS`)
-   — from scratch in HLSL. The repo builds both into working, FFX-compatible
-   upscaler DLLs (including a bit-exact `--vega-fix` mode for AMD Vega / RDNA1
-   Windows D3D12 drivers). Along the way there are static-analysis tools for
-   the provider DLLs and a D3D12 benchmark harness.
+   official **FSR 4.1.1 / 4.1.2 Full** INT8 pipeline (the community 4.1.2 Full
+   INT8 build uses the same 28-pass model and `t18` weights as 4.1.1, producing
+   bit-identical outputs) — and the 10-pass **FSR 4.1.2 Lite** INT8 pipeline
+   across all 9 lane tables (`1080 / 2160 / 4320 × Standard / UP / DRS`) — from
+   scratch in HLSL. The repo builds both into working, FFX-compatible upscaler
+   DLLs (including a bit-exact `--vega-fix` mode for AMD Vega / RDNA1 Windows
+   D3D12 drivers). Along the way there are static-analysis tools for the
+   provider DLLs and a D3D12 benchmark harness.
 2. **Kernel-optimization flywheel (side project).** A small KernelBench-style
    rig. One neural-network operator is pinned down by a written contract and a
    byte-exact oracle, and CUDA, Triton and HLSL implementations compete to run
@@ -51,6 +53,7 @@ out of an official DLL that you supply.
 | 4.1.1 kernels, Quality class (1920x1080 output) | 27/27 dispatches plus AE byte-exact against AMD's kernels, on GPU state captured from a real game frame | [`docs/evidence411/`](docs/evidence411/) |
 | 4.1.1 kernels, 2160 and 4320 classes | 27/27 byte-exact against AMD's kernels on synthetic inputs (no game captures exist at these sizes) | [`docs/evidence411/2160/`](docs/evidence411/2160/), [`4320/`](docs/evidence411/4320/) |
 | Ultra Performance preset (3x), all three classes | 9/9 specialised kernels per class byte-exact against AMD's UP kernels | [`docs/evidence411/up/`](docs/evidence411/up/) |
+| **FSR 4.1.2 Full (non-Lite) vs 4.1.1** | Community Full 4.1.2 INT8 builds reuse the 4.1.1 host, 28-pass graph, and `t18` weights (changing only shader codegen for performance) and output **100% bit-identical** frames to 4.1.1 across all 5 tested modes (`quality/perf/up/ae 1080p`, `quality 2160p`). Our clean-room Full 4.1.1 `--vega-fix` DLL matches both **100% bit-exact** at 1080p (`99.993%`, `mean \|Δ\|=1.34e-6` at 2160p) | `bench/tools/build_411_dll.py` |
 | **FSR 4.1.2 Lite** (10-pass INT8 U-Net, all 9 lane tables: `1080/2160/4320 × Std/UP/DRS`) | Clean-room HLSL reading 100% of weights dynamically from `t18` (`t21_lite_std` / `t21_lite_up`, zero embedded weights). **100% bit-exact** on live Vega 8 at 1080p Quality, Performance, Ultra Performance, AE, and DRS `f0` (`0` mismatched bytes/frame vs fully Vega-patched official 4.1.2 Lite); **99.999%** on 2160p Std & UP (`78–91 dB`); verified live in-game (`FidelityFX_FSR.exe`, Sponza) with `badexp=0` | [`docs/FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md) |
 | **Vega 8 / RDNA1 `--vega-fix`** (4.1.1 + 4.1.2 Lite) | Bit-exact workaround for the Windows `amdxc64.dll` immediate-operand `Dot4AddI8Packed` miscompile (`unsafe_calls=0` across all 66 4.1.1 dot4 shaders + all Lite shaders); experimental `--vega-fp16` hook also kept in-tree | [`docs/VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md) |
 | Provider DLL built from these kernels | Builds from a fresh clone, and the build checks every compiled kernel against the exact bytes that were proven ([`kernel_pins.json`](bench/shaders/kernel_pins.json)). It loads in a game through the FFX API. One user ran it live in Cyberpunk 2077 (via OptiScaler) at Quality, Balanced and Performance with no visible artifacts | [`411_public_dll_build.json`](docs/evidence411/411_public_dll_build.json), [`411_cyberpunk_preset_matrix_20260907.json`](docs/evidence411/411_cyberpunk_preset_matrix_20260907.json) |
@@ -108,7 +111,7 @@ dxc bench/shaders/reimpl411/reimpl_pass4.hlsl -T cs_6_6 -E reimpl_pass4 -HV 2021
 # defines and SDK includes; bench/tools/build_411_dll.py is the reference compile.
 ```
 
-**Build the FSR 4.1.1 provider DLL.** This needs your own copy of the official 4.1.1
+**Build the FSR 4.1.1 / 4.1.2 Full provider DLL.** This needs your own copy of the official 4.1.1
 `amd_fidelityfx_upscaler_dx12.dll` (SHA-256 `d0dcccc7…`) and a FidelityFX-SDK
 checkout:
 
