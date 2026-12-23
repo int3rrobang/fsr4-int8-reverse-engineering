@@ -1,50 +1,74 @@
-# Open FSR 4 INT8: Clean-Room Shaders & GPU Optimization
+# Open FSR 4 INT8: Run & Speed Up FSR 4 on Your GPU
 
-Clean-room HLSL reimplementation of AMD's **FSR 4.1.2 Lite** (10-pass) and
-**FSR 4.1.1 / 4.1.2 Full** (28-pass) INT8 upscalers, packaged into a buildable
-DirectX 12 FFX provider DLL plus an autonomous HLSL & pass-graph optimization
-suite (`autoresearch/`).
+An open-source, from-scratch rewrite of AMD's **FSR 4** AI upscaler shaders
+(the fast 10-step **FSR 4.1.2 Lite** and the full 28-step **FSR 4.1.1 / 4.1.2**),
+packaged into a buildable DirectX 12 DLL plus a built-in benchmark & optimization
+harness.
 
-- **Works on AMD Vega / GCN5 on Windows** — to our knowledge the first open
-  FSR 4 provider with full bit-exact Windows Vega support (fixing the
-  `amdxc64.dll` `dot4` black-screen miscompile) *and* a dedicated Vega target
-  that runs **~2× faster** than Vega-patched stock shaders while remaining
-  **100% bit-exact**.
-- **Built for cross-GPU speedups** — canonical hardware-DP4A kernels
-  (`--target generic`) include folded structural optimizations (cooperative LDS
-  MuLaw tile, zero-waste `[numthreads(32,2,1)]`, dynamic sub-class dispatch),
-  and plugin GPU targets (`provider/shaders/targets/<arch>/target.json`) let
-  anyone optimize and contribute kernels for their own card.
-- **Zero proprietary binaries in git** — you supply your own official AMD DLL
-  and MIT FidelityFX-SDK checkout; the builder carves & hash-checks the network
-  weights (`t18`), compiles our clean-room HLSL in seconds via a parallel DXC
-  cache, and verifies the built DLL on your GPU.
+The goal is simple: **run FSR 4 on almost any DirectX 12 GPU** (AMD, NVIDIA, or
+Intel — including older cards where AMD's file gives a black screen), and **make
+it as fast as your specific graphics card allows** without changing the picture.
+
+> [!TIP]
+> **Want to make FSR 4 faster on your own GPU? Just point a coding agent at this repo.**
+>
+> Clone the repo, open your AI coding agent (Claude Code, Codex, Antigravity,
+> Cursor, `omp`, etc.), and tell it:
+>
+> *"Build and profile FSR 4.1.2 Lite on my GPU, then optimize it as hard as you can while staying 100% bit-exact."*
+>
+> Everything it needs is already wired in: [`AGENTS.md`](AGENTS.md) orients the
+> agent, [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md)
+> teaches it how to profile and hill-climb all 10 passes (with zero game captures
+> needed), and `verify_dll.py` automatically rejects any change that alters even
+> a single byte. That exact workflow is how we achieved the **2× speedup on Vega 8**
+> below!
+
+### Why this exists
+
+- **First open FSR 4 that works on Windows AMD Vega — and runs ~2× faster:**
+  AMD's official FSR 4 DLL produces a black screen on Windows Vega / GCN5 cards
+  due to a driver shader bug. Our rewrite fixes it cleanly, and our Vega-tuned
+  shaders run **~2× faster** (**2.68× at 720p**) while producing the **exact same
+  image, byte for byte**.
+- **Faster on other GPUs too — and easy to tune for yours:**
+  Even the generic build (`--target generic`) includes cross-GPU memory and
+  thread-layout wins. Adding a custom target for a new card (RDNA 1/2/3, RTX,
+  Intel Arc, etc.) is just dropping a folder into `provider/shaders/targets/<arch>/`.
+- **Clean & self-contained:**
+  No bulky AMD DLLs or proprietary game captures are stored in git. You point
+  the build script at your own copy of AMD's official FSR 4 DLL to extract the
+  trained network weights; everything else compiles from open HLSL in seconds.
 
 Independent research. Not affiliated with, endorsed by, or supported by AMD,
-NVIDIA, or Intel. Nearly all of the work was done by AI coding agents under
-human direction.
+NVIDIA, or Intel. Nearly all of the code and optimizations were produced by AI
+coding agents under human direction.
 
 ---
 
-## Headline Speedups (100% Bit-Exact)
+## Measured Speedups (First Datapoint: AMD Radeon Vega 8)
 
-Measured on **AMD Radeon Vega 8 (`gfx902`)** against our Vega-patched 4.1.2 Lite
-baseline (which matches Vega-patched official AMD 4.1.2 Lite **100.000000%
-bit-exact**, `0` mismatched bytes at 1080p):
+Measured on an **AMD Radeon Vega 8** laptop iGPU (`gfx902`) against our
+Vega-patched 4.1.2 Lite baseline (which matches Vega-patched official AMD 4.1.2
+Lite **byte for byte**, `0` mismatched bytes at 1080p) — just our first GPU
+datapoint, with more cards welcome via `verify_dll.py`:
 
-| Benchmark | Baseline (`old_vfix`) | Generic DP4A wins (`--target vega-fix`) | Vega target (`--target vega-opt`) | Gain & Parity |
+<p align="center">
+  <img src="docs/img/vega8-speedup.svg" width="760" alt="FSR 4.1.2 Lite frame time speedup chart on AMD Radeon Vega 8: 2.08x at 1080p locked, 1.94x at 1080p boost, 2.68x at 720p boost, 100% bit-exact">
+</p>
+
+| Test | Original baseline | Generic wins (`--target vega-fix`) | Vega-tuned (`--target vega-opt`) | Speedup & Picture |
 |---|---:|---:|---:|---|
-| **1080p Quality — standalone locked-clock (`SetStablePowerState`)** | `64.70 ms` | — | **`31.11 ms`** | **`2.08×` (`-51.9%`)**, 0 mismatches (`PRE` 2.13×, `pass1..3` 1.57×, `POST` 2.70×) |
-| **1080p Quality — full 9-pass DLL (`ffx_oracle`, boost)** | `41.08 ms` | `30.24 ms` (`1.36×`) | **`21.16 ms`** | **`1.94×` (`-48.5%`)**, 100% bit-exact (`0` mismatches) |
-| **720p Quality — full 9-pass DLL (`ffx_oracle`, boost)** | `26.82 ms` | `14.53 ms` (`1.85×`) | **`10.01 ms`** | **`2.68×` (`-62.7%`)**, 100% bit-exact (`0` mismatches) |
-| **Live Sponza 1080p Quality (`1280×703 → 1920×1055`, FG off)** | `121.14 ms` (`8.26 FPS`) | `111.31 ms` (`8.98 FPS`) | **`99.65 ms` (`10.03 FPS`)** | **`-21.5 ms` / `+21.4%` total FPS**, `q_corr = 1.000`, `badexp = 0` |
-| **Live Sponza 720p Quality (`853×480 → 1280×720`, FG off)** | `93.97 ms` (`10.64 FPS`) | `81.85 ms` (`12.22 FPS`) | **`76.98 ms` (`12.99 FPS`)** | **`-17.0 ms` / `+22.1%` total FPS**, `q_corr = 1.000`, `badexp = 0` |
+| **1080p Quality — fixed GPU clock (`SetStablePowerState`)** | `64.70 ms` | — | **`31.11 ms`** | **`2.08×` faster (`-51.9%`)**, 0 changed bytes (`PRE` 2.13×, neural 1.57×, `POST` 2.70×) |
+| **1080p Quality — full upscaler DLL (`ffx_oracle`, boost)** | `41.08 ms` | `30.24 ms` (`1.36×`) | **`21.16 ms`** | **`1.94×` faster (`-48.5%`)**, 100% bit-exact |
+| **720p Quality — full upscaler DLL (`ffx_oracle`, boost)** | `26.82 ms` | `14.53 ms` (`1.85×`) | **`10.01 ms`** | **`2.68×` faster (`-62.7%`)**, 100% bit-exact |
+| **Real game demo (Sponza, 1080p Quality, FG off)** | `121.14 ms` (`8.26 FPS`) | `111.31 ms` (`8.98 FPS`) | **`99.65 ms` (`10.03 FPS`)** | **`-21.5 ms` / `+21.4%` total FPS**, identical look (`q_corr = 1.000`) |
+| **Real game demo (Sponza, 720p Quality, FG off)** | `93.97 ms` (`10.64 FPS`) | `81.85 ms` (`12.22 FPS`) | **`76.98 ms` (`12.99 FPS`)** | **`-17.0 ms` / `+22.1%` total FPS**, identical look (`q_corr = 1.000`) |
 
-*Generic DP4A GPUs (NVIDIA Turing+, AMD RDNA 2/3, Intel Arc) automatically get
-the folded hardware-agnostic wins in `--target generic` (cooperative 24×25 LDS
-MuLaw tile eliminating `tile[4][4]` VGPR spilling in `POST`, `[numthreads(32,2,1)]`
-eliminating 6.25% idle tail lanes in `pass2`/`pass3`, AoS `uint4` LDS in `pass1`,
-and dynamic sub-class dispatch scaling).*
+*Other GPUs (NVIDIA Turing+, AMD RDNA 2/3, Intel Arc) automatically inherit the
+generic wins in `--target generic` (shared-memory input tiling in `POST` to cut
+register spills, zero-waste threadgroups in `pass2`/`pass3`, and scaling middle
+passes down at sub-1080p resolutions like 720p).*
 
 ---
 
