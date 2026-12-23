@@ -254,6 +254,49 @@ def check_pin(src, out):
         sys.exit(2)
 
 
+
+VEGA_CANDIDATES = SHADERS / "vega8_candidates"
+
+
+def resolve_vega_src(src, vega_mode):
+    """When --vega-fix or --vega-fp16 is active, substitute the instrumented
+    Vega-safe HLSL from bench/shaders/vega8_candidates/<subdir>/<name> if it exists."""
+    if not vega_mode:
+        return src
+    try:
+        rel = Path(src).resolve().relative_to(SHADERS.resolve())
+        cand = VEGA_CANDIDATES / rel
+        if cand.is_file():
+            return cand
+    except ValueError:
+        pass
+    cand_flat = VEGA_CANDIDATES / Path(src).name
+    return cand_flat if cand_flat.is_file() else src
+
+
+def vega_extra_flags(vega_mode):
+    if vega_mode == "dyn":
+        return ["-DFSR4_VEGA_DOT4_DYN=1", "-I", str(SHADERS)]
+    if vega_mode == "fp16":
+        return ["-DFSR4_VEGA_FP16_DOT4=1", "-enable-16bit-types", "-I", str(SHADERS)]
+    return []
+
+
+def verify_vega_dxil(dxc, dxbc_path):
+    """Audit compiled DXBC via vega_dot4_dyn_dxil.py --verify (fail-closed)."""
+    ll_txt = run([dxc, "-dumpbin", str(dxbc_path)]).stdout
+    ll_path = Path(dxbc_path).with_suffix(".ll")
+    ll_path.write_text(ll_txt, encoding="utf8")
+    r = subprocess.run(
+        [sys.executable, str(HERE.parent / "vega_dot4_dyn_dxil.py"), "--verify", str(ll_path)],
+        capture_output=True, text=True,
+    )
+    ll_path.unlink(missing_ok=True)
+    if r.returncode != 0:
+        print(f"VEGA DOT4 SAFETY AUDIT FAILED on {dxbc_path.name}:\n{r.stdout}{r.stderr}")
+        sys.exit(2)
+
+
 def compile_spec(stem, src, ffx_sdk):
     """Per-kernel dxc arguments (pre_rev_411 defines = evidence-pinned Quality
     permutation; the RESOLUTION define selects the 1080/2160/4320 geometry)."""
@@ -356,7 +399,17 @@ def main():
     ap.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     ap.add_argument("--codegen-only", action="store_true")
     ap.add_argument("--smoke", action="store_true", help="run the CPU-only smoke test on the built DLL")
+    ap.add_argument("--vega-fix", action="store_true",
+                    help="build Vega/RDNA1-safe kernels (-DFSR4_VEGA_DOT4_DYN=1, PR #66 workaround; skips stock DXBC pins and runs DXIL safety audit)")
+    ap.add_argument("--vega-fp16", action="store_true",
+                    help="build Vega 8 2x-rate packed-FP16 dot4 kernels (-DFSR4_VEGA_FP16_DOT4=1 -enable-16bit-types; skips stock DXBC pins and runs DXIL safety audit)")
     args = ap.parse_args()
+    if args.vega_fix and args.vega_fp16:
+        print('Specify at most one of --vega-fix or --vega-fp16')
+        sys.exit(2)
+    vega_mode = 'fp16' if args.vega_fp16 else ('dyn' if args.vega_fix else None)
+    if vega_mode:
+        print(f'== Vega 8 mode enabled: {vega_mode} (stock DXBC pins bypassed; DXIL safety audit active) ==')
 
     build_dir = Path(args.build_dir).resolve()
     gen = Path(args.gen_dir).resolve() if args.gen_dir else build_dir / "gen"
@@ -392,13 +445,20 @@ def main():
         for p in load_passes(mpath):
             if "AUTOEXPOSURE" in p["pix_pass"]:
                 continue  # AE is shared by all lanes; compiled below
-            src = PUBLIC_ROOT / p["kernel"]
+            orig_src = PUBLIC_ROOT / p["kernel"]
+            src = resolve_vega_src(orig_src, vega_mode)
             if not src.is_file():
                 print(f"missing kernel source {src} (fail-closed)")
                 sys.exit(2)
             out = dxbc_dir / f"{suffix or '_q'}_{src.stem}.dxbc"
-            run([dxc, str(src)] + compile_spec(src.stem, src, ffx_sdk) + ["-Fo", str(out)])
-            check_pin(src, out)
+            spec = compile_spec(orig_src.stem, orig_src, ffx_sdk)
+            if vega_mode and src != orig_src:
+                spec = spec + vega_extra_flags(vega_mode)
+            run([dxc, str(src)] + spec + ["-Fo", str(out)])
+            if vega_mode:
+                verify_vega_dxil(dxc, out)
+            else:
+                check_pin(orig_src, out)
             compiled[(suffix, p["pix_pass"])] = out.read_bytes()
             print(f"  {suffix or 'quality'} {p['pix_pass']}: {src.name} ({len(compiled[(suffix, p['pix_pass'])])} B)")
 
@@ -410,11 +470,19 @@ def main():
             if not src.is_file():
                 print(f"missing UP kernel source {src} (fail-closed)")
                 sys.exit(2)
-            out = dxbc_dir / f"up{fam or '_q'}_{src.stem}.dxbc"
-            run([dxc, str(src), "-T", "cs_6_6", "-E", up_entry(n, fam), "-HV", "2021", "-O3",
-                 "-no-warnings", "-I", str(SHADERS / "reimpl411"), "-I", str(src.parent)]
-                + pinned_flags(src) + ["-Fo", str(out)])
-            check_pin(src, out)
+            orig_up_src = src
+            v_up_src = resolve_vega_src(orig_up_src, vega_mode)
+            out = dxbc_dir / f"up{fam or '_q'}_{orig_up_src.stem}.dxbc"
+            up_cmd = ([dxc, str(v_up_src), "-T", "cs_6_6", "-E", up_entry(n, fam), "-HV", "2021", "-O3",
+                       "-no-warnings", "-I", str(SHADERS / "reimpl411"), "-I", str(orig_up_src.parent)]
+                      + pinned_flags(orig_up_src))
+            if vega_mode and v_up_src != orig_up_src:
+                up_cmd = up_cmd + vega_extra_flags(vega_mode)
+            run(up_cmd + ["-Fo", str(out)])
+            if vega_mode:
+                verify_vega_dxil(dxc, out)
+            else:
+                check_pin(orig_up_src, out)
             compiled[(f"up{fam}", f"FFX_FSR4_PASS_{n}")] = out.read_bytes()
             up_kernel_path[(fam, n)] = src.relative_to(PUBLIC_ROOT).as_posix()
             print(f"  UP{fam or '_1080'} FFX_FSR4_PASS_{n}: {src.name} "
@@ -475,8 +543,15 @@ def main():
         variants = {}
         for cs in COLOR_CS:
             out = dxbc_dir / f"color_{stem}_cs{cs}.dxbc"
-            run([dxc, str(src)] + color_spec(stage, res, cs, src, ffx_sdk) + ["-Fo", str(out)])
-            check_color_pin(stem, cs, out)
+            c_src = resolve_vega_src(src, vega_mode)
+            c_spec = color_spec(stage, res, cs, src, ffx_sdk)
+            if vega_mode and c_src != src:
+                c_spec = c_spec + vega_extra_flags(vega_mode)
+            run([dxc, str(c_src)] + c_spec + ["-Fo", str(out)])
+            if vega_mode:
+                verify_vega_dxil(dxc, out)
+            else:
+                check_color_pin(stem, cs, out)
             if declares_exposure(dxc, out):
                 print(f"colour {stem} cs{cs} declares an exposure SRV (fail-closed)")
                 sys.exit(2)
