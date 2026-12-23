@@ -160,15 +160,51 @@ def _bench(exe: Path, baseline: Path, candidate: Path | None,
     return result
 
 
+TRACKS = ("EXACT", "INEXACT", "APPROXIMATE")
+TRACK_ALIASES = {"APPROX_FAST": "APPROXIMATE"}
+
+
+def _normalize_track(track: str) -> str:
+    track = TRACK_ALIASES.get(track, track)
+    if track not in TRACKS:
+        raise ValueError(f"unsupported track: {track}")
+    return track
+
+
+def _default_min_psnr(track: str) -> float:
+    return 50.0 if track == "INEXACT" else 40.0
+
+
 def _fixture_correctness(result: dict[str, Any], track: str, min_psnr: float) -> tuple[bool, int]:
     corr = result.get("correctness") or {}
     mismatch = corr.get("mismatch_bytes")
     psnr = corr.get("psnr_db")
+    maxabs = corr.get("max_abs_i8")
+    bias = corr.get("signed_bias")
+    hist_d2 = corr.get("hist_d2")
+    hist_gt4 = corr.get("hist_gt4")
+    total_bytes = corr.get("total_bytes")
     ok = True
-    if track == "EXACT" and mismatch is not None and mismatch > 0:
-        ok = False
-    if track == "APPROX_FAST" and psnr is not None and psnr < min_psnr:
-        ok = False
+    if track == "EXACT":
+        if mismatch is not None and mismatch > 0:
+            ok = False
+    elif track == "INEXACT":
+        if psnr is not None and psnr < min_psnr:
+            ok = False
+        if maxabs is not None and maxabs > 2:
+            ok = False
+        if hist_gt4 is not None and hist_gt4 > 0:
+            ok = False
+        if bias is not None and abs(bias) > 0.05:
+            ok = False
+        if hist_d2 is not None and total_bytes:
+            if hist_d2 / max(int(total_bytes), 1) > 0.005:
+                ok = False
+    elif track == "APPROXIMATE":
+        if psnr is not None and psnr < min_psnr:
+            ok = False
+        if bias is not None and abs(bias) > 0.5:
+            ok = False
     return ok, int(mismatch or 0)
 
 
@@ -185,8 +221,11 @@ def _verdict(result: dict[str, Any], track: str, min_psnr: float,
     paired_t = ab.get("paired_t_stat")
     if not isinstance(speedup, (int, float)) or not isinstance(paired_t, (int, float)):
         return "REJECT_NOISE"
-    if speedup >= 1.0 and paired_t <= -2.5:
-        return "KEEP_EXACT" if track == "EXACT" else "KEEP_APPROX"
+    if track == "APPROXIMATE":
+        if speedup >= 5.0 and paired_t <= -2.5:
+            return "KEEP_APPROX"
+    elif speedup >= 1.0 and paired_t <= -2.5:
+        return "KEEP_EXACT" if track == "EXACT" else "KEEP_INEXACT"
     if speedup <= -1.0 and paired_t >= 2.5:
         return "REJECT_SLOWER"
     return "REJECT_NOISE"
@@ -212,6 +251,14 @@ def _emit_omp_metrics(result: dict[str, Any] | None, total_mismatch: int,
         print(f"METRIC baseline_ms={baseline_ms:.6f}")
         print(f"METRIC speedup_pct={(speedup_pct or 0.0):.6f}")
     print(f"METRIC mismatch_bytes={total_mismatch}")
+    corr = (result or {}).get("correctness") or {}
+    psnr = corr.get("psnr_db")
+    psnr_val = 999.0 if psnr is None else float(psnr)
+    max_abs_delta = float(corr.get("max_abs_i8") or 0)
+    signed_bias = float(corr.get("signed_bias") or 0.0)
+    print(f"METRIC psnr_db={psnr_val:.6f}")
+    print(f"METRIC max_abs_delta={max_abs_delta:.6f}")
+    print(f"METRIC signed_bias={signed_bias:.6f}")
 
 
 def main() -> int:
@@ -227,8 +274,9 @@ def main() -> int:
     ap.add_argument("--rga", default=None)
     ap.add_argument("--vega-fix", action="store_true")
     ap.add_argument("--vega-fp16", action="store_true")
-    ap.add_argument("--track", choices=("EXACT", "APPROX_FAST"))
-    ap.add_argument("--min-psnr-db", type=float, default=40.0)
+    ap.add_argument("--track", choices=("EXACT", "INEXACT", "APPROXIMATE", "APPROX_FAST"),
+                    help="accuracy tier (APPROX_FAST is a deprecated alias for APPROXIMATE)")
+    ap.add_argument("--min-psnr-db", type=float, default=None)
     ap.add_argument("--warmup", type=int, default=30)
     ap.add_argument("--iters", type=int, default=100)
     ap.add_argument("--pairs", type=int, default=5)
@@ -265,9 +313,10 @@ def main() -> int:
             primary = name
             checked = [name]
         args.fixture = primary
-        track = args.track or (_json_file(args.candidate or args.baseline).get("track", "EXACT"))
-        if track not in ("EXACT", "APPROX_FAST"):
-            raise ValueError(f"unsupported track: {track}")
+        track = _normalize_track(
+            args.track or (_json_file(args.candidate or args.baseline).get("track", "EXACT"))
+        )
+        min_psnr = args.min_psnr_db if args.min_psnr_db is not None else _default_min_psnr(track)
         vega_mode = "dyn" if args.vega_fix else ("fp16" if args.vega_fp16 else None)
         cache_dir = PUBLIC_ROOT / ".dxbc_cache"
         temp_dir = Path(tempfile.mkdtemp(prefix="autoresearch_eval_"))
@@ -310,10 +359,15 @@ def main() -> int:
             correctness_ok = True
             if candidate is not None:
                 for fx in checked:
-                    ok, mism = _fixture_correctness(results[fx], track, args.min_psnr_db)
+                    ok, mism = _fixture_correctness(results[fx], track, min_psnr)
+                    corr = results[fx].get("correctness") or {}
                     correctness_by_fixture[fx] = {
                         "mismatch_bytes": mism,
-                        "psnr_db": (results[fx].get("correctness") or {}).get("psnr_db"),
+                        "psnr_db": corr.get("psnr_db"),
+                        "signed_bias": corr.get("signed_bias"),
+                        "max_abs_delta": corr.get("max_abs_i8"),
+                        "hist_d2": corr.get("hist_d2"),
+                        "hist_gt4": corr.get("hist_gt4"),
                         "ok": ok,
                     }
                     total_mismatch += mism
@@ -323,7 +377,7 @@ def main() -> int:
             output["chain_bench"] = primary_result
             output["correctness_by_fixture"] = correctness_by_fixture
             output["total_mismatch_bytes"] = total_mismatch
-            output["verdict"] = _verdict(primary_result, track, args.min_psnr_db, candidate is not None,
+            output["verdict"] = _verdict(primary_result, track, min_psnr, candidate is not None,
                                          args.correctness_only, correctness_ok)
         if args.rga:
             output["rga"] = {"requested": args.rga, "status": "not_available_in_chain_bench_contract"}

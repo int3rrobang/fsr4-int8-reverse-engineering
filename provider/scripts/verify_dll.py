@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: MIT
 """Drive ffx_oracle.exe across a fixed GPU verification matrix.
 
-Runs 12 synthetic correctness cases (and two per-pass GPU timing legs) against
+Runs 14 synthetic correctness cases (and two per-pass GPU timing legs) against
 an FFX-compatible upscaler provider DLL, optionally comparing every frame
-byte-for-byte against a reference DLL. Prints a human-readable table and can
-emit a privacy-free JSON report (basenames only, no local paths) suitable for
-attaching to a pull request or issue.
+against a reference DLL under the `exact` / `inexact` / `approximate` accuracy
+tier. Prints a human-readable table and can emit a privacy-free JSON report
+(basenames only, no local paths) suitable for attaching to a pull request or
+issue.
 
 Exit codes: 0 = all checks passed; 1 = verification failure; 2 = setup error.
 """
@@ -44,6 +45,8 @@ CASES: list[tuple[str, str, str, int, list[str]]] = [
     ("cs_nonlin", "1280x720", "1920x1080", 1, ["--colorspace", "1"]),
     ("cs_srgb", "1280x720", "1920x1080", 1, ["--colorspace", "2"]),
     ("cs_pq", "1280x720", "1920x1080", 1, ["--colorspace", "3"]),
+    ("std_1080_rcas", "1280x720", "1920x1080", 2, ["--sharpen", "0.8"]),
+    ("temporal_mv_1080", "1280x720", "1920x1080", 16, ["--mv", "4.5,-2.25"]),
 ]
 
 # name, render, output, frames
@@ -130,6 +133,7 @@ def run_oracle(
     extra: list[str],
     ref: Path | None,
     adapter: str | None,
+    report_diff: bool = False,
 ) -> dict[str, Any]:
     cmd = [
         str(oracle),
@@ -147,6 +151,8 @@ def run_oracle(
         cmd += ["--ref", str(ref)]
     if adapter:
         cmd += ["--adapter", adapter]
+    if report_diff:
+        cmd.append("--report-diff")
     cmd += extra
     try:
         proc = subprocess.run(
@@ -176,13 +182,20 @@ def run_oracle(
     return {"exit_code": proc.returncode, "data": data, "error": error}
 
 
+_REF_METRIC_KEYS = (
+    "mismatch_bytes", "max_abs_diff", "rmse", "psnr_db", "signed_bias",
+    "p999_abs_diff", "q_corr", "q_resid", "border_max_abs_diff",
+)
+
+
 def summarize_case(name: str, render: str, output: str, frames: int,
-                   extra: list[str], run: dict[str, Any]) -> dict[str, Any]:
+                   extra: list[str], run: dict[str, Any],
+                   tier: str = "exact") -> dict[str, Any]:
     data = run.get("data")
     exit_code = run["exit_code"]
     error = run.get("error")
     if data is None:
-        return {
+        result: dict[str, Any] = {
             "name": name,
             "render": render,
             "output": output,
@@ -194,18 +207,23 @@ def summarize_case(name: str, render: str, output: str, frames: int,
             "badexp": [],
             "removed": [],
             "nz_ratio": [],
-            "mismatch_bytes": [],
-            "max_abs_diff": [],
+            "d_temp": [],
             "exact": False,
+            "tier": tier,
             "error": error or f"oracle exit code {exit_code}",
         }
+        for key in _REF_METRIC_KEYS:
+            result[key] = []
+        return result
     frame_list = data.get("frames") or []
     ref = data.get("ref")
     ref_frames = (ref or {}).get("frames") or []
+    have_ref = ref is not None
     exact = True
-    if ref is not None:
+    if have_ref:
         exact = all(bool(f.get("exact")) for f in ref_frames) and len(ref_frames) == len(frame_list)
-    passed = (
+
+    hard_ok = (
         exit_code == 0
         and bool(data.get("ok"))
         and len(frame_list) == frames
@@ -213,9 +231,60 @@ def summarize_case(name: str, render: str, output: str, frames: int,
             f.get("rc") == 0 and f.get("removed") == 0 and f.get("badexp") == 0
             for f in frame_list
         )
-        and exact
     )
-    return {
+
+    tier_ok = True
+    tier_error: str | None = None
+    if tier == "exact":
+        if not exact:
+            tier_ok = False
+            tier_error = "reference mismatch"
+    elif not have_ref or len(ref_frames) != len(frame_list):
+        tier_ok = False
+        tier_error = f"{tier} tier requires --ref with matching frames"
+    else:
+        for f in ref_frames:
+            psnr = f.get("psnr_db")
+            bias = f.get("signed_bias")
+            q_corr = f.get("q_corr")
+            if tier == "inexact":
+                if psnr is None or psnr < 48.0:
+                    tier_ok, tier_error = False, "psnr_db < 48.0"
+                elif bias is None or abs(bias) > 0.005:
+                    tier_ok, tier_error = False, "|signed_bias| > 0.005"
+                elif q_corr is None or q_corr < 0.9999:
+                    tier_ok, tier_error = False, "q_corr < 0.9999"
+                elif f.get("p999_abs_diff") is None or f["p999_abs_diff"] > 0.02:
+                    tier_ok, tier_error = False, "p999_abs_diff > 0.02"
+                elif f.get("border_max_abs_diff") is None or f["border_max_abs_diff"] > 0.05:
+                    tier_ok, tier_error = False, "border_max_abs_diff > 0.05"
+            else:  # approximate
+                if psnr is None or psnr < 38.0:
+                    tier_ok, tier_error = False, "psnr_db < 38.0"
+                elif bias is None or abs(bias) > 0.02:
+                    tier_ok, tier_error = False, "|signed_bias| > 0.02"
+                elif q_corr is None or q_corr < 0.995:
+                    tier_ok, tier_error = False, "q_corr < 0.995"
+                elif f.get("q_resid") is None or f["q_resid"] > 0.03:
+                    tier_ok, tier_error = False, "q_resid > 0.03"
+                elif f.get("border_max_abs_diff") is None or f["border_max_abs_diff"] > 0.10:
+                    tier_ok, tier_error = False, "border_max_abs_diff > 0.10"
+            if not tier_ok:
+                break
+        if tier_ok and name == "temporal_mv_1080":
+            rmse = [f.get("rmse") for f in ref_frames]
+            if len(rmse) >= 2 and isinstance(rmse[1], (int, float)) and isinstance(rmse[-1], (int, float)):
+                factor = 1.5 if tier == "inexact" else 2.0
+                floor = 1e-4 if tier == "inexact" else 5e-4
+                if rmse[-1] > max(factor * rmse[1], floor):
+                    tier_ok = False
+                    tier_error = "temporal error amplification"
+            else:
+                tier_ok = False
+                tier_error = "temporal metrics missing"
+
+    passed = hard_ok and tier_ok
+    result = {
         "name": name,
         "render": render,
         "output": output,
@@ -227,11 +296,14 @@ def summarize_case(name: str, render: str, output: str, frames: int,
         "badexp": [f.get("badexp") for f in frame_list],
         "removed": [f.get("removed") for f in frame_list],
         "nz_ratio": [f.get("nz_ratio") for f in frame_list],
-        "mismatch_bytes": [f.get("mismatch_bytes") for f in ref_frames],
-        "max_abs_diff": [f.get("max_abs_diff") for f in ref_frames],
+        "d_temp": [f.get("d_temp") for f in frame_list],
         "exact": exact,
-        "error": error if error else None,
+        "tier": tier,
+        "error": error if error else tier_error,
     }
+    for key in _REF_METRIC_KEYS:
+        result[key] = [f.get(key) for f in ref_frames]
+    return result
 
 
 def summarize_timing(name: str, render: str, output: str, frames: int,
@@ -269,12 +341,35 @@ def summarize_timing(name: str, render: str, output: str, frames: int,
     }
 
 
+def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    psnrs = [v for c in cases for v in c.get("psnr_db", []) if isinstance(v, (int, float))]
+    absdiffs = [v for c in cases for v in c.get("max_abs_diff", []) if isinstance(v, (int, float))]
+    biases = [abs(v) for c in cases for v in c.get("signed_bias", []) if isinstance(v, (int, float))]
+    qcorrs = [v for c in cases for v in c.get("q_corr", []) if isinstance(v, (int, float))]
+    growth: float | None = None
+    temporal = next((c for c in cases if c["name"] == "temporal_mv_1080"), None)
+    if temporal is not None:
+        rmse = temporal.get("rmse") or []
+        if (len(rmse) >= 2 and isinstance(rmse[1], (int, float))
+                and isinstance(rmse[-1], (int, float))):
+            growth = rmse[-1] / max(rmse[1], 1e-9)
+    return {
+        "min_psnr_db": min(psnrs) if psnrs else None,
+        "max_abs_diff": max(absdiffs) if absdiffs else None,
+        "max_signed_bias": max(biases) if biases else None,
+        "min_q_corr": min(qcorrs) if qcorrs else None,
+        "temporal_growth_ratio": growth,
+    }
+
+
 def print_table(adapter: str, provider_version: str, dll_name: str,
                 cases: list[dict[str, Any]], timings: list[dict[str, Any]],
-                ref_name: str | None, have_ref: bool) -> None:
+                ref_name: str | None, have_ref: bool,
+                tier: str = "exact") -> None:
     print("== FSR4 provider GPU verification ==")
     print(f"adapter:  {adapter or '(unknown)'}")
     print(f"provider: {dll_name}  version={provider_version or '(unknown)'}")
+    print(f"tier:     {tier}")
     if have_ref:
         print(f"reference: {ref_name}")
     print()
@@ -292,7 +387,12 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
         row = f"{c['name']:<14} {geom:<27} {c['frames']:>6}  {result:<6} {fnv0:<17} {badexp:>6} {'yes' if removed else 'no':>7}"
         if have_ref:
             mism = sum(int(v or 0) for v in c["mismatch_bytes"])
-            row += f"  {'exact' if c['exact'] else 'DIFF':<10} {mism:>8}"
+            if tier == "exact":
+                row += f"  {'exact' if c['exact'] else 'DIFF':<10} {mism:>8}"
+            else:
+                psnrs = [v for v in c.get("psnr_db", []) if isinstance(v, (int, float))]
+                tag = f"{min(psnrs):.1f}dB" if psnrs else "-"
+                row += f"  {tag:<10} {mism:>8}"
         print(row)
         if c.get("error"):
             print(f"    error: {c['error']}")
@@ -323,6 +423,8 @@ def main(argv: list[str] | None = None) -> int:
         help="cross-process GPU lock file (default: autoresearch/.gpu.lock)",
     )
     parser.add_argument("--skip-timings", action="store_true", help="run the correctness matrix only")
+    parser.add_argument("--tier", choices=("exact", "inexact", "approximate"), default="exact",
+                        help="accuracy tier gate (default: exact)")
     parser.add_argument("--json-out", default=None, help="write a privacy-free JSON report")
     args = parser.parse_args(argv)
 
@@ -356,8 +458,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with FileLock(lock_path):
             for name, render, output, frames, extra in CASES:
-                run = run_oracle(oracle, dll, render, output, frames, extra, ref, args.adapter)
-                case = summarize_case(name, render, output, frames, extra, run)
+                run = run_oracle(oracle, dll, render, output, frames, extra, ref,
+                                 args.adapter, report_diff=args.tier != "exact")
+                case = summarize_case(name, render, output, frames, extra, run, tier=args.tier)
                 cases.append(case)
                 data = run.get("data")
                 if isinstance(data, dict):
@@ -375,7 +478,8 @@ def main(argv: list[str] | None = None) -> int:
             if not args.skip_timings:
                 for name, render, output, frames in TIMING_LEGS:
                     run = run_oracle(
-                        oracle, dll, render, output, frames, ["--stages"], ref, args.adapter
+                        oracle, dll, render, output, frames, ["--stages"], ref, args.adapter,
+                        report_diff=args.tier != "exact",
                     )
                     timings.append(summarize_timing(name, render, output, frames, run))
                     data = run.get("data")
@@ -402,7 +506,12 @@ def main(argv: list[str] | None = None) -> int:
         timings,
         ref.name if ref is not None else None,
         ref is not None,
+        tier=args.tier,
     )
+    if args.tier == "approximate":
+        print()
+        print("NOTE: approximate targets additionally require visual side-by-side / "
+              "real-scene verification (P4) in PRs.")
     print()
     print(f"matrix: {sum(1 for c in cases if c['passed'])}/{len(cases)} passed")
     if timings:
@@ -424,9 +533,11 @@ def main(argv: list[str] | None = None) -> int:
                 if ref is not None
                 else None
             ),
+            "tier": args.tier,
             "all_passed": all_passed,
             "matrix_passed": matrix_ok,
             "timings_passed": timings_ok,
+            "summary": summarize_metrics(cases),
             "cases": cases,
             "timings": {t["name"]: t for t in timings},
         }

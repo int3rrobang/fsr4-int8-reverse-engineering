@@ -3,6 +3,7 @@
   "name": "vega-opt",
   "aliases": ["vega_gfx9"],
   "description": "AMD Vega / GCN5 (gfx902, gfx900, gfx90c) 100% bit-exact FP32-matmul target with zero dot4AddPacked calls (~2x speedup).",
+  "accuracy_tier": "exact",
   "gpus": ["AMD Radeon Vega 8 (gfx902)", "AMD Radeon RX Vega 56/64 (gfx900)", "AMD Radeon Vega 7/8 Renoir/Cezanne (gfx90c)"],
   "t18_layout": "vega_fp32",
   "cmake_defines": {

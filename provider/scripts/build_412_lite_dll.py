@@ -248,6 +248,8 @@ def main():
     ap.add_argument("--target", choices=all_target_names, default=None,
                     help="Shader/backend target (builtin: generic, vega-fix, vega-fp16; "
                          "plugin targets from provider/shaders/targets/*/target.json). Use --list-targets to inspect.")
+    ap.add_argument("--override-shader", action="append", default=[], metavar="PIX=PATH",
+                    help="Override a pass shader source path (repeatable; absolute paths allowed; for testing)")
     ap.add_argument("--list-targets", action="store_true", help="List available builtin and plugin targets and exit")
     ap.add_argument("--vega-fix", action="store_true", help="Alias for --target vega-fix")
     ap.add_argument("--vega-fp16", action="store_true", help="Alias for --target vega-fp16")
@@ -259,14 +261,15 @@ def main():
     args = ap.parse_args()
 
     if args.list_targets:
-        print("Builtin targets: generic, vega-fix, vega-fp16")
+        print("Builtin targets: generic, vega-fix, vega-fp16 (accuracy_tier=exact)")
         seen = set()
         for spec in plugin_targets.values():
             if spec["name"] in seen:
                 continue
             seen.add(spec["name"])
             aliases = f" (aliases: {', '.join(spec.get('aliases', []))})" if spec.get("aliases") else ""
-            print(f"Plugin target  : {spec['name']}{aliases} — {spec.get('description', '')}")
+            tier = spec.get("accuracy_tier", "exact")
+            print(f"Plugin target  : {spec['name']}{aliases} [accuracy_tier={tier}] — {spec.get('description', '')}")
         return 0
 
     if not args.dll or not args.ffx_sdk_root:
@@ -344,7 +347,17 @@ def main():
         "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/internal/shaders"),
     ]
 
-    target_overrides = plugin_spec["overrides"] if plugin_spec else {}
+    target_overrides = dict(plugin_spec["overrides"]) if plugin_spec else {}
+    for item in args.override_shader:
+        if "=" not in item:
+            print(f"invalid --override-shader (want PIX=PATH): {item}")
+            return 2
+        pix, path = item.split("=", 1)
+        override_path = Path(path).resolve()
+        if not override_path.is_file():
+            print(f"override shader does not exist: {override_path}")
+            return 2
+        target_overrides[pix] = override_path.as_posix()
     target_has_dot4 = plugin_spec.get("has_dot4", True) if plugin_spec else True
 
     def kernel_for(pix: str, default_rel: str) -> str:
