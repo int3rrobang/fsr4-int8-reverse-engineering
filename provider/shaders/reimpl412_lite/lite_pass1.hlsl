@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Clean-room FSR 4.1.2 Lite 1080p pass1 kernel (ConvNeXtBlock 16ch + 2x2 downsample -> 32ch).
+// Clean-room FSR 4.1.2 Lite pass1 kernel (ConvNeXtBlock 16ch + 2x2 downsample -> 32ch).
 // All weights and biases are read dynamically from InitializerBuffer (t18); zero embedded weights.
 // Vega-safe dot4 support via vega_dot4_fix.hlsli (FSR4_VEGA_DOT4_DYN / FSR4_VEGA_FP16_DOT4).
+// Structural wins folded in (bit-exact, hardware-agnostic DP4A):
+//   - AoS uint4 cnbOutputs[128] LDS layout (4x fewer LDS ops),
+//   - drops redundant clamp() in rq_*_s (pack_clamp_s8 already saturates),
+//   - unconditional Stage 1 3x3 loads (lite_pass0_post zero-pads the 1-px border + corner).
 
 #include "../vega_dot4_fix.hlsli"
 #ifndef LITE_K
@@ -18,24 +22,25 @@
 #define LITE_OFF_S2 (2u * LITE_OFF_S1)
 #define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
 
-
 ByteAddressBuffer InitializerBuffer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);
 
-// LDS tile: [gtid.y (0..1)][gtid.x>>2 (0..15)][sub_x (0..1)][sub_y (0..1)][dword (0..3)] = 512 uints
-groupshared uint cnbOutputs[512];
+// LDS tile: [gtid.y (0..1)][gtid.x>>2 (0..15)][sub_x (0..1)][sub_y (0..1)] = 128 uint4
+groupshared uint4 cnbOutputs[128];
 
 int rq_even_s(int v, uint s)
 {
     int half_m1 = int(1u << (s - 1u)) - 1;
-    return clamp((v + half_m1 + ((v >> s) & 1)) >> s, -128, 127);
+    // pack_clamp_s8 saturates to [-128, 127] at every call site.
+    return (v + half_m1 + ((v >> s) & 1)) >> s;
 }
 
 int rq_relu_even_s(int v, uint s)
 {
     int half_m1 = int(1u << (s - 1u)) - 1;
     int g = v + half_m1 + ((v >> s) & 1);
-    return clamp(g >> s, 0, 127);
+    // pack_clamp_s8 handles upper saturation; only ReLU lower bound needed.
+    return max(g >> s, 0);
 }
 
 [numthreads(64, 2, 1)]
@@ -48,8 +53,6 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
 
     uint x = (GID.x << 5) + (quad_x << 1) + sub_x;
     uint y = (GID.y << 2) + (GTID.y << 1) + sub_y;
-    int ix = (int)x;
-    int iy = (int)y;
 
     // ---- Stage 1: DW 3x3 (16ch -> 16ch), weights t18[1152..3455], bias t18[3456..3519], rq >> 7 ----
     int acc[16];
@@ -66,12 +69,8 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
     {
         [unroll] for (uint kx = 0; kx < 3; kx++)
         {
-            int lx = ix - 1 + (int)kx;
-            int ly = iy - 1 + (int)ky;
-            if (lx < 0 || ly < 0 || lx >= int(960u * LITE_K) || ly >= int(540u * LITE_K))
-                continue;
-
-            uint in_addr = (uint)((iy + (int)ky) * int(LITE_STRIDE_16) + (ix + (int)kx) * 16);
+            // lite_pass0_post zero-pads the 1-pixel border (incl. corner y+1,x+1).
+            uint in_addr = (y + ky) * LITE_STRIDE_16 + (x + kx) * 16u;
             uint4 d = ScratchBuffer.Load4(in_addr);
             uint tap_base = 1152u + (ky * 3u + kx) * 256u;
 
@@ -143,7 +142,7 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
 
     // ---- Stage 3: PW2 (32ch -> 16ch) + residual, weights t18[4224..4735], bias t18[4736..4799] ----
     // Residual: rq_even((s8_res << 5) + acc, 6)
-    uint center_addr = (uint)((iy + 1) * int(LITE_STRIDE_16) + (ix + 1) * 16);
+    uint center_addr = (y + 1u) * LITE_STRIDE_16 + (x + 1u) * 16u;
     uint4 res_d = ScratchBuffer.Load4(center_addr);
     uint res_w[4] = { res_d.x, res_d.y, res_d.z, res_d.w };
 
@@ -178,25 +177,20 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
         pw2_out[g] = (uint)pack_clamp_s8(q);
     }
 
-    // Store to LDS for 2x2 downsample
-    uint lds_base = (((GTID.y * 16u + quad_x) * 2u + sub_x) * 2u + sub_y) * 4u;
-    cnbOutputs[lds_base + 0u] = pw2_out[0];
-    cnbOutputs[lds_base + 1u] = pw2_out[1];
-    cnbOutputs[lds_base + 2u] = pw2_out[2];
-    cnbOutputs[lds_base + 3u] = pw2_out[3];
+    // Store to LDS for 2x2 downsample (AoS uint4 per pixel)
+    uint lds_pix = GTID.y * 64u + quad_x * 4u + sub_x * 2u + sub_y;
+    cnbOutputs[lds_pix] = uint4(pw2_out[0], pw2_out[1], pw2_out[2], pw2_out[3]);
 
     GroupMemoryBarrierWithGroupSync();
 
-    // Write full-res skip to u11[8342464 + (y+1)*15392 + (x+1)*16]
-    if (x < 960u * LITE_K && y < 540u * LITE_K)
-    {
-        ScratchBuffer.Store4(LITE_OFF_S1 + center_addr, uint4(pw2_out[0], pw2_out[1], pw2_out[2], pw2_out[3]));
-    }
+    // Write full-res skip to u11[LITE_OFF_S1 + (y+1)*stride + (x+1)*16]
+    // Dispatch ceil(workW/32) x ceil(workH/4) always stays within 960k x 540k
+    // since 960 % 32 == 0 and 540 % 4 == 0.
+    ScratchBuffer.Store4(LITE_OFF_S1 + center_addr, uint4(pw2_out[0], pw2_out[1], pw2_out[2], pw2_out[3]));
 
-    // ---- Stage 4: 2x2 downsample (960x540x16 -> 480x270x32) ----
+    // ---- Stage 4: 2x2 downsample (960k x 540k x 16 -> 480k x 270k x 32) ----
     uint dx = x >> 1;
     uint dy = y >> 1;
-    if (dx < 480u * LITE_K && dy < 270u * LITE_K)
     {
         uint quad_lane = (sub_y << 1) + sub_x; // 0..3
         uint ch_base   = quad_lane << 3;       // 0, 8, 16, 24
@@ -209,27 +203,23 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
         };
 
         // 4 spatial taps in LDS: (0,0)->+0, (1,0)->+512, (0,1)->+1024, (1,1)->+1536
-        uint quad_lds = (GTID.y * 16u + quad_x) * 16u;
         [unroll] for (uint ty = 0; ty < 2; ty++)
         {
             [unroll] for (uint tx = 0; tx < 2; tx++)
             {
                 uint tap_idx = ty * 2u + tx;
-                uint lbase = quad_lds + (tx * 2u + ty) * 4u;
-                uint v0 = cnbOutputs[lbase + 0u];
-                uint v1 = cnbOutputs[lbase + 1u];
-                uint v2 = cnbOutputs[lbase + 2u];
-                uint v3 = cnbOutputs[lbase + 3u];
+                uint lbase = GTID.y * 64u + quad_x * 4u + tx * 2u + ty;
+                uint4 tv = cnbOutputs[lbase];
 
                 uint w_tap_base = 4864u + tap_idx * 512u + ch_base * 16u;
                 [unroll] for (uint f = 0; f < 8; f++)
                 {
                     uint4 w = InitializerBuffer.Load4(w_tap_base + f * 16u);
                     int a = ds_acc[f];
-                    a = FSR4_DOT4_I8_BOTH(v0, w.x, a);
-                    a = FSR4_DOT4_I8_BOTH(v1, w.y, a);
-                    a = FSR4_DOT4_I8_BOTH(v2, w.z, a);
-                    a = FSR4_DOT4_I8_BOTH(v3, w.w, a);
+                    a = FSR4_DOT4_I8_BOTH(tv.x, w.x, a);
+                    a = FSR4_DOT4_I8_BOTH(tv.y, w.y, a);
+                    a = FSR4_DOT4_I8_BOTH(tv.z, w.z, a);
+                    a = FSR4_DOT4_I8_BOTH(tv.w, w.w, a);
                     ds_acc[f] = a;
                 }
             }

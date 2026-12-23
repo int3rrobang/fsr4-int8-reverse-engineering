@@ -72,6 +72,10 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
     // re-latches per dispatch from the actual output texture.
     drsOutW_ = cfg_.maxUpscaleW;
     drsOutH_ = cfg_.maxUpscaleH;
+    liteOutW_ = cfg_.maxUpscaleW;
+    liteOutH_ = cfg_.maxUpscaleH;
+    liteTensorW_ = 0;
+    liteTensorH_ = 0;
 #if FSR411_LITE_1080
     if (cfg_.maxUpscaleW <= kMaxUpscale1080W && cfg_.maxUpscaleH <= kMaxUpscale1080H) {
         imgClass_ = ImgClass::C1080;
@@ -327,7 +331,7 @@ bool Provider::CreateCommonResources(std::string* err) {
     rd.Width = kInitializerSize; rd.Flags = D3D12_RESOURCE_FLAG_NONE;
     hr = device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd,
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&initializer_));
-    if (FAILED(hr)) FSR411_THROW(err, "create t18 initializer 131072");
+    if (FAILED(hr)) FSR411_THROW(err, "create t18 initializer");
     // CsTensorSizes CBV: 512 B upload heap, 272 B live (17 x uint4).
     D3D12_HEAP_PROPERTIES up = {}; up.Type = D3D12_HEAP_TYPE_UPLOAD;
     rd.Width = kTensorCbSize; rd.Flags = D3D12_RESOURCE_FLAG_NONE;
@@ -711,22 +715,92 @@ bool Provider::SetDrsOutputSize(uint32_t w, uint32_t h, std::string* err) {
     return true;
 }
 
+bool Provider::SetLiteOutputSize(uint32_t w, uint32_t h, std::string* err) {
+    if (w == 0 || h == 0) FSR411_THROW(err, "Lite output size must be non-zero");
+    if (w > kMaxUpscale4320W || h > kMaxUpscale4320H)
+        FSR411_THROW(err, "Lite output above 7680x4320 refused");
+    liteOutW_ = w; liteOutH_ = h;
+    return true;
+}
+
+bool Provider::PatchLiteTensorCb(std::string* err) {
+#if FSR411_LITE_1080
+    if (liteOutW_ == 0 || liteOutH_ == 0) return true;
+    const uint32_t aw = (liteOutW_ + 7u) & ~7u;
+    const uint32_t ah = (liteOutH_ + 7u) & ~7u;
+    if (aw == liteTensorW_ && ah == liteTensorH_) return true;
+    static const uint32_t kTierDiv[17] = {2,1,2,2,4,4,4,8,8,8,4,4,2,2,1,1,1};
+    void* p = nullptr; D3D12_RANGE r{0, 0};
+    if (FAILED(tensorCb_->Map(0, &r, &p))) FSR411_THROW(err, "map Lite tensor CBV");
+    uint32_t* u = (uint32_t*)p;
+    for (int s = 0; s < 128; ++s) u[s] = 0;
+    for (int s = 0; s < 17; ++s) {
+        u[s * 4 + 0] = aw / kTierDiv[s];
+        u[s * 4 + 1] = ah / kTierDiv[s];
+        u[s * 4 + 2] = 0; u[s * 4 + 3] = 0;
+    }
+    tensorCb_->Unmap(0, nullptr);
+    liteTensorW_ = aw;
+    liteTensorH_ = ah;
+#else
+    (void)err;
+#endif
+    return true;
+}
+
 bool Provider::ResolveDispatch(int passNum, const struct fsr411_pass_entry& e,
                                uint32_t dx[3], std::string* err) {
 #if FSR411_LITE_1080
-    // Lite pass grids (pass1=30k x 135k, pass2/3=8k x 270k) differ from full
-    // 4.1.1's UpDerivedDispatch/Drs2160Dispatch laws. Use the Lite table grids,
-    // sizing PRE/POST from the active output dimensions when known.
-    const uint32_t outW = isUltraPerformance_ ? upOutW_ : (isDrs_ ? drsOutW_ : 0u);
-    const uint32_t outH = isUltraPerformance_ ? upOutH_ : (isDrs_ ? drsOutH_ : 0u);
+    // Lite dynamic sub-class dispatch: scales PRE, pass1..3, epilogues, and
+    // POST directly to the active output size (e.g. 720p runs 44% of 1080p
+    // workgroups, 1055p skips idle bottom rows, 1440p runs 44% of 4K).
+    // At full class dimensions (1920x1080 / 3840x2160 / 7680x4320) every pass
+    // reproduces the manifest grid identically.
+    const uint32_t outW = liteOutW_ ? liteOutW_ : (isUltraPerformance_ ? upOutW_ : (isDrs_ ? drsOutW_ : 0u));
+    const uint32_t outH = liteOutH_ ? liteOutH_ : (isUltraPerformance_ ? upOutH_ : (isDrs_ ? drsOutH_ : 0u));
     if (outW > 0u && outH > 0u) {
-        if (passNum == 0) {
-            dx[0] = (outW + 15u) / 16u; dx[1] = (outH + 15u) / 16u; dx[2] = 1u;
-            return true;
-        }
-        if (passNum == 26) {
-            dx[0] = (outW + 31u) / 32u; dx[1] = (outH + 31u) / 32u; dx[2] = 1u;
-            return true;
+        const uint32_t scale = (imgClass_ == ImgClass::C4320) ? 4u : (imgClass_ == ImgClass::C2160) ? 2u : 1u;
+        const uint32_t aw = (outW + 7u) & ~7u;
+        const uint32_t ah = (outH + 7u) & ~7u;
+        const uint32_t workW = aw / 2u;
+        const uint32_t workH = ah / 2u;
+        const uint32_t halfW = aw / 4u;
+        const uint32_t halfH = ah / 4u;
+        auto epiGroups = [](uint32_t mx, uint32_t my, uint32_t tx, uint32_t ty, uint32_t extra) -> uint32_t {
+            const uint32_t a = mx + 1u - tx;
+            const uint32_t b = my + 1u - ty;
+            const uint32_t c = a < 5u ? a : 5u;
+            const uint32_t d = b < 1u ? b : 1u;
+            const uint32_t f = (tx + 1u) + c;
+            const uint32_t k = f + ty + ty * c + f * d + extra;
+            return (k + 31u) / 32u;
+        };
+        switch (passNum) {
+            case 0:
+                dx[0] = (outW + 15u) / 16u; dx[1] = (outH + 15u) / 16u; dx[2] = 1u;
+                return true;
+            case 1:
+                dx[0] = epiGroups(960u * scale, 540u * scale, workW, workH, 1u); dx[1] = 1u; dx[2] = 1u;
+                return true;
+            case 2:
+                dx[0] = (workW + 31u) / 32u; dx[1] = (workH + 3u) / 4u; dx[2] = 1u;
+                return true;
+            case 3:
+            case 5:
+                dx[0] = epiGroups(480u * scale, 270u * scale, halfW, halfH, 0u); dx[1] = 1u; dx[2] = 1u;
+                return true;
+            case 4:
+            case 6:
+                dx[0] = (halfW + 31u) / 32u; dx[1] = (halfH + 1u) / 2u; dx[2] = 1u;
+                return true;
+            case 7:
+                dx[0] = epiGroups(960u * scale, 540u * scale, workW, workH, 0u); dx[1] = 1u; dx[2] = 1u;
+                return true;
+            case 26:
+                dx[0] = (outW + 31u) / 32u; dx[1] = (outH + 31u) / 32u; dx[2] = 1u;
+                return true;
+            default:
+                break;
         }
     }
     dx[0] = e.dispatch[0]; dx[1] = e.dispatch[1]; dx[2] = e.dispatch[2];
@@ -903,6 +977,9 @@ bool Provider::RecordMiddlePasses(ID3D12GraphicsCommandList* cl, std::vector<Pas
     // DRS-2160 stages the per-output tensor CB before the middles bind it
     // (no-op on every other path).
     if (!PatchDrsTensorCb(err)) return false;
+#if FSR411_LITE_1080
+    if (!PatchLiteTensorCb(err)) return false;
+#endif
     // Numeric middle passes in dispatch order (common raw heap).
 #if FSR411_LITE_1080
     for (int num = 1; num <= 7; ++num) {
@@ -922,6 +999,9 @@ bool Provider::RecordFrame(ID3D12GraphicsCommandList* cl, bool skip_unvalidated,
     // DRS-2160 stages the per-output tensor CB before the middles bind it
     // (no-op on every other path).
     if (!PatchDrsTensorCb(err)) return false;
+#if FSR411_LITE_1080
+    if (!PatchLiteTensorCb(err)) return false;
+#endif
     for (int i = 0; i < activeCount_; ++i) {
         const struct fsr411_pass_entry& e = activeTable_[i];
         PassReport rep;

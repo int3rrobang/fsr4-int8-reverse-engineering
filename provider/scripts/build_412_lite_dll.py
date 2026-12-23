@@ -55,10 +55,54 @@ PRE_CBV_SIZE = 35584
 POST_CBV_SIZE = 24576
 TENSOR_SLOTS = 17
 INIT_BUF_SIZE = 131072
+INIT_BUF_SIZE_VEGA_OPT = 294912
 WORK_W, WORK_H = 960, 540
 UP_W, UP_H = 1920, 1080
 _SLOT_LEVELS = ["W", "U", "W", "W", "H", "H", "H", "Q", "Q", "Q",
                 "H", "H", "W", "W", "U", "U", "U"]
+
+# Unified 294,912 B t18 expansion tables for --target vega-opt (zero dot4):
+#   [0,      27392)   original carved int8 initializer verbatim
+#   [32768,  49152)   POST FP32 weights (DW/PW1/PW2/CT2D)
+#   [131072, 262144)  pass1..3 FP32 weights at 131072 + 4 * X
+#   [262144, 294912)  pass1..3 FP32 biases  at 262144 + X
+_VEGA_T18_F32 = 131072
+_VEGA_T18_B32 = 262144
+_VEGA_POST_WEIGHT_MAP = (
+    (23040, 2304, 32768),  # DW 3x3: 9*16*16 int8 -> 9216 B
+    (25472,  512, 41984),  # PW1:    32*16   int8 -> 2048 B
+    (26112,  512, 44032),  # PW2:    16*32   int8 -> 2048 B
+    (26752,  512, 46080),  # CT2D:   4*8*16  int8 -> 2048 B
+)
+_VEGA_MID_WEIGHT_BLOCKS = (
+    (1152, 3456), (3584, 4096), (4224, 4736), (4864, 6912),
+    (7040, 9344), (9472, 11520), (11776, 13824),
+    (13952, 16256), (16384, 18432), (18688, 20736), (20864, 22912),
+)
+_VEGA_MID_BIAS_BLOCKS = (
+    (3456, 3520), (4096, 4224), (4736, 4800), (6912, 7040),
+    (9344, 9408), (11520, 11776), (13824, 13952),
+    (16256, 16320), (18432, 18688), (20736, 20864), (22912, 22976),
+)
+
+
+def expand_t18_vega_opt(raw: bytes) -> bytes:
+    if len(raw) < 27392:
+        raise ValueError(f"t18 source too small: {len(raw)} < 27392")
+    out = bytearray(INIT_BUF_SIZE_VEGA_OPT)
+    out[0:27392] = raw[:27392]
+    for src_off, count, dst_off in _VEGA_POST_WEIGHT_MAP:
+        vals = struct.unpack_from(f"<{count}b", raw, src_off)
+        struct.pack_into(f"<{count}f", out, dst_off, *(float(v) for v in vals))
+    for a, b in _VEGA_MID_WEIGHT_BLOCKS:
+        count = b - a
+        vals = struct.unpack_from(f"<{count}b", raw, a)
+        struct.pack_into(f"<{count}f", out, _VEGA_T18_F32 + a * 4, *(float(v) for v in vals))
+    for a, b in _VEGA_MID_BIAS_BLOCKS:
+        count = (b - a) // 4
+        vals = struct.unpack_from(f"<{count}i", raw, a)
+        struct.pack_into(f"<{count}f", out, _VEGA_T18_B32 + a, *(float(v) for v in vals))
+    return bytes(out)
 
 ROOT_ENUM = {
     "pre (26176)": "FSR411_ROOT_PRE",
@@ -155,10 +199,14 @@ def main():
     ap.add_argument("--ffx-sdk-root", required=True, help="Path to FidelityFX-SDK checkout")
     ap.add_argument("--dxc", default=None, help="Path to dxc.exe")
     ap.add_argument("--cmake", default=None, help="Path to cmake.exe")
-    ap.add_argument("--build-dir", default=str(PROVIDER_DIR / "build_lite_1080"))
+    ap.add_argument("--build-dir", default=None)
     ap.add_argument("--gen-dir", default=None)
-    ap.add_argument("--vega-fix", action="store_true", help="Compile bit-exact Vega 8 dot4 fix (-DFSR4_VEGA_DOT4_DYN=1)")
-    ap.add_argument("--vega-fp16", action="store_true", help="Compile experimental packed-FP16 dot4 (-DFSR4_VEGA_FP16_DOT4=1)")
+    ap.add_argument("--target", choices=("generic", "vega-fix", "vega-opt", "vega-fp16"), default=None,
+                    help="Shader/backend target: generic (hardware DP4A), vega-fix (Vega-safe DP4A), "
+                         "vega-opt (Vega/GCN5 FP32-matmul ~2x faster, bit-exact, 288 KiB t18), "
+                         "vega-fp16 (experimental approximate FP16 dot4)")
+    ap.add_argument("--vega-fix", action="store_true", help="Alias for --target vega-fix")
+    ap.add_argument("--vega-fp16", action="store_true", help="Alias for --target vega-fp16")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4), help="Parallel DXC compile workers")
     ap.add_argument("--no-cache", action="store_true", help="Disable content-hash DXBC cache")
     ap.add_argument("--cache-dir", default=str(PUBLIC_ROOT / ".dxbc_cache"), help="Content-hash DXBC cache directory")
@@ -169,7 +217,12 @@ def main():
     if args.vega_fix and args.vega_fp16:
         print("Cannot combine --vega-fix and --vega-fp16")
         return 2
-    vega_mode = "dyn" if args.vega_fix else ("fp16" if args.vega_fp16 else None)
+    if args.target and (args.vega_fix or args.vega_fp16):
+        print("Cannot combine --target with legacy --vega-fix/--vega-fp16")
+        return 2
+    target = args.target or ("vega-fix" if args.vega_fix else ("vega-fp16" if args.vega_fp16 else "generic"))
+    vega_opt = (target == "vega-opt")
+    vega_mode = "dyn" if target == "vega-fix" else ("fp16" if target == "vega-fp16" else None)
 
     dxc = args.dxc or shutil.which("dxc")
     if not dxc:
@@ -181,7 +234,8 @@ def main():
         return 2
 
     ffx_sdk = Path(args.ffx_sdk_root).resolve()
-    build_dir = Path(args.build_dir).resolve()
+    default_build = PROVIDER_DIR / ("build_lite_vega_opt" if vega_opt else "build_lite_1080")
+    build_dir = Path(args.build_dir).resolve() if args.build_dir else default_build.resolve()
     gen = Path(args.gen_dir).resolve() if args.gen_dir else (build_dir / "gen")
     dxbc_dir = gen / "dxbc"
     dxbc_dir.mkdir(parents=True, exist_ok=True)
@@ -189,41 +243,67 @@ def main():
 
     manifest = json.loads(LITE_MANIFEST.read_text(encoding="utf8"))
 
-    # 1. Carve t21_lite_std
-    print("== step 1/4: carve t21_lite_std from official 4.1.2 Lite DLL ==")
+    # 1. Carve t21_lite_std / t21_lite_up (and expand FP32 regions for vega-opt)
+    print("== step 1/4: carve t21_lite_std/t21_lite_up from official 4.1.2 Lite DLL ==")
     raw_t18 = carve_lite_t18(Path(args.dll), manifest["t18_size"], manifest["t18_sha256"],
                              "t21_lite_std", 0xc04a00)
     raw_t18_up = carve_lite_t18(Path(args.dll), LITE_UP_SIZE, LITE_UP_SHA,
                                 "t21_lite_up", 0xc24a00)
-    t18 = raw_t18 + bytes(INIT_BUF_SIZE - len(raw_t18))
-    t18_up = raw_t18_up + bytes(INIT_BUF_SIZE - len(raw_t18_up))
+    if vega_opt:
+        t18 = expand_t18_vega_opt(raw_t18)
+        t18_up = expand_t18_vega_opt(raw_t18_up)
+        print(f"  expanded vega-opt unified t18 buffers to {len(t18)} B (int8 + POST FP32 + pass1..3 FP32)")
+    else:
+        t18 = raw_t18 + bytes(INIT_BUF_SIZE - len(raw_t18))
+        t18_up = raw_t18_up + bytes(INIT_BUF_SIZE - len(raw_t18_up))
 
     # 2. Compile Lite kernels + colour variants + RCAS (in parallel with content-hash cache)
     t_compile0 = time.perf_counter()
-    print(f"== step 2/4: compile Lite kernels (vega={vega_mode or 'off'}, jobs={args.jobs}, cache={'off' if args.no_cache else 'on'}) ==")
+    print(f"== step 2/4: compile Lite kernels (target={target}, jobs={args.jobs}, cache={'off' if args.no_cache else 'on'}) ==")
     vega_flags = []
     if vega_mode == "dyn":
         vega_flags = ["-DFSR4_VEGA_DOT4_DYN=1", "-I", str(SHADERS)]
     elif vega_mode == "fp16":
         vega_flags = ["-DFSR4_VEGA_FP16_DOT4=1", "-enable-16bit-types", "-I", str(SHADERS)]
 
-    pre_defines = [
-        "-HV", "2021", "-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1",
-        "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
-        "-DFFX_MLSR_LOW_RES_MV=1", "-DFFX_MLSR_RESOLUTION=0",
-        "-I", str(SHADERS / "reimpl411"),
-        "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12"),
-    ]
+    scale_to_res = {1: 0, 2: 1, 4: 2}
+
+    def pre_defines_for(scale: int):
+        return [
+            "-HV", "2021", "-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1",
+            "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
+            "-DFFX_MLSR_LOW_RES_MV=1", f"-DFFX_MLSR_RESOLUTION={scale_to_res[scale]}",
+            "-I", str(SHADERS / "reimpl411"),
+            "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12"),
+        ]
+
     sdk_inc = [
         "-I", str(ffx_sdk / "Kits/FidelityFX/api/internal/gpu"),
         "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/include/gpu"),
         "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/internal/shaders"),
     ]
 
+    vega_opt_overrides = {
+        "FFX_FSR4_PASS_0": "provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl",
+        "FFX_FSR4_PASS_2": "provider/shaders/targets/vega_gfx9/lite_pass1_vega.hlsl",
+        "FFX_FSR4_PASS_4": "provider/shaders/targets/vega_gfx9/lite_pass2_vega.hlsl",
+        "FFX_FSR4_PASS_6": "provider/shaders/targets/vega_gfx9/lite_pass3_vega.hlsl",
+        "FFX_FSR4_PASS_26": "provider/shaders/targets/vega_gfx9/lite_postpass_vega.hlsl",
+    }
+
+    def kernel_for(pix: str, default_rel: str) -> str:
+        if vega_opt and pix in vega_opt_overrides:
+            return vega_opt_overrides[pix]
+        return default_rel
+
+    def has_dot4_for(p: dict) -> bool:
+        return bool(p.get("has_dot4")) and not vega_opt
+
     jobs = []
     for p in manifest["passes"]:
         pix = p["pix_pass"]
-        src = PUBLIC_ROOT / p["kernel"]
+        rel_kernel = kernel_for(pix, p["kernel"])
+        src = PUBLIC_ROOT / rel_kernel
         out = dxbc_dir / f"{sym_for(pix)}.dxbc"
         cargs = ["-T", p["profile"], "-E", p["entry"], "-O3"]
         if p.get("enable_16bit_types"):
@@ -231,24 +311,29 @@ def main():
         if "AUTOEXPOSURE" in pix:
             cargs += ["-HV", "2021", "-DFFX_GPU=1", "-DFFX_HLSL=1"] + sdk_inc[:4]
         elif pix == "FFX_FSR4_PASS_0":
-            cargs += ["-DFFX_MLSR_COLORSPACE=0"] + pre_defines
-        if p.get("has_dot4"):
+            cargs += ["-no-warnings", "-DFFX_MLSR_COLORSPACE=0"] + pre_defines_for(1)
+        elif pix == "FFX_FSR4_PASS_1":
+            cargs += ["-DLITE_K=1"]
+        if has_dot4_for(p):
             cargs += vega_flags
         jobs.append(dxc_cache.CompileJob(
             key=("base", pix), src=src, args=tuple(cargs), out=out,
-            verify_vega=bool(p.get("has_dot4") and vega_mode), label=pix,
+            verify_vega=bool(has_dot4_for(p) and vega_mode), label=pix,
         ))
 
-    pre_sources = {
-        1: ("provider/shaders/reimpl411/pre_rev_411.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-        2: ("provider/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-        4: ("provider/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-    }
-    p0_post_sources = {
-        1: ("provider/shaders/reimpl411/pass0_post.hlsl", "main"),
-        2: ("provider/shaders/reimpl2160/pass0_post_2160.hlsl", "main"),
-        4: ("provider/shaders/reimpl4320/pass0_post_4320.hlsl", "main"),
-    }
+    if vega_opt:
+        pre_sources = {
+            1: ("provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+            2: ("provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+            4: ("provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+        }
+    else:
+        pre_sources = {
+            1: ("provider/shaders/reimpl411/pre_rev_411.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+            2: ("provider/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+            4: ("provider/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+        }
+    post_rel = kernel_for("FFX_FSR4_PASS_26", "provider/shaders/reimpl412_lite/lite_postpass.hlsl")
     lite_rows = {p["pix_pass"]: p for p in manifest["passes"]}
     custom_pix = [f"FFX_FSR4_PASS_{n}" for n in (0, 1, 2, 3, 4, 5, 6, 7, 26)]
     for scale in (1, 2, 4):
@@ -262,70 +347,69 @@ def main():
                     rel_src, entry = pre_sources[scale]
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}.dxbc"
                     cargs = ["-T", "cs_6_6", "-E", entry, "-O3", "-no-warnings",
-                             "-enable-16bit-types", *pre_defines]
+                             "-enable-16bit-types", "-DFFX_MLSR_COLORSPACE=0", *pre_defines_for(scale)]
                     jobs.append(dxc_cache.CompileJob(
                         key=("var", scale, pix, up), src=PUBLIC_ROOT / rel_src,
                         args=tuple(cargs), out=out, verify_vega=False, label=f"k{scale}_{pix}",
                     ))
                 elif pix == "FFX_FSR4_PASS_1":
-                    rel_src, entry = p0_post_sources[scale]
+                    src = PUBLIC_ROOT / p["kernel"]
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}.dxbc"
-                    cargs = ["-T", "cs_6_4", "-E", entry, "-O3"]
+                    cargs = ["-T", p["profile"], "-E", p["entry"], "-O3", f"-DLITE_K={scale}"]
                     jobs.append(dxc_cache.CompileJob(
-                        key=("var", scale, pix, up), src=PUBLIC_ROOT / rel_src,
+                        key=("var", scale, pix, up), src=src,
                         args=tuple(cargs), out=out, verify_vega=False, label=f"k{scale}_{pix}",
                     ))
                 else:
-                    src = PUBLIC_ROOT / p["kernel"]
+                    src = PUBLIC_ROOT / kernel_for(pix, p["kernel"])
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}{'_up' if up else ''}.dxbc"
                     cargs = ["-T", p["profile"], "-E", p["entry"], "-O3",
                              f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
                     if p.get("enable_16bit_types"):
                         cargs.append("-enable-16bit-types")
-                    if p.get("has_dot4"):
+                    if has_dot4_for(p):
                         cargs += vega_flags
                     jobs.append(dxc_cache.CompileJob(
                         key=("var", scale, pix, up), src=src, args=tuple(cargs), out=out,
-                        verify_vega=bool(p.get("has_dot4") and vega_mode),
+                        verify_vega=bool(has_dot4_for(p) and vega_mode),
                         label=f"k{scale}{'_up' if up else ''}_{pix}",
                     ))
 
     # Colour variants (cs1/2/3) of PRE (k=1,2,4) and each Lite POST variant (k=1,2,4 x Std/UP).
+    post_has_dot4 = not vega_opt
     color_families = [
         ("pre_lite", "shaders_ffx_fsr4_pass_0",
          PUBLIC_ROOT / pre_sources[1][0],
-         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False),
+         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False, 1, False),
         ("pre_lite_k2", "shaders_ffx_fsr4_pass_0_k2",
          PUBLIC_ROOT / pre_sources[2][0],
-         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False),
+         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False, 2, False),
         ("pre_lite_k4", "shaders_ffx_fsr4_pass_0_k4",
          PUBLIC_ROOT / pre_sources[4][0],
-         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False),
+         "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False, 4, False),
         ("post_lite", "shaders_ffx_fsr4_pass_26",
-         PUBLIC_ROOT / "provider/shaders/reimpl412_lite/lite_postpass.hlsl",
-         "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True),
+         PUBLIC_ROOT / post_rel,
+         "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, post_has_dot4, 1, False),
     ]
     for scale in (2, 4):
         color_families.append(
             (f"post_lite_k{scale}", f"shaders_ffx_fsr4_pass_26_k{scale}",
-             PUBLIC_ROOT / "provider/shaders/reimpl412_lite/lite_postpass.hlsl",
-             "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True, scale, False))
+             PUBLIC_ROOT / post_rel,
+             "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, post_has_dot4, scale, False))
     for scale in (1, 2, 4):
         color_families.append(
             (f"post_lite_up_k{scale}", f"shaders_ffx_fsr4_pass_26_k{scale}_up",
-             PUBLIC_ROOT / "provider/shaders/reimpl412_lite/lite_postpass.hlsl",
-             "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True, scale, True))
-    for family in color_families:
-        stem, _base_sym, src, entry, prof, f16, has_dot4 = family[:7]
-        scale, up = family[7:] if len(family) > 7 else (1, False)
+             PUBLIC_ROOT / post_rel,
+             "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, post_has_dot4, scale, True))
+    for stem, _base_sym, src, entry, prof, f16, has_dot4, scale, up in color_families:
         for cs in COLOR_CS:
             out = dxbc_dir / f"{stem}_cs{cs}.dxbc"
             cargs = ["-T", prof, "-E", entry, "-O3", "-no-warnings", f"-DFFX_MLSR_COLORSPACE={cs}"]
             if f16:
                 cargs.append("-enable-16bit-types")
             if stem.startswith("pre_lite"):
-                cargs += pre_defines
-            if len(family) > 7:
+                cargs += pre_defines_for(scale)
+            else:
                 cargs += [f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
             if has_dot4:
                 cargs += vega_flags
@@ -411,13 +495,14 @@ def main():
         else:
             sym, data = sym_for(pix), compiled[pix]
         sha = hashlib.sha256(data).hexdigest()
+        rel_k = kernel_for(pix, p["kernel"])
         if sym not in emitted:
             emit_blob(sym, data, f"{pix}: {p['role']} (compiled at build time)")
             blob_count += 1
-            blobs.append(f'extern "C" const char* kernel_{sym} = "{p["kernel"]}";')
+            blobs.append(f'extern "C" const char* kernel_{sym} = "{rel_k}";')
         d = p["dispatch"] or [0, 0, 0]
         table_entries.append((pix, p["role"], p["classification"], p.get("root"),
-                              d, sym, hashlib.sha256(data).hexdigest(), p["kernel"]))
+                              d, sym, hashlib.sha256(data).hexdigest(), rel_k))
         rows.append(
             f'    {{ "{pix}", "{p["role"]}", {CLASS_ENUM[p["classification"]]}, '
             f'{ROOT_ENUM[p["root"]] if p.get("root") else "FSR411_ROOT_EPI"}, '
@@ -434,7 +519,7 @@ def main():
         if sym not in emitted:
             emit_blob(sym, data, f"{pix} Lite k={scale} {'UP' if up else 'Standard'}")
             blob_count += 1
-            blobs.append(f'extern "C" const char* kernel_{sym} = "{p["kernel"]}";')
+            blobs.append(f'extern "C" const char* kernel_{sym} = "{kernel_for(pix, p["kernel"])}";')
 
     (gen / "shader_blobs.cpp").write_text(
         "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.\n"
@@ -478,8 +563,8 @@ def main():
                 sha = hashlib.sha256(lite_variants[(scale, pix, selected_up)]).hexdigest()
                 if pix == "FFX_FSR4_PASS_0":
                     kernel = pre_sources[scale][0]
-                elif pix == "FFX_FSR4_PASS_1":
-                    kernel = p0_post_sources[scale][0]
+                elif pix in vega_opt_overrides and vega_opt:
+                    kernel = vega_opt_overrides[pix]
             if root == "epi (26033)":
                 d = [dispatch[0] * scale, dispatch[1], dispatch[2]]
             else:
@@ -643,10 +728,11 @@ def main():
         return 0
 
     # 4. CMake build
-    print("== step 4/4: CMake build (FSR411_LITE_1080=ON) ==")
+    print(f"== step 4/4: CMake build (FSR411_LITE_1080=ON, FSR411_VEGA_OPT={'ON' if vega_opt else 'OFF'}) ==")
     cfg = [cmake, "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir),
            "-G", "Visual Studio 18 2026", "-A", "x64",
            "-DFSR411_LITE_1080=ON",
+           f"-DFSR411_VEGA_OPT={'ON' if vega_opt else 'OFF'}",
            f"-DFSR411_GEN_DIR={gen}", f"-DFFX_SDK_ROOT={ffx_sdk}"]
     run(cfg)
     run([cmake, "--build", str(build_dir), "--config", "Release", "--parallel", "4"])

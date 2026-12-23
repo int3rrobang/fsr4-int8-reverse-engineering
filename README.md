@@ -54,8 +54,9 @@ out of an official DLL that you supply.
 | 4.1.1 kernels, 2160 and 4320 classes | 27/27 byte-exact against AMD's kernels on synthetic inputs (no game captures exist at these sizes) | [`docs/evidence411/2160/`](docs/evidence411/2160/), [`4320/`](docs/evidence411/4320/) |
 | Ultra Performance preset (3x), all three classes | 9/9 specialised kernels per class byte-exact against AMD's UP kernels | [`docs/evidence411/up/`](docs/evidence411/up/) |
 | **FSR 4.1.2 Full (non-Lite) vs 4.1.1** | AMD's FSR 4.1.2 Full INT8 model (SDK 2.4.0 / Adrenalin 26.10.1) keeps the same 28-pass graph and `t18` weights as 4.1.1 (with shader/rounding optimizations; on our live Vega 8 `oracle411` suite, Vega-patched 4.1.1 and 4.1.2 Full output **100% bit-identical** frames across all 5 tested modes: `quality/perf/up/ae 1080p`, `quality 2160p`). Our clean-room Full 4.1.1 `--vega-fix` DLL matches both **100% bit-exact** at 1080p (`99.993%`, `mean \|Δ\|=1.34e-6` at 2160p) | `provider/scripts/build_411_dll.py` |
-| **FSR 4.1.2 Lite** (10-pass INT8 U-Net, all 9 lane tables: `1080/2160/4320 × Std/UP/DRS`) | Clean-room HLSL reading 100% of weights dynamically from `t18` (`t21_lite_std` / `t21_lite_up`, zero embedded weights). **100% bit-exact** on live Vega 8 at 1080p Quality, Performance, Ultra Performance, AE, and DRS `f0` (`0` mismatched bytes/frame vs fully Vega-patched official 4.1.2 Lite); **99.999%** on 2160p Std & UP (`78–91 dB`); verified live in-game (`FidelityFX_FSR.exe`, Sponza) with `badexp=0` | [`docs/FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md) |
-| **Vega 8 / RDNA1 `--vega-fix`** (4.1.1 + 4.1.2 Lite) | Bit-exact workaround for the Windows `amdxc64.dll` immediate-operand `Dot4AddI8Packed` miscompile (`unsafe_calls=0` across all 66 4.1.1 dot4 shaders + all Lite shaders); experimental `--vega-fp16` hook also kept in-tree | [`docs/VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md) |
+| **FSR 4.1.2 Lite** (10-pass INT8 U-Net, all 9 lane tables: `1080/2160/4320 × Std/UP/DRS`) | Clean-room HLSL reading 100% of weights dynamically from `t18` (`t21_lite_std` / `t21_lite_up`, zero embedded weights), with dynamic sub-class dispatch scaling (`720p` runs 44% of `1080p` workgroups) and hardware-agnostic DP4A structural wins (`[numthreads(32,2,1)]`, cooperative LDS MuLaw tile with NativeAA fallback). **100% bit-exact** on live Vega 8 across `1080p` Quality, Performance, Ultra Performance, NativeAA, AE, DRS `f0`, and all 4 colourspaces; **99.999%** on `2160p` Std & UP (`78–91 dB`); verified live in-game (`FidelityFX_FSR.exe`, Sponza) with `badexp=0` | [`docs/FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md) |
+| **Vega / GCN5 target (`--target vega-opt`)** | Separate Vega/GCN5 shader target ([`provider/shaders/targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)): replaces software-emulated `dot4` with **100% bit-exact** FP32 FMA against host-expanded 288 KiB `t18` weights + LDS-staged `PRE`/`POST`. On Vega 8 (`gfx902`): **1.94×** full 1080p DLL speedup (`41.08 → 21.16 ms`), **2.68×** at 720p (`26.82 → 10.01 ms`), and **+21–22% live Sponza FPS** (`121.1 → 99.7 ms` at 1080p; `94.0 → 77.0 ms` at 720p, `q_corr = 1.000`, `badexp = 0`) | [`provider/shaders/targets/vega_gfx9/README.md`](provider/shaders/targets/vega_gfx9/README.md), [`docs/FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md) |
+| **Vega 8 / RDNA1 `--target vega-fix`** (4.1.1 + 4.1.2 Lite) | Bit-exact workaround for the Windows `amdxc64.dll` immediate-operand `Dot4AddI8Packed` miscompile (`unsafe_calls=0` across all 66 4.1.1 dot4 shaders + all Lite shaders) keeping the original 27 KB `t18` layout; experimental `--target vega-fp16` hook also kept in-tree | [`docs/VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md) |
 | Provider DLL built from these kernels | Builds from a fresh clone, and the build checks every compiled kernel against the exact bytes that were proven ([`kernel_pins.json`](provider/shaders/kernel_pins.json)). It loads in a game through the FFX API. One user ran it live in Cyberpunk 2077 (via OptiScaler) at Quality, Balanced and Performance with no visible artifacts | [`411_public_dll_build.json`](docs/evidence411/411_public_dll_build.json), [`411_cyberpunk_preset_matrix_20260907.json`](docs/evidence411/411_cyberpunk_preset_matrix_20260907.json) |
 | Why FSR 4 appears on NVIDIA at all | The community INT8 builds patch the provider's `IsSupported` check down to `return device != nullptr` | notebook §21 |
 | Community 4.0.2b/c builds on Turing | Their rewritten pass 6 is about 22x slower on a GTX 1650 (0.35 ms → 7.9 ms). The output is identical; the cause is register pressure | notebook §2, §6 |
@@ -85,7 +86,7 @@ out of an official DLL that you supply.
 | Path | What it is |
 |---|---|
 | [`provider/host/`](provider/host/README.md) | FFX-compatible provider C++ host code, CMake build, and CPU smoke test |
-| [`provider/shaders/`](provider/shaders/reimpl411/README.md) | Clean-room HLSL kernels: 28-pass **4.1.1 / 4.1.2 Full** (`reimpl411/`, `reimpl2160/`, `reimpl4320/`, `*_up/`), parameterized 10-pass **4.1.2 Lite** (`reimpl412_lite/`), `vega_dot4_fix.hlsli`, and `kernel_pins.json` |
+| [`provider/shaders/`](provider/shaders/reimpl411/README.md) | Clean-room HLSL kernels: 28-pass **4.1.1 / 4.1.2 Full** (`reimpl411/`, `reimpl2160/`, `reimpl4320/`, `*_up/`), parameterized 10-pass **4.1.2 Lite** (`reimpl412_lite/`), Vega/GCN5 target ([`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)), `vega_dot4_fix.hlsli`, and `kernel_pins.json` |
 | `provider/scripts/` | Bring-your-own-DLL builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), `extract_411_official.py`, and Vega DXIL auditor (`vega_dot4_dyn_dxil.py`) |
 | [`autoresearch/`](autoresearch/README.md) | v2 D3D12 HLSL & pass-graph optimization loop workspace (Vega 8 + cross-GPU) |
 | [`legacy/flywheel_tu117/`](legacy/flywheel_tu117/README.md) | Archived 4.0.2 TU117 multi-backend flywheel (HLSL/CUDA/Triton contracts, evaluator, blind-challenge exporter) |
@@ -124,8 +125,14 @@ python provider/scripts/build_411_dll.py --dll <official 4.1.1 dll> --ffx-sdk-ro
 **Build the FSR 4.1.2 Lite provider DLL** (all 9 lanes: `1080/2160/4320 × Standard/UP/DRS`, works on any SM 6.4 GPU). Needs your own copy of the official 4.1.2 Lite `amd_fidelityfx_upscaler_dx12.dll` and a FidelityFX-SDK checkout:
 
 ```powershell
-python provider/scripts/build_412_lite_dll.py --dll <official 4.1.2 lite dll> --ffx-sdk-root <SDK checkout> --smoke
-# Add --vega-fix for AMD Vega / RDNA1 Windows D3D12 support; see docs/FSR412_LITE_NOTES.md
+# Hardware-DP4A GPUs (NVIDIA Turing+/Ada, AMD RDNA2/3/4, Intel Arc):
+python provider/scripts/build_412_lite_dll.py --target generic --dll <official 4.1.2 lite dll> --ffx-sdk-root <SDK checkout> --smoke
+
+# AMD Vega / GCN5 (gfx902/gfx900/gfx90c) — fastest (~2x speedup, 100% bit-exact, zero dot4):
+python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <official 4.1.2 lite dll> --ffx-sdk-root <SDK checkout> --smoke
+
+# AMD Vega / RDNA1 drop-in fallback (keeps original 27 KB t18 layout):
+python provider/scripts/build_412_lite_dll.py --target vega-fix --dll <official 4.1.2 lite dll> --ffx-sdk-root <SDK checkout> --smoke
 ```
 
 The script takes the weights from your DLL (hash-checked; it refuses to

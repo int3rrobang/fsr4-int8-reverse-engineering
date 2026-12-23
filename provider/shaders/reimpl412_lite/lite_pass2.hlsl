@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Clean-room FSR 4.1.2 Lite 1080p pass2 kernel (FasterNetBlock 32ch @ 480x270).
-// Reads u11[16684928] (ch 0..15) & u11[18782592] (ch 16..31), writes u11[0] & u11[2097664].
+// Clean-room FSR 4.1.2 Lite pass2 kernel (FasterNetBlock 32ch @ 480k x 270k).
+// Reads u11[LITE_OFF_S2] (ch 0..15) & u11[LITE_OFF_S3] (ch 16..31), writes u11[0] & u11[LITE_HALF_16].
 // All weights and biases are read dynamically from InitializerBuffer (t18); zero embedded weights.
+// Structural wins folded in (bit-exact, hardware-agnostic DP4A):
+//   - numthreads(32,2,1) x dispatch(15k, 135k) eliminates the 6.25% idle tail lanes
+//     of (64,1,1) on 480-wide grids and improves 2D L1 locality for the 3x3 stencil,
+//   - [unroll] PW1/PW2 loops keep feature arrays in registers instead of local allocas,
+//   - drops redundant clamp() in rq_*_s (pack_clamp_s8 already saturates).
 
 #include "../vega_dot4_fix.hlsli"
 #ifndef LITE_K
@@ -18,7 +23,6 @@
 #define LITE_OFF_S2 (2u * LITE_OFF_S1)
 #define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
 
-
 cbuffer CsTensorSizes : register(b0)
 {
     uint4 tensorSizes[17];
@@ -30,17 +34,17 @@ RWByteAddressBuffer ScratchBuffer : register(u11);
 int rq_even_s(int v, uint s)
 {
     int half_m1 = int(1u << (s - 1u)) - 1;
-    return clamp((v + half_m1 + ((v >> s) & 1)) >> s, -128, 127);
+    return (v + half_m1 + ((v >> s) & 1)) >> s;
 }
 
 int rq_relu_even_s(int v, uint s)
 {
     int half_m1 = int(1u << (s - 1u)) - 1;
     int g = v + half_m1 + ((v >> s) & 1);
-    return clamp(g >> s, 0, 127);
+    return max(g >> s, 0);
 }
 
-[numthreads(64, 1, 1)]
+[numthreads(32, 2, 1)]
 void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
 {
     FSR4_VEGA_ZERO_INIT(gid);
@@ -51,7 +55,7 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
     if (x >= 480u * LITE_K || y >= 270u * LITE_K || x >= sx || y >= sy)
         return;
 
-    // ---- Stage 1: partial 3x3 on ch 0..15 from u11[16684928], weights t18[7040..9343], bias t18[9344..9407], rq >> 8 ----
+    // ---- Stage 1: partial 3x3 on ch 0..15 from u11[LITE_OFF_S2], weights t18[7040..9343], bias t18[9344..9407], rq >> 8 ----
     int s1_acc[16];
     [unroll] for (uint b = 0; b < 4; b++)
     {
@@ -99,7 +103,7 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
         feat[i] = (uint)pack_clamp_s8(q);
     }
 
-    // Passthrough ch 16..31 from u11[16684928 + 2097664]
+    // Passthrough ch 16..31 from u11[LITE_OFF_S3]
     uint center_off = (y + 1u) * LITE_STRIDE_16H + (x + 1u) * 16u;
     uint4 center_hi = ScratchBuffer.Load4(LITE_OFF_S3 + center_off);
     feat[4] = center_hi.x;
@@ -109,7 +113,7 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
 
     // ---- Stage 2: PW1 (32ch -> 64ch) + ReLU, weights t18[9472..11519], bias t18[11520..11775], rq >> 8 ----
     uint pw1_out[16];
-    for (uint og = 0; og < 16; og++)
+    [unroll] for (uint og = 0; og < 16; og++)
     {
         uint4 bv = InitializerBuffer.Load4(11520u + og * 16u);
         int c[4] = { (int)bv.x, (int)bv.y, (int)bv.z, (int)bv.w };
@@ -139,9 +143,6 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
     }
 
     // ---- Stage 3: PW2 (64ch -> 32ch) + residual, weights t18[11776..13823], bias t18[13824..13951] ----
-    // Residual:
-    //   ch  0..15: rq_even((acc << 1) + (s8_res << 6), 7) -> u11[0 + center_off]
-    //   ch 16..31: rq_even( acc       + (s8_res << 6), 7) -> u11[2097664 + center_off]
     uint res_arr[8] = {
         center_lo.x, center_lo.y, center_lo.z, center_lo.w,
         center_hi.x, center_hi.y, center_hi.z, center_hi.w
@@ -149,7 +150,7 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
     uint out_lo[4];
     uint out_hi[4];
 
-    for (uint g = 0; g < 8; g++)
+    [unroll] for (uint g = 0; g < 8; g++)
     {
         uint4 bv = InitializerBuffer.Load4(13824u + g * 16u);
         int c[4] = { (int)bv.x, (int)bv.y, (int)bv.z, (int)bv.w };

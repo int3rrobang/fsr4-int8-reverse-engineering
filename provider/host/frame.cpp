@@ -925,6 +925,9 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     if (isDrs_ && imgClass_ == ImgClass::C2160) {
         if (!SetDrsOutputSize(uw8, uh8, err)) return false;
     }
+#if FSR411_LITE_1080
+    if (!SetLiteOutputSize(uw8, uh8, err)) return false;
+#endif
     if (!RecordMiddlePasses(cl, reports, err)) return false;
     if (dbgStages_ && !RecordStageCopy(cl, 1, err)) return false;
     // Handoff to POST: reproj -> SRV (t9); history/recurrent -> UAV (u1/u6).

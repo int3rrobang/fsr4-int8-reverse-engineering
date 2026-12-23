@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Clean-room FSR 4.1.2 Lite 1080p pass3 kernel (FasterNetBlock 32ch @ 480x270 + 2x2 CT2D upsample -> 960x540x16ch + skip).
-// Reads u11[0] & u11[2097664] (480x270x32ch) and skip u11[8342464] (960x540x16ch), writes u11[16684928] (960x540x16ch).
+// Clean-room FSR 4.1.2 Lite pass3 kernel (FasterNetBlock 32ch @ 480k x 270k + 2x2 CT2D upsample -> 960k x 540k x 16ch + skip).
+// Reads u11[0] & u11[LITE_HALF_16] (480k x 270k x 32ch) and skip u11[LITE_OFF_S1], writes u11[LITE_OFF_S2].
 // All weights and biases are read dynamically from InitializerBuffer (t18); zero embedded weights.
+// Structural wins folded in (bit-exact, hardware-agnostic DP4A):
+//   - numthreads(32,2,1) x dispatch(15k, 135k) eliminates 6.25% idle tail lanes,
+//   - hoists tensorSizes[4] guard to entry (no mid-shader branch split),
+//   - [unroll] PW1/PW2 loops keep feature arrays in registers,
+//   - drops redundant clamp() in rq_*_s (pack_clamp_s8 already saturates).
 
 #include "../vega_dot4_fix.hlsli"
 #ifndef LITE_K
@@ -18,7 +23,6 @@
 #define LITE_OFF_S2 (2u * LITE_OFF_S1)
 #define LITE_OFF_S3 (LITE_OFF_S2 + LITE_HALF_16)
 
-
 cbuffer CsTensorSizes : register(b0)
 {
     uint4 tensorSizes[17];
@@ -30,23 +34,25 @@ RWByteAddressBuffer ScratchBuffer : register(u11);
 int rq_even_s(int v, uint s)
 {
     int half_m1 = int(1u << (s - 1u)) - 1;
-    return clamp((v + half_m1 + ((v >> s) & 1)) >> s, -128, 127);
+    return (v + half_m1 + ((v >> s) & 1)) >> s;
 }
 
 int rq_relu_even_s(int v, uint s)
 {
     int half_m1 = int(1u << (s - 1u)) - 1;
     int g = v + half_m1 + ((v >> s) & 1);
-    return clamp(g >> s, 0, 127);
+    return max(g >> s, 0);
 }
 
-[numthreads(64, 1, 1)]
+[numthreads(32, 2, 1)]
 void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
 {
     FSR4_VEGA_ZERO_INIT(gid);
     uint x = dtid.x;
     uint y = dtid.y;
-    if (x >= 480u * LITE_K || y >= 270u * LITE_K)
+    uint sx = tensorSizes[4].x;
+    uint sy = tensorSizes[4].y;
+    if (x >= 480u * LITE_K || y >= 270u * LITE_K || x >= sx || y >= sy)
         return;
 
     // ---- Stage 1: partial 3x3 on ch 0..15 from u11[0], weights t18[13952..16255], bias t18[16256..16319], rq >> 8 ----
@@ -97,7 +103,7 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
         feat[i] = (uint)pack_clamp_s8(q);
     }
 
-    // Passthrough ch 16..31 from u11[2097664]
+    // Passthrough ch 16..31 from u11[LITE_HALF_16]
     uint center_off = (y + 1u) * LITE_STRIDE_16H + (x + 1u) * 16u;
     uint4 center_hi = ScratchBuffer.Load4(LITE_HALF_16 + center_off);
     feat[4] = center_hi.x;
@@ -107,7 +113,7 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
 
     // ---- Stage 2: PW1 (32ch -> 64ch) + ReLU, weights t18[16384..18431], bias t18[18432..18687], rq >> 7 ----
     uint pw1_out[16];
-    for (uint og = 0; og < 16; og++)
+    [unroll] for (uint og = 0; og < 16; og++)
     {
         uint4 bv = InitializerBuffer.Load4(18432u + og * 16u);
         int c[4] = { (int)bv.x, (int)bv.y, (int)bv.z, (int)bv.w };
@@ -137,15 +143,12 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
     }
 
     // ---- Stage 3: PW2 (64ch -> 32ch) + residual, weights t18[18688..20735], bias t18[20736..20863] ----
-    // Residual:
-    //   ch  0..15: rq_even((s8_res << 6) + acc, 6)
-    //   ch 16..31: rq_even((s8_res << 7) + acc, 6)
     uint res_arr[8] = {
         center_lo.x, center_lo.y, center_lo.z, center_lo.w,
         center_hi.x, center_hi.y, center_hi.z, center_hi.w
     };
     uint pw2_out[8];
-    for (uint g = 0; g < 8; g++)
+    [unroll] for (uint g = 0; g < 8; g++)
     {
         uint4 bv = InitializerBuffer.Load4(20736u + g * 16u);
         int c[4] = { (int)bv.x, (int)bv.y, (int)bv.z, (int)bv.w };
@@ -175,12 +178,7 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
         pw2_out[g] = (uint)pack_clamp_s8(q);
     }
 
-    // ---- Stage 4: 2x2 CT2D upsample (480x270x32 -> 960x540x16) + skip from u11[8342464] ----
-    uint sx = tensorSizes[4].x;
-    uint sy = tensorSizes[4].y;
-    if (x >= sx || y >= sy)
-        return;
-
+    // ---- Stage 4: 2x2 CT2D upsample (480k x 270k x 32 -> 960k x 540k x 16) + skip from u11[LITE_OFF_S1] ----
     uint4 ct_b0 = InitializerBuffer.Load4(22912u +  0u);
     uint4 ct_b1 = InitializerBuffer.Load4(22912u + 16u);
     uint4 ct_b2 = InitializerBuffer.Load4(22912u + 32u);
