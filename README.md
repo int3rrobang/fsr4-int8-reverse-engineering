@@ -26,7 +26,7 @@ it as fast as your specific graphics card allows** without changing the picture.
 
 ### Why this exists
 
-- **First open FSR 4 that works on Windows AMD Vega — and runs ~2× faster:**
+- **Clean-room open HLSL for Windows AMD Vega — running ~2× faster:**
   AMD's official FSR 4 DLL produces a black screen on Windows Vega / GCN5 cards
   due to a driver shader bug. Our rewrite fixes it cleanly, and our Vega-tuned
   shaders run **~2× faster** (**2.68× at 720p**) while producing the **exact same
@@ -78,7 +78,7 @@ Any DirectX 12 **Shader Model 6.6** GPU can run and optimize these shaders:
 
 | GPU Family | Recommended Target | Status | Notes |
 |---|---|---|---|
-| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-opt` *(or `--target vega-fix`)* | **Measured & verified** (`gfx902`) | First open provider running cleanly on Windows Vega (`badexp=0`). Replaces software-emulated `dot4` with exact FP32 FMA (`~2×` faster, `0` mismatches). See [`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md). |
+| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-opt` *(or `--target vega-fix`)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). Replaces software-emulated `dot4` with exact FP32 FMA (`~2×` faster, `0` mismatches). See [`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md). |
 | **AMD RDNA 1** (`RX 5600/5700 XT`) | `--target vega-opt` or `--target vega-fix` | **Ready to test** | Same lack of hardware `v_dot4_i32_i8` & Windows `amdxc64.dll` bug as Vega — reports & tuning PRs welcome! |
 | **AMD RDNA 2 / 3 / 3.5** (`RX 6000/7000`, `Steam Deck`, `780M/890M`) | `--target generic` | **Supported (reports welcome)** | Uses native hardware `dot4add_i8packed` + folded LDS/wave wins. Great candidate for dedicated `targets/rdna2` / `targets/rdna3` tuning! |
 | **NVIDIA GeForce** (`GTX 16xx`, `RTX 20xx–50xx`) | `--target generic` | **Supported** | Uses native hardware DP4A (`dot4add_i8packed`). Historical 4.1.1/4.0.2 GTX 1650 evidence is preserved in [`docs/evidence411/`](docs/evidence411/). |
