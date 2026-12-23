@@ -9,6 +9,18 @@ Use this skill when optimizing FSR 4 HLSL kernels or pass graphs for a target GP
 
 Read the target's own `provider/shaders/targets/<arch>/README.md` (if one already exists) for GPU-specific microarchitecture notes and compiler quirks before writing candidates.
 
+## 0. Mindset: Profile Properly First, Then Be Stupidly Ambitious
+
+Do not settle for timid 2% syntax tweaks before you understand the hardware!
+
+1. **Profile the target GPU thoroughly first:**
+   - Run full per-pass timings (`verify_dll.py` / `chain_bench` / `pre_bench` / `post_bench`) to find where every millisecond actually goes across all 10 passes (`PRE`, `pass1..3`, epilogues, `POST`).
+   - Inspect compiled DXIL/ISA, register pressure (VGPR/SGPR counts, occupancy, scratch spilling), wave size (Wave32 vs Wave64), LDS usage, and ALU vs bandwidth ceilings (using `dxc -dumpbin`, AMD RGA, Nsight Compute / RenderDoc / PIX / vendor profilers where available).
+   - Run targeted micro-ablations when something looks suspicious (e.g. isolate memory loads vs math vs transcendental ops vs barrier cost) so hypotheses are grounded in real hardware counters, not guesses.
+2. **Think big on algorithmic & representation wins:**
+   - Once you know the real bottleneck, swing hard: cooperative LDS tiles to eliminate redundant texture/transcendental work or VGPR spills, exact algebraic/numeric domain transforms (e.g., exact FP32/FP16 math when integer bounds guarantee bit-exactness, Winograd, weight/bias layout transforms in `t18`), pass fusion (folding border-clear epilogues or fusing consecutive passes via LDS halos), wave/threadgroup reshaping, and dynamic dispatch clamping.
+   - Let the oracle decide: every wild idea costs seconds to compile and test, and `eval.py --all-fixtures` fails closed automatically on any single-byte mismatch.
+
 ## 1. One-Time Setup (Zero Game Captures Needed)
 
 Build the hot-reload D3D12 pass-graph runner once:
