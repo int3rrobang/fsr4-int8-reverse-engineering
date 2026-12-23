@@ -15,22 +15,28 @@ Zero AMD shader/weight bytes are vendored in this repo:
      amd_fidelityfx_upscaler_dx12.dll (and optionally runs ffx411_smoke).
 
 Usage:
-    python bench/tools/build_412_lite_dll.py --dll <4.1.2 Lite DLL> --ffx-sdk-root <SDK checkout> [--vega-fix] [--build-dir ...] [--smoke]
+    python provider/scripts/build_412_lite_dll.py --dll <4.1.2 Lite DLL> --ffx-sdk-root <SDK checkout> [--vega-fix] [--build-dir ...] [--smoke]
 """
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parents[2]
-PROVIDER_DIR = PUBLIC_ROOT / "bench/provider411"
-SHADERS = PUBLIC_ROOT / "bench/shaders"
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+import dxc_cache
+
+PROVIDER_DIR = PUBLIC_ROOT / "provider/host"
+SHADERS = PUBLIC_ROOT / "provider/shaders"
 LITE_MANIFEST = SHADERS / "reimpl412_lite/manifest_412_lite_1080.json"
 LITE_UP_SIZE = 27392
 LITE_UP_SHA = "4c57292d9963e82dec86134060eef0c2b66214cd1a31a9e9bc73739b5fe2d1d7"
@@ -153,6 +159,9 @@ def main():
     ap.add_argument("--gen-dir", default=None)
     ap.add_argument("--vega-fix", action="store_true", help="Compile bit-exact Vega 8 dot4 fix (-DFSR4_VEGA_DOT4_DYN=1)")
     ap.add_argument("--vega-fp16", action="store_true", help="Compile experimental packed-FP16 dot4 (-DFSR4_VEGA_FP16_DOT4=1)")
+    ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4), help="Parallel DXC compile workers")
+    ap.add_argument("--no-cache", action="store_true", help="Disable content-hash DXBC cache")
+    ap.add_argument("--cache-dir", default=str(PUBLIC_ROOT / ".dxbc_cache"), help="Content-hash DXBC cache directory")
     ap.add_argument("--codegen-only", action="store_true")
     ap.add_argument("--smoke", action="store_true")
     args = ap.parse_args()
@@ -176,6 +185,7 @@ def main():
     gen = Path(args.gen_dir).resolve() if args.gen_dir else (build_dir / "gen")
     dxbc_dir = gen / "dxbc"
     dxbc_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = None if args.no_cache else Path(args.cache_dir).resolve()
 
     manifest = json.loads(LITE_MANIFEST.read_text(encoding="utf8"))
 
@@ -188,16 +198,15 @@ def main():
     t18 = raw_t18 + bytes(INIT_BUF_SIZE - len(raw_t18))
     t18_up = raw_t18_up + bytes(INIT_BUF_SIZE - len(raw_t18_up))
 
-    # 2. Compile Lite kernels + colour variants + RCAS
-    print(f"== step 2/4: compile Lite 1080p kernels (vega={vega_mode or 'off'}) ==")
+    # 2. Compile Lite kernels + colour variants + RCAS (in parallel with content-hash cache)
+    t_compile0 = time.perf_counter()
+    print(f"== step 2/4: compile Lite kernels (vega={vega_mode or 'off'}, jobs={args.jobs}, cache={'off' if args.no_cache else 'on'}) ==")
     vega_flags = []
     if vega_mode == "dyn":
         vega_flags = ["-DFSR4_VEGA_DOT4_DYN=1", "-I", str(SHADERS)]
     elif vega_mode == "fp16":
         vega_flags = ["-DFSR4_VEGA_FP16_DOT4=1", "-enable-16bit-types", "-I", str(SHADERS)]
 
-    compiled = {}
-    ae_dxbc = None
     pre_defines = [
         "-HV", "2021", "-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1",
         "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
@@ -210,45 +219,37 @@ def main():
         "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/include/gpu"),
         "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/internal/shaders"),
     ]
+
+    jobs = []
     for p in manifest["passes"]:
         pix = p["pix_pass"]
         src = PUBLIC_ROOT / p["kernel"]
         out = dxbc_dir / f"{sym_for(pix)}.dxbc"
-        cmd = [dxc, "-T", p["profile"], "-E", p["entry"], "-O3", "-Fo", str(out), str(src)]
+        cargs = ["-T", p["profile"], "-E", p["entry"], "-O3"]
         if p.get("enable_16bit_types"):
-            cmd.append("-enable-16bit-types")
+            cargs.append("-enable-16bit-types")
         if "AUTOEXPOSURE" in pix:
-            cmd += ["-HV", "2021", "-DFFX_GPU=1", "-DFFX_HLSL=1"] + sdk_inc[:4]
+            cargs += ["-HV", "2021", "-DFFX_GPU=1", "-DFFX_HLSL=1"] + sdk_inc[:4]
         elif pix == "FFX_FSR4_PASS_0":
-            cmd += ["-DFFX_MLSR_COLORSPACE=0"] + pre_defines
+            cargs += ["-DFFX_MLSR_COLORSPACE=0"] + pre_defines
         if p.get("has_dot4"):
-            cmd += vega_flags
-        run(cmd)
-        if p.get("has_dot4") and vega_mode:
-            verify_vega_dxil(dxc, out)
-        blob = out.read_bytes()
-        if "AUTOEXPOSURE" in pix:
-            ae_dxbc = blob
-        else:
-            compiled[pix] = blob
-        print(f"  {pix:30s} {src.name:24s} -> {len(blob):6d} B")
+            cargs += vega_flags
+        jobs.append(dxc_cache.CompileJob(
+            key=("base", pix), src=src, args=tuple(cargs), out=out,
+            verify_vega=bool(p.get("has_dot4") and vega_mode), label=pix,
+        ))
 
-    # Compile the resolution-specialized Lite kernels (k=1, 2, 4):
-    # - PASS_0 (prepass) and PASS_1 (pass0_post) use the 1080/2160/4320 stride kernels
-    #   from reimpl411/reimpl2160/reimpl4320.
-    # - Passes 2..7 and POST (PASS_26, Standard + UP) use LITE_K / LITE_UP defines.
     pre_sources = {
-        1: ("bench/shaders/reimpl411/pre_rev_411.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-        2: ("bench/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-        4: ("bench/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+        1: ("provider/shaders/reimpl411/pre_rev_411.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+        2: ("provider/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+        4: ("provider/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
     }
     p0_post_sources = {
-        1: ("bench/shaders/reimpl411/pass0_post.hlsl", "main"),
-        2: ("bench/shaders/reimpl2160/pass0_post_2160.hlsl", "main"),
-        4: ("bench/shaders/reimpl4320/pass0_post_4320.hlsl", "main"),
+        1: ("provider/shaders/reimpl411/pass0_post.hlsl", "main"),
+        2: ("provider/shaders/reimpl2160/pass0_post_2160.hlsl", "main"),
+        4: ("provider/shaders/reimpl4320/pass0_post_4320.hlsl", "main"),
     }
     lite_rows = {p["pix_pass"]: p for p in manifest["passes"]}
-    lite_variants = {}
     custom_pix = [f"FFX_FSR4_PASS_{n}" for n in (0, 1, 2, 3, 4, 5, 6, 7, 26)]
     for scale in (1, 2, 4):
         for pix in custom_pix:
@@ -256,38 +257,38 @@ def main():
             ups = (False, True) if pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26") else (False,)
             for up in ups:
                 if scale == 1 and not up:
-                    blob = compiled[pix]
-                elif pix == "FFX_FSR4_PASS_0":
+                    continue
+                if pix == "FFX_FSR4_PASS_0":
                     rel_src, entry = pre_sources[scale]
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}.dxbc"
-                    cmd = [dxc, "-T", "cs_6_6", "-E", entry, "-O3", "-no-warnings",
-                           "-enable-16bit-types", *pre_defines,
-                           "-Fo", str(out), str(PUBLIC_ROOT / rel_src)]
-                    run(cmd)
-                    blob = out.read_bytes()
+                    cargs = ["-T", "cs_6_6", "-E", entry, "-O3", "-no-warnings",
+                             "-enable-16bit-types", *pre_defines]
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("var", scale, pix, up), src=PUBLIC_ROOT / rel_src,
+                        args=tuple(cargs), out=out, verify_vega=False, label=f"k{scale}_{pix}",
+                    ))
                 elif pix == "FFX_FSR4_PASS_1":
                     rel_src, entry = p0_post_sources[scale]
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}.dxbc"
-                    cmd = [dxc, "-T", "cs_6_4", "-E", entry, "-O3",
-                           "-Fo", str(out), str(PUBLIC_ROOT / rel_src)]
-                    run(cmd)
-                    blob = out.read_bytes()
+                    cargs = ["-T", "cs_6_4", "-E", entry, "-O3"]
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("var", scale, pix, up), src=PUBLIC_ROOT / rel_src,
+                        args=tuple(cargs), out=out, verify_vega=False, label=f"k{scale}_{pix}",
+                    ))
                 else:
                     src = PUBLIC_ROOT / p["kernel"]
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}{'_up' if up else ''}.dxbc"
-                    cmd = [dxc, "-T", p["profile"], "-E", p["entry"], "-O3",
-                           "-Fo", str(out), str(src), f"-DLITE_K={scale}",
-                           f"-DLITE_UP={1 if up else 0}"]
+                    cargs = ["-T", p["profile"], "-E", p["entry"], "-O3",
+                             f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
                     if p.get("enable_16bit_types"):
-                        cmd.append("-enable-16bit-types")
+                        cargs.append("-enable-16bit-types")
                     if p.get("has_dot4"):
-                        cmd += vega_flags
-                    run(cmd)
-                    if p.get("has_dot4") and vega_mode:
-                        verify_vega_dxil(dxc, out)
-                    blob = out.read_bytes()
-                lite_variants[(scale, pix, up)] = blob
-                print(f"  Lite k={scale} {'UP ' if up else ''}{pix}: {len(blob)} B")
+                        cargs += vega_flags
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("var", scale, pix, up), src=src, args=tuple(cargs), out=out,
+                        verify_vega=bool(p.get("has_dot4") and vega_mode),
+                        label=f"k{scale}{'_up' if up else ''}_{pix}",
+                    ))
 
     # Colour variants (cs1/2/3) of PRE (k=1,2,4) and each Lite POST variant (k=1,2,4 x Std/UP).
     color_families = [
@@ -301,57 +302,92 @@ def main():
          PUBLIC_ROOT / pre_sources[4][0],
          "fsr4_model_v07_fp8_no_scale_prepass", "cs_6_6", True, False),
         ("post_lite", "shaders_ffx_fsr4_pass_26",
-         PUBLIC_ROOT / "bench/shaders/reimpl412_lite/lite_postpass.hlsl",
+         PUBLIC_ROOT / "provider/shaders/reimpl412_lite/lite_postpass.hlsl",
          "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True),
     ]
     for scale in (2, 4):
         color_families.append(
             (f"post_lite_k{scale}", f"shaders_ffx_fsr4_pass_26_k{scale}",
-             PUBLIC_ROOT / "bench/shaders/reimpl412_lite/lite_postpass.hlsl",
+             PUBLIC_ROOT / "provider/shaders/reimpl412_lite/lite_postpass.hlsl",
              "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True, scale, False))
     for scale in (1, 2, 4):
         color_families.append(
             (f"post_lite_up_k{scale}", f"shaders_ffx_fsr4_pass_26_k{scale}_up",
-             PUBLIC_ROOT / "bench/shaders/reimpl412_lite/lite_postpass.hlsl",
+             PUBLIC_ROOT / "provider/shaders/reimpl412_lite/lite_postpass.hlsl",
              "fsr4_model_v07_fp8_no_scale_postpass", "cs_6_6", True, True, scale, True))
-    color_out = []
     for family in color_families:
-        stem, base_sym, src, entry, prof, f16, has_dot4 = family[:7]
+        stem, _base_sym, src, entry, prof, f16, has_dot4 = family[:7]
         scale, up = family[7:] if len(family) > 7 else (1, False)
-        variants = {}
         for cs in COLOR_CS:
             out = dxbc_dir / f"{stem}_cs{cs}.dxbc"
-            cmd = [dxc, "-T", prof, "-E", entry, "-O3", "-no-warnings",
-                   f"-DFFX_MLSR_COLORSPACE={cs}", "-Fo", str(out), str(src)]
+            cargs = ["-T", prof, "-E", entry, "-O3", "-no-warnings", f"-DFFX_MLSR_COLORSPACE={cs}"]
             if f16:
-                cmd.append("-enable-16bit-types")
+                cargs.append("-enable-16bit-types")
             if stem.startswith("pre_lite"):
-                cmd += pre_defines
+                cargs += pre_defines
             if len(family) > 7:
-                cmd += [f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
+                cargs += [f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
             if has_dot4:
-                cmd += vega_flags
-            run(cmd)
-            if has_dot4 and vega_mode:
-                verify_vega_dxil(dxc, out)
-            variants[cs] = out.read_bytes()
-        color_out.append((stem, base_sym, variants))
-    print(f"  colour variants: {len(color_out) * 3} compiled")
+                cargs += vega_flags
+            jobs.append(dxc_cache.CompileJob(
+                key=("color", stem, cs), src=src, args=tuple(cargs), out=out,
+                verify_vega=bool(has_dot4 and vega_mode), label=f"{stem}_cs{cs}",
+            ))
 
-    # RCAS 5 variants
-    cas = {}
     for name, cs, ae in CAS_VARIANTS:
         out = dxbc_dir / f"cas_{name}.dxbc"
-        cmd = [
-            dxc, "-T", "cs_6_4", "-E", "fsr_rcas_pass", "-O3", "-HV", "2021",
+        cargs = [
+            "-T", "cs_6_4", "-E", "fsr_rcas_pass", "-O3", "-HV", "2021",
             "-enable-16bit-types", "-no-warnings",
             f"-DFFX_MLSR_COLORSPACE={cs}", f"-DFFX_MLSR_AUTOEXPOSURE_ENABLED={ae}",
-            *sdk_inc, "-Fo", str(out), str(CAS_HLSL),
+            *sdk_inc,
         ]
-        run(cmd)
+        jobs.append(dxc_cache.CompileJob(
+            key=("cas", name), src=CAS_HLSL, args=tuple(cargs), out=out,
+            verify_vega=False, label=f"cas_{name}",
+        ))
+
+    try:
+        blobs_by_key, n_hits, n_compiled = dxc_cache.compile_batch(
+            jobs, dxc=dxc, cache_dir=cache_dir, max_workers=args.jobs,
+        )
+    except RuntimeError as exc:
+        print(exc)
+        return 2
+
+    compiled = {}
+    ae_dxbc = None
+    for p in manifest["passes"]:
+        pix = p["pix_pass"]
+        blob = blobs_by_key[("base", pix)]
+        if "AUTOEXPOSURE" in pix:
+            ae_dxbc = blob
+        else:
+            compiled[pix] = blob
+
+    lite_variants = {}
+    for scale in (1, 2, 4):
+        for pix in custom_pix:
+            ups = (False, True) if pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26") else (False,)
+            for up in ups:
+                if scale == 1 and not up:
+                    lite_variants[(scale, pix, up)] = compiled[pix]
+                else:
+                    lite_variants[(scale, pix, up)] = blobs_by_key[("var", scale, pix, up)]
+
+    color_out = []
+    for family in color_families:
+        stem, base_sym = family[0], family[1]
+        variants = {cs: blobs_by_key[("color", stem, cs)] for cs in COLOR_CS}
+        color_out.append((stem, base_sym, variants))
+
+    cas = {}
+    for name, _cs, _ae in CAS_VARIANTS:
+        out = dxbc_dir / f"cas_{name}.dxbc"
         srv = probe_exposure_srv(dxc, out)
-        cas[name] = (out.read_bytes(), srv)
-    print(f"  RCAS variants: {len(cas)} compiled")
+        cas[name] = (blobs_by_key[("cas", name)], srv)
+    print(f"  compiled {len(jobs)} shaders in {time.perf_counter() - t_compile0:.2f}s "
+          f"(cache hits: {n_hits}, freshly compiled: {n_compiled})")
 
     # 3. Codegen
     print("== step 3/4: emit provider411 codegen ==")
@@ -401,11 +437,11 @@ def main():
             blobs.append(f'extern "C" const char* kernel_{sym} = "{p["kernel"]}";')
 
     (gen / "shader_blobs.cpp").write_text(
-        "// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.\n"
+        "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.\n"
         '#include "shader_blobs.h"\n\n' + "\n".join(blobs) +
         f"\nconst unsigned int fsr411_blob_count = {blob_count};\n", encoding="utf8")
 
-    hdr = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+    hdr = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
            "#pragma once", '#include <stdint.h>', "",
            '#ifdef __cplusplus', 'extern "C" {', "#endif"]
     for sym in decls:
@@ -457,7 +493,7 @@ def main():
                        *family_rows, "};",
                        f"const int {count} = {len(family_rows)};", ""]
     (gen / "pass_table.h").write_text(
-        "// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.\n"
+        "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.\n"
         "#pragma once\n#include <stdint.h>\n#include \"shader_blobs.h\"\n\n"
         "enum fsr411_pass_class {\n"
         "    FSR411_CLASS_UNVALIDATED = 0,\n"
@@ -482,7 +518,7 @@ def main():
         + "\n".join(table_defs) + "#endif\n", encoding="utf8")
 
     # CAS
-    cas_cpp = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+    cas_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                '#include "cas_variants.h"', ""]
     for name, _, _ in CAS_VARIANTS:
         data, _srv = cas[name]
@@ -506,7 +542,7 @@ def main():
         "};", ""]
     (gen / "cas_variants.cpp").write_text("\n".join(cas_cpp), encoding="utf8")
     (gen / "cas_variants.h").write_text(
-        "// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.\n"
+        "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.\n"
         "#pragma once\n\n"
         "#define FSR411_NO_SRV 0xFFFFFFFFu\n"
         f"#define FSR411_EXPOSURE_SRV {SDK_EXPOSURE_SRV}u\n"
@@ -518,13 +554,13 @@ def main():
         "extern const struct fsr411_cas_blob fsr411_cas_variant_by_ae[2];\n"
         "#ifdef __cplusplus\n}\n#endif\n", encoding="utf8")
 
-    cas_inc = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit."]
+    cas_inc = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit."]
     emit_c_array("kCasDxbc", cas["ae0"][0], "static const unsigned char", cas_inc)
     cas_inc.append(f"static const unsigned kCasDxbcSize = {len(cas['ae0'][0])}u;")
     (gen / "cas_blob.inc").write_text("\n".join(cas_inc) + "\n", encoding="utf8")
 
     # CBV + Tensor slices
-    cbv = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit."]
+    cbv = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit."]
     emit_c_array("kPreCbv1", bytes(PRE_CBV_SIZE), "static const unsigned char", cbv)
     cbv.append("static const unsigned kSizePreCbv1 = 35584u;")
     emit_c_array("kPostCbv1", bytes(POST_CBV_SIZE), "static const unsigned char", cbv)
@@ -536,18 +572,18 @@ def main():
     (gen / "cbv_blobs.inc").write_text("\n".join(cbv) + "\n", encoding="utf8")
 
     # t18 (27,392 B zero-padded to 131,072 B)
-    t18_lines = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+    t18_lines = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                  f"// t21_lite_std ({len(raw_t18)} B) zero-padded to {len(t18)} B."]
     emit_c_array("kT18", t18, "static const unsigned char", t18_lines)
     t18_lines.append("static const size_t kSizeT18 = sizeof(kT18);")
     (gen / "t18_blob.inc").write_text("\n".join(t18_lines) + "\n", encoding="utf8")
-    t18_up_lines = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+    t18_up_lines = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                     f"// t21_lite_up ({len(raw_t18_up)} B) zero-padded to {len(t18_up)} B."]
     emit_c_array("kT18_UP", t18_up, "static const unsigned char", t18_up_lines)
     t18_up_lines += ["static const size_t kSizeT18_UP = sizeof(kT18_UP);",
                      "static const int kT18_UP_PRESENT = 1;"]
     (gen / "t18_up_blob.inc").write_text("\n".join(t18_up_lines) + "\n", encoding="utf8")
-    t18_drs_lines = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+    t18_drs_lines = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                      f"// t21_lite_std ({len(raw_t18)} B) also backs the DRS initializer."]
     emit_c_array("kT18_DRS", t18, "static const unsigned char", t18_drs_lines)
     t18_drs_lines += ["static const size_t kSizeT18_DRS = sizeof(kT18_DRS);",
@@ -555,14 +591,14 @@ def main():
     (gen / "t18_drs_blob.inc").write_text("\n".join(t18_drs_lines) + "\n", encoding="utf8")
 
     # AE
-    ae_lines = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit."]
+    ae_lines = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit."]
     emit_c_array("kAeDxbc", ae_dxbc, "static const unsigned char", ae_lines)
     ae_lines.append(f"static const unsigned kAeDxbcSize = {len(ae_dxbc)};")
     (gen / "ae_blob.inc").write_text("\n".join(ae_lines) + "\n", encoding="utf8")
 
     # Colour variants
     prep_h = [
-        "// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+        "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
         "#pragma once", "#include <stdint.h>", "",
         f"#define FSR411_PREPOST_NO_SRV {PREPOST_NO_SRV}u",
         "struct fsr411_prepost_blob { const unsigned char* dxbc; unsigned int size;",
@@ -573,7 +609,7 @@ def main():
         "    const unsigned char* linear_dxbc, unsigned int colorspace);",
         "#ifdef __cplusplus\n}\n#endif",
     ]
-    prep_cpp = ["// GENERATED by bench/tools/build_412_lite_dll.py - do not edit.",
+    prep_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                 '#include "prepost_colorspace_blobs.h"',
                 '#include "shader_blobs.h"', ""]
     lookups = []

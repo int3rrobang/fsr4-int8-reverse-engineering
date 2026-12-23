@@ -30,7 +30,7 @@
    "role": "PRE",
    "classification": "EXACT_411",
    "container": "0e82b0ed5c2ffac175f9f92836af04bd82e37299d880932d30377ee6174ef2b9",
-   "kernel": "bench/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl",
    "dispatch": [
     240,
     135,
@@ -45,7 +45,7 @@
    "role": "epilogue after logical pass 0 (pass0_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "65f7f7faa844f69d5660b86dfd98927be7693dd6889ecd1ec6d19ed0b7d3b75b",
-   "kernel": "bench/shaders/reimpl2160/pass0_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass0_post_2160.hlsl",
    "dispatch": [
     188,
     1,
@@ -60,7 +60,7 @@
    "role": "logical neural pass 1 (ConvNextBlock family)",
    "classification": "EXACT_411",
    "container": "24aebd6b6c08c8ef47efc679767eb65f98f7c804484b07dd18679d768605d07b",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass1_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass1_2160.hlsl",
    "dispatch": [
     30,
     1080,
@@ -75,7 +75,7 @@
    "role": "epilogue after logical pass 1 (pass1_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "ae0aacafa438f7a100c389ec3366b409e4d731752c607b768599da73de9bbad3",
-   "kernel": "bench/shaders/reimpl2160/pass1_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass1_post_2160.hlsl",
    "dispatch": [
     188,
     1,
@@ -90,7 +90,7 @@
    "role": "logical neural pass 2 (ConvNextBlock family)",
    "classification": "EXACT_411",
    "container": "724d1ef7006a1c8a6af359e725ce42366d4543d428fbe5bb382236ea1b05b420",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass2_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass2_2160.hlsl",
    "dispatch": [
     30,
     1080,
@@ -105,7 +105,7 @@
    "role": "epilogue after logical pass 2 (pass2_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "e267fa0dccb84715c0aa398d747440b8178c2d43c34af27a9a38ba5a7bbe847e",
-   "kernel": "bench/shaders/reimpl2160/pass2_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass2_post_2160.hlsl",
    "dispatch": [
     188,
     1,
@@ -120,7 +120,7 @@
    "role": "logical neural pass 3 (DownscaleStridedConv2x2 16->32)",
    "classification": "EXACT_411",
    "container": "276c1ef037e071050b6635f3c578ff7e30b8aa1dd69534d0ca1fe84b60f0cefa",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass3_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass3_2160.hlsl",
    "dispatch": [
     15,
     540,
@@ -135,7 +135,7 @@
    "role": "epilogue after logical pass 3 (pass3_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "8135420de3fe543e46489d8c8ac0e818ec6bad6baf4384a8cbce9ca958f214a7",
-   "kernel": "bench/shaders/reimpl2160/pass3_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass3_post_2160.hlsl",
    "dispatch": [
     94,
     1,
@@ -150,7 +150,7 @@
    "role": "logical neural pass 4 (FasterNetBlock numFeatures=32)",
    "classification": "EXACT_411",
    "container": "19c912ae7e43c9b8898b919ded32360aa1282aef8b27fe4588a63b767a4c9375",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass4_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass4_2160.hlsl",
    "dispatch": [
     15,
     540,
@@ -165,7 +165,7 @@
    "role": "epilogue after logical pass 4 (pass4_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "49ad755f210be3af588889c26b809709eb2b769a36199e0bc9e0e2cee614d552",
-   "kernel": "bench/shaders/reimpl2160/pass4_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass4_post_2160.hlsl",
    "dispatch": [
     94,
     1,
@@ -180,7 +180,7 @@
    "role": "logical neural pass 5 (FasterNetBlock numFeatures=32)",
    "classification": "EXACT_411",
    "container": "3ecec100dee5b0928f53843bb11039f74e7d4c2afc0d69dc70ab78b93cb915b8",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass5_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass5_2160.hlsl",
    "dispatch": [
     15,
     540,
@@ -195,7 +195,7 @@
    "role": "epilogue after logical pass 5 (pass5_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "6cf53fa886bad3e62f0d8284296668bc067226d22e8b9d153b1008e8230078bc",
-   "kernel": "bench/shaders/reimpl2160/pass5_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass5_post_2160.hlsl",
    "dispatch": [
     94,
     1,
@@ -210,7 +210,7 @@
    "role": "logical neural pass 6",
    "classification": "EXACT_411",
    "container": "a0ab0f8d16aa158e9a09674526d03502249879195ac3bbd8457498ce1506ae41",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass6_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass6_2160.hlsl",
    "dispatch": [
     8,
     270,
@@ -225,7 +225,7 @@
    "role": "epilogue after logical pass 6 (pass6_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "1c96153ee3c692b85ed93b9f2eb6719cc6476dc27e80c5ed095ebb8b14af50ef",
-   "kernel": "bench/shaders/reimpl2160/pass6_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass6_post_2160.hlsl",
    "dispatch": [
     47,
     1,
@@ -240,7 +240,7 @@
    "role": "logical neural pass 7",
    "classification": "EXACT_411",
    "container": "283c8b86864f0c7c3a3d827cc45492cacc051aed5b63908f42aae8fce17e1ee7",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass7_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass7_2160.hlsl",
    "dispatch": [
     16,
     540,
@@ -255,7 +255,7 @@
    "role": "epilogue after logical pass 7 (pass7_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "15bb0eb57c1ca1c11ffc289be6e82dd283b1ff3d2321c4ec6b0aa7c769a0db1c",
-   "kernel": "bench/shaders/reimpl2160/pass7_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass7_post_2160.hlsl",
    "dispatch": [
     47,
     1,
@@ -270,7 +270,7 @@
    "role": "logical neural pass 8",
    "classification": "EXACT_411",
    "container": "497dfe9dd8601a69431bbb9a4df9fb681c79fe5b01afbc6f6b5d550192c6c627",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass8_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass8_2160.hlsl",
    "dispatch": [
     16,
     540,
@@ -285,7 +285,7 @@
    "role": "epilogue after logical pass 8 (pass8_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "b4e93b781f41ff5d1f185a48a8cdf3ac5c4e8ba1b15e26caf373d96accfb80b4",
-   "kernel": "bench/shaders/reimpl2160/pass8_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass8_post_2160.hlsl",
    "dispatch": [
     47,
     1,
@@ -300,7 +300,7 @@
    "role": "logical neural pass 9",
    "classification": "EXACT_411",
    "container": "905384f36e88e841c4c1f9b8c2a5a739f19aa8a9d02d6711ef74e8dc97681533",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass9_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass9_2160.hlsl",
    "dispatch": [
     8,
     270,
@@ -315,7 +315,7 @@
    "role": "epilogue after logical pass 9 (pass9_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "c1de8f71df79d8c0ecde737cfec1f9cc62ebe0c92ecc215a5f3af1b0bd871027",
-   "kernel": "bench/shaders/reimpl2160/pass9_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass9_post_2160.hlsl",
    "dispatch": [
     94,
     1,
@@ -330,7 +330,7 @@
    "role": "logical neural pass 10",
    "classification": "EXACT_411",
    "container": "28a7b2e061236cff3e9f85b87b06c117092dc09f821506239ad57201307557e7",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass10_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass10_2160.hlsl",
    "dispatch": [
     15,
     540,
@@ -345,7 +345,7 @@
    "role": "epilogue after logical pass 10 (pass10_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "cbb08573bd3a5e390adac63abe187586b67c04979d1d364ecbc9d3c7fb93bf0c",
-   "kernel": "bench/shaders/reimpl2160/pass10_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass10_post_2160.hlsl",
    "dispatch": [
     94,
     1,
@@ -360,7 +360,7 @@
    "role": "logical neural pass 11",
    "classification": "EXACT_411",
    "container": "8d7ae53a1de30332f48002fb8da6b4434a18d668c435be9283936e5e6662759e",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass11_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass11_2160.hlsl",
    "dispatch": [
     15,
     540,
@@ -375,7 +375,7 @@
    "role": "epilogue after logical pass 11 (pass11_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "9b16680e621c6230eb51bad15804786ea45b9cfdf928b7c1090d2b88677be466",
-   "kernel": "bench/shaders/reimpl2160/pass11_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass11_post_2160.hlsl",
    "dispatch": [
     188,
     1,
@@ -390,7 +390,7 @@
    "role": "logical neural pass 12",
    "classification": "EXACT_411",
    "container": "f210d63863619c0903190ebdf2efdc98a0fa98490d55c5207a6f50a3ef6e59c6",
-   "kernel": "bench/shaders/reimpl2160/reimpl_pass12_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/reimpl_pass12_2160.hlsl",
    "dispatch": [
     30,
     1080,
@@ -405,7 +405,7 @@
    "role": "epilogue after logical pass 12 (pass12_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "f6790f543421e9a06cf29068fb77ce525f6002a4cda16906b4815853d26cd838",
-   "kernel": "bench/shaders/reimpl2160/pass12_post_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/pass12_post_2160.hlsl",
    "dispatch": [
     188,
     1,
@@ -420,7 +420,7 @@
    "role": "POST",
    "classification": "EXACT_411",
    "container": "3bd36f7f4bc228869b00fd6160dd00fd0caf5696443b4884ba40450766af5bcf",
-   "kernel": "bench/shaders/reimpl2160/post_rev_411_2160.hlsl",
+   "kernel": "provider/shaders/reimpl2160/post_rev_411_2160.hlsl",
    "dispatch": [
     120,
     68,
@@ -430,6 +430,6 @@
    "evidence": "docs/evidence411/2160/411_2160_pass26_our_reimpl.json"
   }
  ],
- "export_note": "Public export: kernel paths translated from bench/shaders/candidates/* to bench/shaders/reimpl2160/ (stems keep the _2160 suffix so Quality and 2160 files never collide). All 27 passes EXACT_411 (our kernels, byte-identical to AMD containers on identical pre-states). container SHAs identify AMD containers and resolve only in the private tree. AMD (C) notice in LICENSE. reimpl2160 PRE/POST resolve includes via -I ../reimpl411 (staged flat includes) + SDK ml2code_runtime, same story as Quality.",
+ "export_note": "Public export: kernel paths translated from provider/shaders/candidates/* to provider/shaders/reimpl2160/ (stems keep the _2160 suffix so Quality and 2160 files never collide). All 27 passes EXACT_411 (our kernels, byte-identical to AMD containers on identical pre-states). container SHAs identify AMD containers and resolve only in the private tree. AMD (C) notice in LICENSE. reimpl2160 PRE/POST resolve includes via -I ../reimpl411 (staged flat includes) + SDK ml2code_runtime, same story as Quality.",
  "include_note": "reimpl2160 PRE/POST resolve includes via -I ../reimpl411 (staged flat includes) + SDK ml2code_runtime, same story as Quality; no duplicated include files."
 }

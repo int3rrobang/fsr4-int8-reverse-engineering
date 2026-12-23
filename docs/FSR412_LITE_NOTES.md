@@ -14,16 +14,16 @@ Compared to full FSR 4.1.1 (28 passes), FSR 4.1.2 Lite collapses the U-Net to **
 
 | Pass | HLSL | Shape / Role |
 |---|---|---|
-| `AE` | `bench/shaders/reimpl411/ae_ours.hlsl` | SPD AutoExposure (`compute` root) |
+| `AE` | `provider/shaders/candidates/ae_411_ours/ae_ours.hlsl` | SPD AutoExposure (`compute` root) |
 | `PASS_0` | `reimpl{411,2160,4320}/pre_rev_411*.hlsl` | Prepass + 16ch input stem (weights `t18[0..1087]`) |
 | `PASS_1` | `reimpl{411,2160,4320}/pass0_post*.hlsl` | Prepass border clear (`960k×540k`) |
-| `PASS_2` | `bench/shaders/reimpl412_lite/lite_pass1.hlsl` | ConvNeXtBlock (16ch DW 3×3 Std `>>7` / UP `>>8`, PW1 16→32 ReLU Std `>>9` / UP `>>8`, PW2 32→16 + int residual `>>6`) + 2×2 stride-2 downsample 16→32 (Std `>>7` / UP `>>8`) |
-| `PASS_3` | `bench/shaders/reimpl412_lite/lite_pass1_post.hlsl` | Border clear (`480k×270k`, split 16ch+16ch planes) |
-| `PASS_4` | `bench/shaders/reimpl412_lite/lite_pass2.hlsl` | FasterNet bottleneck (16ch partial 3×3 `>>8`, PW1 32→64 ReLU `>>8`, PW2 64→32 + asymmetric skip `ch 0..15: (acc<<1)+(s8<<6)>>7`, `ch 16..31: acc+(s8<<6)>>7`) |
-| `PASS_5` | `bench/shaders/reimpl412_lite/lite_pass2_post.hlsl` | Border clear (`480k×270k`, split 16ch+16ch planes) |
-| `PASS_6` | `bench/shaders/reimpl412_lite/lite_pass3.hlsl` | FasterNet decoder (partial 3×3 Std `>>8` / UP `>>9`, PW1 32→64 ReLU `>>7`, PW2 64→32 + int skip Std `>>6` / UP `>>7`) + 2×2 CT2D 32→16 + skip from `u11[OFF_S1]` (Std `(s8<<8)+acc>>8` / UP `(s8<<7)+acc>>8`) |
-| `PASS_7` | `bench/shaders/reimpl412_lite/lite_pass3_post.hlsl` | Border clear (`960k×540k`, 16ch) |
-| `PASS_26` | `bench/shaders/reimpl412_lite/lite_postpass.hlsl` | Standard (`LITE_UP=0`): DW `>>8`, PW1 `>>8`, PW2 int residual `(s8<<5)+acc>>6`, 4×4 preloaded MuLaw tile. UP (`LITE_UP=1`): DW `>>7`, PW1 `>>8`, PW2 float residual `round((b4+a)*8.0f)`, direct 3×3 MuLaw fetch. Both: CT2D `1/1024`, `FFX_MLSR_COLORSPACE` 0/1/2/3 |
+| `PASS_2` | `provider/shaders/reimpl412_lite/lite_pass1.hlsl` | ConvNeXtBlock (16ch DW 3×3 Std `>>7` / UP `>>8`, PW1 16→32 ReLU Std `>>9` / UP `>>8`, PW2 32→16 + int residual `>>6`) + 2×2 stride-2 downsample 16→32 (Std `>>7` / UP `>>8`) |
+| `PASS_3` | `provider/shaders/reimpl412_lite/lite_pass1_post.hlsl` | Border clear (`480k×270k`, split 16ch+16ch planes) |
+| `PASS_4` | `provider/shaders/reimpl412_lite/lite_pass2.hlsl` | FasterNet bottleneck (16ch partial 3×3 `>>8`, PW1 32→64 ReLU `>>8`, PW2 64→32 + asymmetric skip `ch 0..15: (acc<<1)+(s8<<6)>>7`, `ch 16..31: acc+(s8<<6)>>7`) |
+| `PASS_5` | `provider/shaders/reimpl412_lite/lite_pass2_post.hlsl` | Border clear (`480k×270k`, split 16ch+16ch planes) |
+| `PASS_6` | `provider/shaders/reimpl412_lite/lite_pass3.hlsl` | FasterNet decoder (partial 3×3 Std `>>8` / UP `>>9`, PW1 32→64 ReLU `>>7`, PW2 64→32 + int skip Std `>>6` / UP `>>7`) + 2×2 CT2D 32→16 + skip from `u11[OFF_S1]` (Std `(s8<<8)+acc>>8` / UP `(s8<<7)+acc>>8`) |
+| `PASS_7` | `provider/shaders/reimpl412_lite/lite_pass3_post.hlsl` | Border clear (`960k×540k`, 16ch) |
+| `PASS_26` | `provider/shaders/reimpl412_lite/lite_postpass.hlsl` | Standard (`LITE_UP=0`): DW `>>8`, PW1 `>>8`, PW2 int residual `(s8<<5)+acc>>6`, 4×4 preloaded MuLaw tile. UP (`LITE_UP=1`): DW `>>7`, PW1 `>>8`, PW2 float residual `round((b4+a)*8.0f)`, direct 3×3 MuLaw fetch. Both: CT2D `1/1024`, `FFX_MLSR_COLORSPACE` 0/1/2/3 |
 
 All neural weights and biases live inside two 27,392 B initializers carved by SHA-256 and zero-padded to 131,072 B at `t18` (with `rootPost_` SRV range `18 → 19`, backwards-compatible with 4.1.1):
 - `t21_lite_std` (`0xc04a00`, SHA-256 `4b9898da719dc2dca5dc45fd71dec5f80bdb9886a580fe3038af59efe637d55e`) — Standard & DRS lanes
@@ -32,11 +32,11 @@ All neural weights and biases live inside two 27,392 B initializers carved by SH
 ## Building
 
 ```powershell
-python bench/tools/build_412_lite_dll.py `
+python provider/scripts/build_412_lite_dll.py `
   --dll path/to/official_4.1.2_lite_amd_fidelityfx_upscaler_dx12.dll `
   --ffx-sdk-root path/to/FidelityFX-SDK_WithFSR4_int8 `
   --vega-fix `
-  --build-dir bench/provider411/build_lite_1080 `
+  --build-dir provider/host/build_lite_1080 `
   --smoke
 ```
 

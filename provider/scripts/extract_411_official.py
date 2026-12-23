@@ -13,7 +13,7 @@ distributed under MIT (see NOTICE.md); any official 4.1.1 variant carrying
 the same weights works, since the extracted bytes are hash-verified.
 
 Usage:
-    python bench/tools/extract_411_official.py --dll <path/to/amd_fidelityfx_upscaler_dx12.dll> --out-dir <dir>
+    python provider/scripts/extract_411_official.py --dll <path/to/amd_fidelityfx_upscaler_dx12.dll> --out-dir <dir>
 
 Exit 2 (fail-closed) unless t18 is found and verified.
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parents[2]
-DEFAULT_MANIFEST = PUBLIC_ROOT / "bench/shaders/reimpl411/manifest_411_quality_p4.json"
+DEFAULT_MANIFEST = PUBLIC_ROOT / "provider/shaders/reimpl411/manifest_411_quality_p4.json"
 
 T18_SIZE = 131072
 T18_SHA256 = "a54e552ff69a3f7199861417f7ae461d1f67f636ab532c6ec9d8ea5d2963735a"

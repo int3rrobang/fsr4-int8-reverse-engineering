@@ -20,7 +20,7 @@ current directory, so `analysis/...` only resolves correctly from there.
 | `analyze_source_model.py` | Reads the published FSR 4 HLSL source and lists pass and topology clues. Does not compile. | `--shader-root` (a `.../fsr4/internal/shaders` tree) | Yes: an SDK checkout you supply. |
 | `summarize_results.py` | Builds a compact `comparison_summary.json` from the inventory files. | Output of `analyze_dlls.py` and the source-build match files | Yes, indirectly: needs the outputs above. |
 | `extract_nonshader_regions.py` | Lists large `.rdata` regions that are not covered by a validated DXBC container. These are candidate tables, not confirmed blob boundaries. Writes `nonshader_regions.json`. | `dll_metadata.json`, `shader_inventory.json` from `analyze_dlls.py` | Yes, indirectly. |
-| `dxil_access_map.py` | Disassembles one DXBC container with `dxc -dumpbin` and maps each texture and buffer access to its bound register. Gives the read and write sets per resource. | One `.dxbc` file, `--json` optional | Needs `dxc` on PATH. The `.dxbc` oracles tracked under `bench/kernel_harness/` work as input. |
+| `dxil_access_map.py` | Disassembles one DXBC container with `dxc -dumpbin` and maps each texture and buffer access to its bound register. Gives the read and write sets per resource. | One `.dxbc` file, `--json` optional | Needs `dxc` on PATH. The `.dxbc` oracles tracked under `legacy/flywheel_tu117/` work as input. |
 | `compare_402b_402c.py` | Byte-level comparison of two DLLs (`--b`, `--c`): shader multisets and relocation targets. Reads the DLLs directly, not JSON. | Two DLLs | Yes: two provider DLLs. |
 | `compare_source_build.py` | Compiles a deterministic INT8 source sample with FidelityFX_SC and DXC, then matches the output containers against a target DLL. | `--ffx-sc`, `--sdk`, `--dll`, optional `--all` (216 combinations) | Yes: SDK, DLL, and a compiler. Invokes FidelityFX_SC and DXC. |
 | `compare_post_source_build.py` | Same as above, for the pass-13 and output variants. Matches a target DLL. | `--ffx-sc`, `--sdk`, `--dll` | Yes: as above. |
@@ -40,7 +40,7 @@ python analysis/extract_nonshader_regions.py
 python analysis/summarize_results.py
 
 # 3. Access map for one shader container (needs dxc on PATH)
-python analysis/dxil_access_map.py bench/kernel_harness/kernels/fasternet32/backends/hlsl/w_all.dxbc --json w_all.access.json
+python analysis/dxil_access_map.py legacy/flywheel_tu117/kernels/fasternet32/backends/hlsl/w_all.dxbc --json w_all.access.json
 
 # 4. Direct DLL-to-DLL comparison
 python analysis/compare_402b_402c.py --b b.dll --c c.dll --out analysis/402b_402c.json

@@ -10,10 +10,10 @@ from a `static const` weight array), `amdxc64.dll` zero-extends the immediate
 bytes (`0x80 -> +128`) instead of sign-extending (`-128`), causing `exp()`
 overflow in POST → `NaN` → black screen (~99.5–100% black pixels on Vega 8).
 
-Two compile-time build modes are provided in `bench/shaders/vega_dot4_fix.hlsli`
+Two compile-time build modes are provided in `provider/shaders/vega_dot4_fix.hlsli`
 and wired across all 66 `dot4` shaders (all 6 lanes: Quality 1080/2160/4320 and
 Ultra Performance 1080/2160/4320 + colour POST variants) in
-`bench/tools/build_411_dll.py`:
+`provider/scripts/build_411_dll.py`:
 
 1. **`--vega-fix` (`-DFSR4_VEGA_DOT4_DYN=1`)**: XORs packed operands with
    `gid.x >> 31u` (always `0` at runtime since D3D12 max dispatch per dimension

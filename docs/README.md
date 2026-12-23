@@ -4,12 +4,13 @@
 
 1. The [repo README](../README.md): what the project is, its status, and how to run things.
 2. The README in each component directory you care about:
-   [`bench/`](../bench/README.md),
-   [`bench/shaders/reimpl411/`](../bench/shaders/reimpl411/README.md),
-   [`bench/provider411/`](../bench/provider411/README.md),
-   [`bench/kernel_harness/`](../bench/kernel_harness/README.md),
-   [`analysis/`](../analysis/README.md),
-   [`tools/`](../tools/README.md).
+   [`provider/host/`](../provider/host/README.md),
+   [`provider/shaders/reimpl411/`](../provider/shaders/reimpl411/README.md),
+   [`autoresearch/`](../autoresearch/README.md),
+   [`legacy/harness_d3d12/`](../legacy/harness_d3d12/README.md),
+   [`legacy/flywheel_tu117/`](../legacy/flywheel_tu117/README.md),
+   [`legacy/tools_402/`](../legacy/tools_402/README.md),
+   [`analysis/`](../analysis/README.md).
 3. [`evidence411/`](evidence411/): the machine-readable proof behind each "byte-exact" claim (see below).
 4. [`notebook/`](notebook/README.md): the raw lab notebook. Use it to trace a claim back to where it came from, not as a way to learn the project.
 
@@ -33,7 +34,7 @@ Each `evidence411/411_<id>_passN_our_reimpl.json` records one experiment:
 1. The GPU buffers are put into the exact state they had just before AMD's
    kernel ran in a real captured frame. That state is the `prestate`.
 2. AMD's own compiled kernel, taken from the official 4.1.1 DLL, runs on that
-   state. So does our reimplementation, from the HLSL in `bench/shaders/`.
+   state. So does our reimplementation, from the HLSL in `provider/shaders/`.
 3. The two outputs are compared byte by byte over the whole working buffer:
    20,880,256 bytes at the Quality class.
 

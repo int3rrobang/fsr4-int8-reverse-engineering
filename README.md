@@ -40,7 +40,7 @@ flowchart LR
 ```
 
 All 27 dispatches and the AE kernel are reimplemented in
-[`bench/shaders/reimpl411/`](bench/shaders/reimpl411/README.md), for three
+[`provider/shaders/reimpl411/`](provider/shaders/reimpl411/README.md), for three
 output classes (1080, 2160, 4320), plus the nine passes that the Ultra
 Performance preset swaps out. The network weights (the 128 KiB `t18`
 initializers) are AMD's. They are **not** in this repo; the build pulls them
@@ -53,14 +53,14 @@ out of an official DLL that you supply.
 | 4.1.1 kernels, Quality class (1920x1080 output) | 27/27 dispatches plus AE byte-exact against AMD's kernels, on GPU state captured from a real game frame | [`docs/evidence411/`](docs/evidence411/) |
 | 4.1.1 kernels, 2160 and 4320 classes | 27/27 byte-exact against AMD's kernels on synthetic inputs (no game captures exist at these sizes) | [`docs/evidence411/2160/`](docs/evidence411/2160/), [`4320/`](docs/evidence411/4320/) |
 | Ultra Performance preset (3x), all three classes | 9/9 specialised kernels per class byte-exact against AMD's UP kernels | [`docs/evidence411/up/`](docs/evidence411/up/) |
-| **FSR 4.1.2 Full (non-Lite) vs 4.1.1** | AMD's FSR 4.1.2 Full INT8 model (SDK 2.4.0 / Adrenalin 26.10.1) keeps the same 28-pass graph and `t18` weights as 4.1.1 (with shader/rounding optimizations; on our live Vega 8 `oracle411` suite, Vega-patched 4.1.1 and 4.1.2 Full output **100% bit-identical** frames across all 5 tested modes: `quality/perf/up/ae 1080p`, `quality 2160p`). Our clean-room Full 4.1.1 `--vega-fix` DLL matches both **100% bit-exact** at 1080p (`99.993%`, `mean \|Δ\|=1.34e-6` at 2160p) | `bench/tools/build_411_dll.py` |
+| **FSR 4.1.2 Full (non-Lite) vs 4.1.1** | AMD's FSR 4.1.2 Full INT8 model (SDK 2.4.0 / Adrenalin 26.10.1) keeps the same 28-pass graph and `t18` weights as 4.1.1 (with shader/rounding optimizations; on our live Vega 8 `oracle411` suite, Vega-patched 4.1.1 and 4.1.2 Full output **100% bit-identical** frames across all 5 tested modes: `quality/perf/up/ae 1080p`, `quality 2160p`). Our clean-room Full 4.1.1 `--vega-fix` DLL matches both **100% bit-exact** at 1080p (`99.993%`, `mean \|Δ\|=1.34e-6` at 2160p) | `provider/scripts/build_411_dll.py` |
 | **FSR 4.1.2 Lite** (10-pass INT8 U-Net, all 9 lane tables: `1080/2160/4320 × Std/UP/DRS`) | Clean-room HLSL reading 100% of weights dynamically from `t18` (`t21_lite_std` / `t21_lite_up`, zero embedded weights). **100% bit-exact** on live Vega 8 at 1080p Quality, Performance, Ultra Performance, AE, and DRS `f0` (`0` mismatched bytes/frame vs fully Vega-patched official 4.1.2 Lite); **99.999%** on 2160p Std & UP (`78–91 dB`); verified live in-game (`FidelityFX_FSR.exe`, Sponza) with `badexp=0` | [`docs/FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md) |
 | **Vega 8 / RDNA1 `--vega-fix`** (4.1.1 + 4.1.2 Lite) | Bit-exact workaround for the Windows `amdxc64.dll` immediate-operand `Dot4AddI8Packed` miscompile (`unsafe_calls=0` across all 66 4.1.1 dot4 shaders + all Lite shaders); experimental `--vega-fp16` hook also kept in-tree | [`docs/VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md) |
-| Provider DLL built from these kernels | Builds from a fresh clone, and the build checks every compiled kernel against the exact bytes that were proven ([`kernel_pins.json`](bench/shaders/kernel_pins.json)). It loads in a game through the FFX API. One user ran it live in Cyberpunk 2077 (via OptiScaler) at Quality, Balanced and Performance with no visible artifacts | [`411_public_dll_build.json`](docs/evidence411/411_public_dll_build.json), [`411_cyberpunk_preset_matrix_20260907.json`](docs/evidence411/411_cyberpunk_preset_matrix_20260907.json) |
+| Provider DLL built from these kernels | Builds from a fresh clone, and the build checks every compiled kernel against the exact bytes that were proven ([`kernel_pins.json`](provider/shaders/kernel_pins.json)). It loads in a game through the FFX API. One user ran it live in Cyberpunk 2077 (via OptiScaler) at Quality, Balanced and Performance with no visible artifacts | [`411_public_dll_build.json`](docs/evidence411/411_public_dll_build.json), [`411_cyberpunk_preset_matrix_20260907.json`](docs/evidence411/411_cyberpunk_preset_matrix_20260907.json) |
 | Why FSR 4 appears on NVIDIA at all | The community INT8 builds patch the provider's `IsSupported` check down to `return device != nullptr` | notebook §21 |
 | Community 4.0.2b/c builds on Turing | Their rewritten pass 6 is about 22x slower on a GTX 1650 (0.35 ms → 7.9 ms). The output is identical; the cause is register pressure | notebook §2, §6 |
 | Exact speedups on AMD's 4.0.2 kernels | Explicit `[unroll]` cuts the FasterNet passes by up to 41%, and a restructured pass 9 runs 20% faster, all byte-exact | notebook §2, §20 |
-| Optimization flywheel (4.0.2 operators) | Triton beats the HLSL oracle by 20.6% on one operator, all fixtures byte-exact | [`bench/kernel_harness/results/`](bench/kernel_harness/results/README.md) |
+| Optimization flywheel (4.0.2 operators) | Triton beats the HLSL oracle by 20.6% on one operator, all fixtures byte-exact | [`legacy/flywheel_tu117/results/`](legacy/flywheel_tu117/results/README.md) |
 
 ## Status and limits
 
@@ -84,15 +84,15 @@ out of an official DLL that you supply.
 
 | Path | What it is |
 |---|---|
-| [`bench/shaders/reimpl411/`](bench/shaders/reimpl411/README.md) | The 28 reimplemented 4.1.1 kernels plus their dispatch manifest. `reimpl2160/` and `reimpl4320/` hold the same chain for the larger output classes; [`reimpl411_up/`](bench/shaders/reimpl411_up/README.md) and its siblings hold the Ultra Performance kernels. `kernel_pins.json` records the exact compile flags and output hash for every kernel |
-| `bench/shaders/reimpl412_lite/` | Clean-room **FSR 4.1.2 Lite** parameterized HLSL kernels (`-DLITE_K=1\|2\|4 -DLITE_UP=0\|1`, zero embedded weights) and manifest; built via `bench/tools/build_412_lite_dll.py` |
-| `bench/shaders/vega_dot4_fix.hlsli` | Vega 8 / RDNA1 Windows D3D12 `Dot4AddI8Packed` dynamic-operand fix (`--vega-fix`) and experimental `--vega-fp16` hook, audited by `bench/tools/vega_dot4_dyn_dxil.py` |
-| [`bench/provider411/`](bench/provider411/README.md) | FFX-compatible provider host code, plus the bring-your-own-DLL build |
-| [`bench/`](bench/README.md) | `fsr4bench`, the D3D12 harness: dispatches one shader, times it, and compares output bytes. `bench/workloads/` adds fuzzing and corpus evaluation on top |
-| [`bench/kernel_harness/`](bench/kernel_harness/README.md) | The optimization flywheel: contracts, HLSL/CUDA/Triton backends, evaluator, blind-challenge exporter |
+| [`provider/host/`](provider/host/README.md) | FFX-compatible provider C++ host code, CMake build, and CPU smoke test |
+| [`provider/shaders/`](provider/shaders/reimpl411/README.md) | Clean-room HLSL kernels: 28-pass **4.1.1 / 4.1.2 Full** (`reimpl411/`, `reimpl2160/`, `reimpl4320/`, `*_up/`), parameterized 10-pass **4.1.2 Lite** (`reimpl412_lite/`), `vega_dot4_fix.hlsli`, and `kernel_pins.json` |
+| `provider/scripts/` | Bring-your-own-DLL builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), `extract_411_official.py`, and Vega DXIL auditor (`vega_dot4_dyn_dxil.py`) |
+| [`autoresearch/`](autoresearch/README.md) | v2 D3D12 HLSL & pass-graph optimization loop workspace (Vega 8 + cross-GPU) |
+| [`legacy/flywheel_tu117/`](legacy/flywheel_tu117/README.md) | Archived 4.0.2 TU117 multi-backend flywheel (HLSL/CUDA/Triton contracts, evaluator, blind-challenge exporter) |
+| [`legacy/harness_d3d12/`](legacy/harness_d3d12/README.md) | Archived `fsr4bench` single-pass D3D12 harness + fuzz/corpus workloads |
+| [`legacy/tools_402/`](legacy/tools_402/README.md) | Archived PowerShell helpers for building the 4.0.2 INT8 provider from an SDK checkout, probing D3D12, and capturing game runs |
 | [`analysis/`](analysis/README.md) | Static analysis of provider DLLs you supply (PE parsing, shader extraction, source-vs-binary comparison). Never executes the DLL |
-| [`tools/`](tools/README.md) | PowerShell helpers for building the 4.0.2 INT8 provider from an SDK checkout, probing D3D12, and capturing game runs |
-| [`docs/`](docs/README.md) | Evidence records, glossary, and the lab notebook |
+| [`docs/`](docs/README.md) | Evidence records, notes (`FSR412_LITE_NOTES.md`, `VEGA8_DOT4_NOTES.md`), glossary, and the lab notebook |
 
 ## Quick start
 
@@ -104,11 +104,11 @@ root.
 **Compile one reimplemented kernel** (needs nothing proprietary):
 
 ```powershell
-dxc bench/shaders/reimpl411/reimpl_pass4.hlsl -T cs_6_6 -E reimpl_pass4 -HV 2021 -O3 -Fo reimpl_pass4.dxbc
+dxc provider/shaders/reimpl411/reimpl_pass4.hlsl -T cs_6_6 -E reimpl_pass4 -HV 2021 -O3 -Fo reimpl_pass4.dxbc
 # epilogues: passN_post.hlsl with -E main
 # Whether -enable-16bit-types is needed differs per kernel, and it changes the
-# generated code: see bench/shaders/kernel_pins.json. PRE/POST/AE also need
-# defines and SDK includes; bench/tools/build_411_dll.py is the reference compile.
+# generated code: see provider/shaders/kernel_pins.json. PRE/POST/AE also need
+# defines and SDK includes; provider/scripts/build_411_dll.py is the reference compile.
 ```
 
 **Build the FSR 4.1.1 / 4.1.2 Full provider DLL.** This needs your own copy of the official 4.1.1
@@ -116,21 +116,22 @@ dxc bench/shaders/reimpl411/reimpl_pass4.hlsl -T cs_6_6 -E reimpl_pass4 -HV 2021
 checkout:
 
 ```powershell
-python bench/tools/build_411_dll.py --dll <official 4.1.1 dll> --ffx-sdk-root <SDK checkout> --smoke
+python provider/scripts/build_411_dll.py --dll <official 4.1.1 dll> --ffx-sdk-root <SDK checkout> --smoke
 # Add --vega-fix for bit-exact AMD Vega / RDNA1 Windows D3D12 support
+# Uses parallel dxc + content-hash .dxbc_cache by default (--jobs N, --no-cache)
 ```
 
 **Build the FSR 4.1.2 Lite provider DLL** (all 9 lanes: `1080/2160/4320 × Standard/UP/DRS`, works on any SM 6.4 GPU). Needs your own copy of the official 4.1.2 Lite `amd_fidelityfx_upscaler_dx12.dll` and a FidelityFX-SDK checkout:
 
 ```powershell
-python bench/tools/build_412_lite_dll.py --dll <official 4.1.2 lite dll> --ffx-sdk-root <SDK checkout> --smoke
+python provider/scripts/build_412_lite_dll.py --dll <official 4.1.2 lite dll> --ffx-sdk-root <SDK checkout> --smoke
 # Add --vega-fix for AMD Vega / RDNA1 Windows D3D12 support; see docs/FSR412_LITE_NOTES.md
 ```
 
 The script takes the weights from your DLL (hash-checked; it refuses to
 continue on a mismatch), compiles our kernels, and links the DLL. `--smoke`
 then runs a CPU-only test of its exports. The output stays on your machine.
-Details: [`bench/provider411/README.md`](bench/provider411/README.md).
+Details: [`provider/host/README.md`](provider/host/README.md).
 
 **Inspect a provider DLL** (read-only; it never loads or runs the DLL):
 
@@ -138,13 +139,13 @@ Details: [`bench/provider411/README.md`](bench/provider411/README.md).
 python analysis/analyze_dlls.py --dll <some provider dll> --out <output dir>
 ```
 
-**Benchmark and fuzz shaders** with the D3D12 harness. You supply the
-reference shaders and weights; see [`bench/README.md`](bench/README.md).
+**Benchmark and fuzz shaders** with the legacy D3D12 harness. You supply the
+reference shaders and weights; see [`legacy/harness_d3d12/README.md`](legacy/harness_d3d12/README.md).
 
 ```powershell
-cmake -S bench -B bench/build -A x64
-cmake --build bench/build --config Release
-python bench/workloads/correctness_fuzz.py --stock <your stock.dxbc> --candidate <your candidate.dxbc> --trials 200
+cmake -S legacy/harness_d3d12 -B legacy/harness_d3d12/build -A x64
+cmake --build legacy/harness_d3d12/build --config Release
+python legacy/harness_d3d12/workloads/correctness_fuzz.py --stock <your stock.dxbc> --candidate <your candidate.dxbc> --trials 200
 ```
 
 ## What is not here
@@ -167,7 +168,7 @@ PRs adding AMD DLLs, game captures, built binaries, personal paths, or
 constants derived from the community 4.0.2b/c builds will be refused. Kernel
 contributions must trace every constant to MIT-distributed AMD files and carry
 the header described in
-[`bench/shaders/reimpl411/README.md`](bench/shaders/reimpl411/README.md).
+[`provider/shaders/reimpl411/README.md`](provider/shaders/reimpl411/README.md).
 Discussion of measured facts (hashes, timings, dispatch geometry) is welcome.
 
 ## License
