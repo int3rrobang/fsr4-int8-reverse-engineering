@@ -4,13 +4,11 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
-#include <wrl/client.h>
+#include "com_ptr.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-
-using Microsoft::WRL::ComPtr;
 
 typedef void* ffxContext;
 typedef uint32_t ffxReturnCode_t;

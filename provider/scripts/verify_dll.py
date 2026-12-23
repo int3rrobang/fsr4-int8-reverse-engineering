@@ -18,6 +18,8 @@ import argparse
 import glob
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -102,6 +104,23 @@ class FileLock:
         self.file.close()
 
 
+def _runner_path(p: str | Path) -> str:
+    """Translate an absolute POSIX path to Wine's Z:\\ mapping."""
+    if os.name == "nt":
+        return str(p)
+    return "Z:" + os.path.abspath(str(p)).replace("/", "\\")
+
+
+def _runner_prefix(runner: str | None) -> list[str]:
+    if runner:
+        return shlex.split(runner)
+    if os.name != "nt":
+        wine = shutil.which("wine") or shutil.which("wine64")
+        if wine:
+            return [wine]
+    return []
+
+
 def find_oracle(explicit: str | None, dll: Path) -> Path:
     if explicit:
         p = Path(explicit)
@@ -134,11 +153,20 @@ def run_oracle(
     ref: Path | None,
     adapter: str | None,
     report_diff: bool = False,
+    runner: list[str] | None = None,
 ) -> dict[str, Any]:
+    if runner:
+        oracle_s = _runner_path(oracle)
+        dll_s = _runner_path(dll)
+        ref_s = _runner_path(ref) if ref is not None else None
+    else:
+        oracle_s = str(oracle)
+        dll_s = str(dll)
+        ref_s = str(ref) if ref is not None else None
     cmd = [
-        str(oracle),
+        oracle_s,
         "--dll",
-        str(dll),
+        dll_s,
         "--render",
         render,
         "--output",
@@ -147,13 +175,15 @@ def run_oracle(
         str(frames),
         "--json",
     ]
-    if ref is not None:
-        cmd += ["--ref", str(ref)]
+    if ref_s is not None:
+        cmd += ["--ref", ref_s]
     if adapter:
         cmd += ["--adapter", adapter]
     if report_diff:
         cmd.append("--report-diff")
     cmd += extra
+    if runner:
+        cmd = list(runner) + cmd
     try:
         proc = subprocess.run(
             cmd,
@@ -418,6 +448,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--oracle", default=None, help="path to ffx_oracle.exe (auto-located if omitted)")
     parser.add_argument("--adapter", default=None, help="adapter description substring")
     parser.add_argument(
+        "--runner",
+        default=None,
+        help="command prefix to invoke Windows binaries under Wine/Proton (e.g. wine or \"proton run\")",
+    )
+    parser.add_argument(
         "--lock-file",
         default=None,
         help="cross-process GPU lock file (default: autoresearch/.gpu.lock)",
@@ -441,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError as exc:
         print(f"[fatal] {exc}", file=sys.stderr)
         return 2
+    runner = _runner_prefix(args.runner) or None
 
     lock_path = (
         Path(args.lock_file)
@@ -459,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
         with FileLock(lock_path):
             for name, render, output, frames, extra in CASES:
                 run = run_oracle(oracle, dll, render, output, frames, extra, ref,
-                                 args.adapter, report_diff=args.tier != "exact")
+                                 args.adapter, report_diff=args.tier != "exact", runner=runner)
                 case = summarize_case(name, render, output, frames, extra, run, tier=args.tier)
                 cases.append(case)
                 data = run.get("data")
@@ -479,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
                 for name, render, output, frames in TIMING_LEGS:
                     run = run_oracle(
                         oracle, dll, render, output, frames, ["--stages"], ref, args.adapter,
-                        report_diff=args.tier != "exact",
+                        report_diff=args.tier != "exact", runner=runner,
                     )
                     timings.append(summarize_timing(name, render, output, frames, run))
                     data = run.get("data")

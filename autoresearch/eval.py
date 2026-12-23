@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import os
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -120,7 +121,8 @@ def _lock_path(value: str | None) -> Path:
 
 
 def _materialize_chain(compiled_tpl: dict[str, Any], fixtures_dir: Path, fixture_name: str,
-                       t18_name: str = "t18_lite_std.bin", cbv0_name: str = "cbv0_1080.bin") -> dict[str, Any]:
+                       t18_name: str = "t18_lite_std.bin", cbv0_name: str = "cbv0_1080.bin",
+                       win_paths: bool = False) -> dict[str, Any]:
     out = json.loads(json.dumps(compiled_tpl))
     t18_sel = out.get("t18_fixture") or t18_name
     t18_path = Path(t18_sel)
@@ -130,23 +132,67 @@ def _materialize_chain(compiled_tpl: dict[str, Any], fixtures_dir: Path, fixture
     out["t18_bin"] = str(t18_path.resolve())
     out["cbv0_bin"] = str((fixtures_dir / cbv0_name).resolve())
     out["u11_init_bin"] = str((fixtures_dir / fixture_name).resolve())
+    if win_paths:
+        for key in ("t18_bin", "cbv0_bin", "u11_init_bin", "source_template"):
+            if key in out:
+                out[key] = _runner_path(out[key])
+        for item in out.get("passes", []):
+            if isinstance(item, dict) and "dxbc" in item:
+                item["dxbc"] = _runner_path(item["dxbc"])
     return out
+
+
+def _runner_prefix(args: argparse.Namespace) -> list[str]:
+    runner = getattr(args, "runner", None)
+    if runner:
+        return shlex.split(runner)
+    if os.name != "nt":
+        wine = shutil.which("wine") or shutil.which("wine64")
+        if wine:
+            return [wine]
+    return []
+
+
+def _runner_path(p: str | Path) -> str:
+    """Translate an absolute POSIX path to Wine's Z:\\ mapping."""
+    if os.name == "nt":
+        return str(p)
+    return "Z:" + os.path.abspath(str(p)).replace("/", "\\")
+
+
+def find_chain_bench(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    root = HERE.parent / "chain_bench"
+    candidates = [root / "build/Release/chain_bench.exe", root / "build/chain_bench.exe"]
+    candidates += sorted(root.glob("build*/Release/chain_bench.exe"))
+    candidates += sorted(root.glob("build*/chain_bench.exe"))
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return candidates[0]
 
 
 def _bench(exe: Path, baseline: Path, candidate: Path | None,
            args: argparse.Namespace, lock_path: Path,
            correctness_only: bool | None = None) -> dict[str, Any]:
-    cmd = [str(exe), "--chain", str(baseline),
+    prefix = _runner_prefix(args)
+    exe_s = _runner_path(exe) if prefix else str(exe)
+    baseline_s = _runner_path(baseline) if prefix else str(baseline)
+    candidate_s = _runner_path(candidate) if (prefix and candidate) else (str(candidate) if candidate else None)
+    cmd = [exe_s, "--chain", baseline_s,
            "--warmup", str(args.warmup), "--iters", str(args.iters), "--pairs", str(args.pairs),
            "--flush-mb", str(args.flush_mb)]
-    if candidate:
-        cmd += ["--chain-b", str(candidate)]
+    if candidate_s:
+        cmd += ["--chain-b", candidate_s]
     if getattr(args, "adapter", None):
         cmd += ["--adapter", str(args.adapter)]
     if args.stable_power:
         cmd.append("--stable-power")
     if args.correctness_only if correctness_only is None else correctness_only:
         cmd.append("--correctness-only")
+    if prefix:
+        cmd = prefix + cmd
     with FileLock(lock_path):
         proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode:
@@ -269,7 +315,10 @@ def main() -> int:
     ap.add_argument("--fixture", choices=FIXTURES, default="real")
     ap.add_argument("--all-fixtures", action="store_true")
     ap.add_argument("--adapter", default=None)
-    ap.add_argument("--chain-bench", type=Path, default=HERE.parent / "chain_bench/build/Release/chain_bench.exe")
+    ap.add_argument("--chain-bench", type=Path, default=None,
+                    help="path to chain_bench.exe (auto-located under build/ or build*/ if omitted)")
+    ap.add_argument("--runner", default=None,
+                    help="command prefix to invoke Windows binaries under Wine/Proton (e.g. wine or \"proton run\")")
     ap.add_argument("--dxc", default=None)
     ap.add_argument("--rga", default=None)
     ap.add_argument("--vega-fix", action="store_true")
@@ -292,9 +341,12 @@ def main() -> int:
     try:
         if args.vega_fix and args.vega_fp16:
             raise ValueError("--vega-fix and --vega-fp16 cannot be combined")
-        dxc = args.dxc or shutil.which("dxc")
+        dxc = dxc_cache.find_dxc(args.dxc)
         if not dxc:
             raise ValueError("dxc not found; pass --dxc")
+        chain_bench = find_chain_bench(args.chain_bench)
+        if not args.dry_run and not chain_bench.is_file():
+            raise ValueError(f"chain_bench executable not found: {chain_bench} (use --chain-bench)")
         fixtures_dir = args.fixtures_dir.expanduser().resolve()
         if args.all_fixtures:
             checked = [name for name in FIXTURES if (fixtures_dir / FIXTURES[name]).is_file()]
@@ -333,25 +385,26 @@ def main() -> int:
         }
         total_mismatch = 0
         primary_result: dict[str, Any] | None = None
+        win_paths = bool(_runner_prefix(args))
         if args.dry_run:
             baseline_json = temp_dir / "baseline.json"
-            baseline_json.write_text(json.dumps(_materialize_chain(baseline, fixtures_dir, FIXTURES[primary])), encoding="utf8")
+            baseline_json.write_text(json.dumps(_materialize_chain(baseline, fixtures_dir, FIXTURES[primary], win_paths=win_paths)), encoding="utf8")
             candidate_json = None
             if candidate is not None:
                 candidate_json = temp_dir / "candidate.json"
-                candidate_json.write_text(json.dumps(_materialize_chain(candidate, fixtures_dir, FIXTURES[primary])), encoding="utf8")
+                candidate_json.write_text(json.dumps(_materialize_chain(candidate, fixtures_dir, FIXTURES[primary], win_paths=win_paths)), encoding="utf8")
             output.update({"baseline_chain": str(baseline_json), "candidate_chain": str(candidate_json) if candidate_json else None,
                            "verdict": "DRY_RUN_OK"})
         else:
             results: dict[str, dict[str, Any]] = {}
             for fx in checked:
                 baseline_json = temp_dir / f"baseline_{fx}.json"
-                baseline_json.write_text(json.dumps(_materialize_chain(baseline, fixtures_dir, FIXTURES[fx])), encoding="utf8")
+                baseline_json.write_text(json.dumps(_materialize_chain(baseline, fixtures_dir, FIXTURES[fx], win_paths=win_paths)), encoding="utf8")
                 candidate_json = None
                 if candidate is not None:
                     candidate_json = temp_dir / f"candidate_{fx}.json"
-                    candidate_json.write_text(json.dumps(_materialize_chain(candidate, fixtures_dir, FIXTURES[fx])), encoding="utf8")
-                results[fx] = _bench(args.chain_bench.resolve(), baseline_json, candidate_json,
+                    candidate_json.write_text(json.dumps(_materialize_chain(candidate, fixtures_dir, FIXTURES[fx], win_paths=win_paths)), encoding="utf8")
+                results[fx] = _bench(chain_bench.resolve(), baseline_json, candidate_json,
                                      args, _lock_path(args.lock_file),
                                      correctness_only=args.correctness_only or (fx != primary))
             primary_result = results[primary]

@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -27,6 +28,20 @@ import vega_dot4_dyn_dxil as vega_audit
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 _DXC_VERSION_CACHE: dict[str, str] = {}
 _VERSION_LOCK = threading.Lock()
+
+
+def find_dxc(explicit: str | None = None) -> str | None:
+    """Locate DXC across platforms (Windows dxc.exe, Linux dxc)."""
+    if explicit:
+        return explicit
+    return shutil.which("dxc") or shutil.which("dxc.exe")
+
+
+def find_cmake(explicit: str | None = None) -> str | None:
+    """Locate CMake across platforms."""
+    if explicit:
+        return explicit
+    return shutil.which("cmake") or shutil.which("cmake.exe")
 
 
 @dataclass(frozen=True)

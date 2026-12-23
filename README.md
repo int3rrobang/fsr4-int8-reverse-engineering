@@ -95,6 +95,12 @@ official AMD FSR 4 DLL, and AMD's MIT-licensed
 [FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)
 checkout (`Kits/FidelityFX/api/include` + `Kits/FidelityFX/upscalers/fsr4/`).
 
+> [!NOTE]
+> **Linux / Steam Deck & prebuilt DLLs:** You can cross-compile everything on
+> Linux with `mingw-w64` and run it through Proton + `vkd3d-proton` — see
+> [`docs/LINUX.md`](docs/LINUX.md). Precompiled DLLs for the common targets are
+> published on [GitHub Releases](../../releases).
+
 ### 1. Build FSR 4.1.2 Lite (recommended — 10 passes, all 9 lanes)
 
 ```powershell
@@ -171,7 +177,7 @@ flowchart LR
 | [`autoresearch/`](autoresearch/README.md) | D3D12 HLSL & pass-graph optimization loop (`chain_bench`, `eval.py`, `prepare_fixtures.py`, `pre_bench`, `post_bench`, `omp` hooks) |
 | [`AGENTS.md`](AGENTS.md) & [`.agents/skills/`](.agents/skills/fsr4-autoresearch/SKILL.md) | Agent orientation and autonomous GPU kernel optimization skill |
 | [`analysis/`](analysis/README.md) | Read-only PE/DXBC inspection utilities (never executes supplied DLLs) |
-| [`docs/`](docs/README.md) | Verification evidence (`docs/evidence411/`), [`FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md), [`VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md), and lab notebook |
+| [`docs/`](docs/README.md) | Verification evidence (`docs/evidence411/`), [`FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md), [`VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md), [`LINUX.md`](docs/LINUX.md) (MinGW cross-build + Wine/Proton), and lab notebook |
 | [`legacy/`](legacy/flywheel_tu117/README.md) | Archived 4.0.2 single-pass flywheel & D3D12 harness |
 
 ## Validation Summary & Limits

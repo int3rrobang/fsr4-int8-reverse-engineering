@@ -19,7 +19,7 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
-#include <wrl/client.h>
+#include "../../../../provider/host/com_ptr.h"
 
 #include <algorithm>
 #include <cctype>
@@ -36,8 +36,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-using Microsoft::WRL::ComPtr;
 
 namespace {
 
@@ -81,12 +79,17 @@ std::string toLower(std::string s) {
 }
 
 std::string getEnvStr(const char* name) {
+#ifdef _MSC_VER
     char* buf = nullptr;
     size_t len = 0;
     if (_dupenv_s(&buf, &len, name) != 0 || !buf) return {};
     std::string out(buf);
     free(buf);
     return out;
+#else
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+#endif
 }
 
 // ---- Deterministic synthetic fixture generators (--synthetic) ----

@@ -12,10 +12,12 @@
 
 #include <d3d12.h>
 #include <dxgi.h>
+#ifdef _MSC_VER
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
+#endif
 
-#include <wrl/client.h>
+#include "com_ptr.h"
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -26,7 +28,7 @@
 namespace fsr411 {
 namespace {
 
-using ComBlob = Microsoft::WRL::ComPtr<ID3DBlob>;
+using ComBlob = ComPtr<ID3DBlob>;
 
 void UAVBarrier(ID3D12GraphicsCommandList* cl, ID3D12Resource* res) {
     D3D12_RESOURCE_BARRIER b = {};
