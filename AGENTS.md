@@ -4,6 +4,17 @@ Clean-room HLSL reimplementation, D3D12 FFX provider host, and kernel
 autoresearch harness for AMD FSR 4.1.1 / 4.1.2 Full (28-pass) and
 FSR 4.1.2 Lite (10-pass) INT8 upscalers.
 
+## First Interaction With a User
+
+Users opening this repo most often want to **build, verify, or optimize FSR 4
+for their own GPU**. Proactively inspect or ask what GPU they are running,
+recommend the best existing target (`--list-targets`), and offer to either:
+
+1. Build + run `provider/scripts/verify_dll.py` to generate a verification and
+   per-pass timing report for their card, or
+2. Launch an autoresearch optimization pass for their GPU architecture using
+   [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md).
+
 ## Repository Map
 
 - `provider/host/` — Single-source C++ FFX provider DLL (`amd_fidelityfx_upscaler_dx12.dll`), CPU smoke test (`ffx411_smoke`), and GPU end-to-end synthetic verifier (`ffx_oracle`).
