@@ -12,6 +12,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +25,9 @@ FIXTURES = {"real": "u11_real_pre.bin", "synth_seed42": "u11_synth_seed42.bin", 
 
 
 class FileLock:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, timeout_s: float = 600.0):
         self.path = path
+        self.timeout_s = timeout_s
         self.file = None
 
     def __enter__(self):
@@ -33,12 +35,17 @@ class FileLock:
         self.file = self.path.open("a+b")
         if os.name == "nt":
             import msvcrt
-            self.file.seek(0)
-            if self.file.read(1) == b"":
-                self.file.write(b"\0")
-                self.file.flush()
-            self.file.seek(0)
-            msvcrt.locking(self.file.fileno(), msvcrt.LK_LOCK, 1)
+            deadline = time.monotonic() + self.timeout_s
+            while True:
+                self.file.seek(0)
+                try:
+                    msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        self.file.close()
+                        raise TimeoutError(f"timed out waiting for lock {self.path} after {self.timeout_s}s")
+                    time.sleep(0.25)
         else:
             import fcntl
             fcntl.flock(self.file.fileno(), fcntl.LOCK_EX)
@@ -240,8 +247,9 @@ def main() -> int:
             record = dict(output)
             if args.note:
                 record["note"] = args.note
-            with ledger.open("a", encoding="utf8") as stream:
-                stream.write(json.dumps(record, separators=(",", ":")) + "\n")
+            with FileLock(ledger.with_suffix(".jsonl.lock"), timeout_s=60.0):
+                with ledger.open("a", encoding="utf8") as stream:
+                    stream.write(json.dumps(record, separators=(",", ":")) + "\n")
         print(json.dumps(output, separators=(",", ":")))
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:

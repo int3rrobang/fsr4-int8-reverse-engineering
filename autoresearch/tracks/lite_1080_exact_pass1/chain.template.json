@@ -1,0 +1,133 @@
+{
+  "schema": "autoresearch_chain_template_v1",
+  "name": "lite_1080_exact_pass1",
+  "track": "EXACT",
+  "scratch_size": 25027392,
+  "compare_offset": 16684928,
+  "compare_size": 8342464,
+  "passes": [
+    {
+      "name": "pass0_post",
+      "hlsl": "autoresearch/tracks/lite_1080_exact_pass1/pass0_post_opt.hlsl",
+      "entry": "main",
+      "profile": "cs_6_4",
+      "defines": [],
+      "enable_16bit_types": false,
+      "has_dot4": false,
+      "root": "epi",
+      "dispatch": [
+        94,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "lite_pass1",
+      "hlsl": "autoresearch/tracks/lite_1080_exact_pass1/lite_pass1_opt.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass1",
+      "profile": "cs_6_6",
+      "defines": [
+        "LITE_K=1",
+        "LITE_UP=0"
+      ],
+      "enable_16bit_types": false,
+      "has_dot4": true,
+      "root": "nocbv",
+      "dispatch": [
+        30,
+        135,
+        1
+      ]
+    },
+    {
+      "name": "lite_pass1_post",
+      "hlsl": "provider/shaders/reimpl412_lite/lite_pass1_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass1_post",
+      "profile": "cs_6_4",
+      "defines": [
+        "LITE_K=1",
+        "LITE_UP=0"
+      ],
+      "enable_16bit_types": false,
+      "has_dot4": false,
+      "root": "epi",
+      "dispatch": [
+        47,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "lite_pass2",
+      "hlsl": "provider/shaders/reimpl412_lite/lite_pass2.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass2",
+      "profile": "cs_6_6",
+      "defines": [
+        "LITE_K=1",
+        "LITE_UP=0"
+      ],
+      "enable_16bit_types": false,
+      "has_dot4": true,
+      "root": "compute",
+      "dispatch": [
+        8,
+        270,
+        1
+      ]
+    },
+    {
+      "name": "lite_pass2_post",
+      "hlsl": "provider/shaders/reimpl412_lite/lite_pass2_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass2_post",
+      "profile": "cs_6_4",
+      "defines": [
+        "LITE_K=1",
+        "LITE_UP=0"
+      ],
+      "enable_16bit_types": false,
+      "has_dot4": false,
+      "root": "epi",
+      "dispatch": [
+        47,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "lite_pass3",
+      "hlsl": "provider/shaders/reimpl412_lite/lite_pass3.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass3",
+      "profile": "cs_6_6",
+      "defines": [
+        "LITE_K=1",
+        "LITE_UP=0"
+      ],
+      "enable_16bit_types": false,
+      "has_dot4": true,
+      "root": "compute",
+      "dispatch": [
+        8,
+        270,
+        1
+      ]
+    },
+    {
+      "name": "lite_pass3_post",
+      "hlsl": "provider/shaders/reimpl412_lite/lite_pass3_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass3_post",
+      "profile": "cs_6_4",
+      "defines": [
+        "LITE_K=1",
+        "LITE_UP=0"
+      ],
+      "enable_16bit_types": false,
+      "has_dot4": false,
+      "root": "epi",
+      "dispatch": [
+        94,
+        1,
+        1
+      ]
+    }
+  ]
+}

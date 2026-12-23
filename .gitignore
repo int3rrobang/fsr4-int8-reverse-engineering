@@ -32,6 +32,7 @@ __pycache__/
 *.pyc
 # Logs and local notes
 *.log
+*.lock
 # Editor / OS
 .vs/
 .vscode/
