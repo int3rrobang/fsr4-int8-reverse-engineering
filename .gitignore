@@ -38,3 +38,4 @@ __pycache__/
 Thumbs.db
 # Local CMake build trees (see bench/provider411, bench/)
 build/
+build_lite_1080/

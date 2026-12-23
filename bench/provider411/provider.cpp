@@ -72,6 +72,36 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
     // re-latches per dispatch from the actual output texture.
     drsOutW_ = cfg_.maxUpscaleW;
     drsOutH_ = cfg_.maxUpscaleH;
+#if FSR411_LITE_1080
+    if (cfg_.maxUpscaleW <= kMaxUpscale1080W && cfg_.maxUpscaleH <= kMaxUpscale1080H) {
+        imgClass_ = ImgClass::C1080;
+        scratchSize_ = kScratchSize;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up
+                                           : ::fsr411_pass_table;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up
+                                           : ::fsr411_pass_count;
+    } else if (cfg_.maxUpscaleW <= kMaxUpscale2160W && cfg_.maxUpscaleH <= kMaxUpscale2160H) {
+        imgClass_ = ImgClass::C2160;
+        scratchSize_ = kScratchSize2160;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_2160
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up_2160
+                                           : ::fsr411_pass_table_2160;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs_2160
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up_2160
+                                           : ::fsr411_pass_count_2160;
+    } else if (cfg_.maxUpscaleW <= kMaxUpscale4320W && cfg_.maxUpscaleH <= kMaxUpscale4320H) {
+        imgClass_ = ImgClass::C4320;
+        scratchSize_ = kScratchSize4320;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_4320
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up_4320
+                                           : ::fsr411_pass_table_4320;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs_4320
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up_4320
+                                           : ::fsr411_pass_count_4320;
+    }
+#else
     if (cfg_.maxUpscaleW <= kMaxUpscale1080W && cfg_.maxUpscaleH <= kMaxUpscale1080H) {
         imgClass_ = ImgClass::C1080;
         scratchSize_ = kScratchSize;
@@ -125,9 +155,10 @@ bool Provider::Init(ID3D12Device* device, const Config& cfg, std::string* err) {
     } else {
         std::ostringstream oss;
         oss << "upscale class " << cfg_.maxUpscaleW << "x" << cfg_.maxUpscaleH
-            << " above 7680x4320 refused (fail-closed, mirrors stock AMD)";
+            << " refused (fail-closed)";
         FSR411_THROW(err, oss.str());
     }
+#endif
 #if !FSR411_WITH_DRS
     if (isDrs_) FSR411_THROW(err, "DRS not available in this build (DRS payloads not staged; fail-closed)");
 #endif
@@ -208,11 +239,13 @@ bool Provider::CreateRootSignatures(std::string* err) {
         if (FAILED(device_->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), IID_PPV_ARGS(&rootNoCbv_))))
             FSR411_THROW(err, "create nocbv root 26044");
     }
-    // ---- 26065 (post): UAV12 + SRV18 + root CBV b1 ----
+    // ---- 26065 (post): UAV12 + SRV19 + root CBV b1 ----
+    // (19 SRVs spans t0..t18 so Lite postpass can read weights dynamically from t18;
+    //  4.1.1 postpass only uses t3/t9/t17 and is unaffected.)
     {
         D3D12_DESCRIPTOR_RANGE rUav = {}; rUav.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV; rUav.NumDescriptors = 12;
         rUav.BaseShaderRegister = 0; rUav.RegisterSpace = 0; rUav.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
-        D3D12_DESCRIPTOR_RANGE rSrv = {}; rSrv.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rSrv.NumDescriptors = 18;
+        D3D12_DESCRIPTOR_RANGE rSrv = {}; rSrv.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; rSrv.NumDescriptors = 19;
         rSrv.BaseShaderRegister = 0; rSrv.RegisterSpace = 0; rSrv.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
         D3D12_ROOT_PARAMETER ps[3] = {};
         ps[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -501,6 +534,14 @@ int Provider::FindPassIndex(const char* pix_pass) const {
 // Class completeness gates: 2160/4320 dispatch only with the full proven set
 // (PRE + 12 neurals + 13 epis + POST). Anything less refuses (fail-closed).
 bool Provider::CheckClassComplete(std::string* err) const {
+#if FSR411_LITE_1080
+    if (activeCount_ != kPassCountLite) {
+        std::ostringstream oss;
+        oss << "fail-closed: Lite class incomplete (" << activeCount_
+            << "/" << kPassCountLite << ") - refusing dispatch";
+        FSR411_THROW(err, oss.str());
+    }
+#else
     if (imgClass_ == ImgClass::C2160 && activeCount_ != kPassCount2160Full) {
         std::ostringstream oss;
         oss << "fail-closed: 2160 class incomplete (" << activeCount_ << "/"
@@ -513,6 +554,7 @@ bool Provider::CheckClassComplete(std::string* err) const {
             << kPassCount4320Full << " proven) - refusing dispatch";
         FSR411_THROW(err, oss.str());
     }
+#endif
     return true;
 }
 
@@ -842,10 +884,16 @@ bool Provider::RecordMiddlePasses(ID3D12GraphicsCommandList* cl, std::vector<Pas
     // DRS-2160 stages the per-output tensor CB before the middles bind it
     // (no-op on every other path).
     if (!PatchDrsTensorCb(err)) return false;
-    // Numeric middle passes PASS_1..PASS_25 in dispatch order (common raw heap).
+    // Numeric middle passes in dispatch order (common raw heap).
+#if FSR411_LITE_1080
+    for (int num = 1; num <= 7; ++num) {
+        if (!RecordOneMiddlePass(cl, num, reports, err)) return false;
+    }
+#else
     for (int num = 1; num <= 25; ++num) {
         if (!RecordOneMiddlePass(cl, num, reports, err)) return false;
     }
+#endif
     return true;
 }
 
