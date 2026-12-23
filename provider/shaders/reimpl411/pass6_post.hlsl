@@ -6,6 +6,9 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
 
 // 411 epilogue reconstruction: fsr4_model_v07_fp8_no_scale_pass6_post (DLL sha 1c87a4e00d87)
 // M411RunHash-equivalent vs DLL on tested tensor blocks (see report).
@@ -21,8 +24,8 @@ void main(uint3 dtid : SV_DispatchThreadID)
     uint tid = dtid.x;
     uint x = tensorSizes[7].x;
     uint y = tensorSizes[7].y;
-    uint a = 241u - x;
-    uint b = 136u - y;
+    uint a = (FSR411_QTR_W + 1u) - x;
+    uint b = (FSR411_QTR_H + 1u) - y;
     uint c = min(a, 5u);
     uint d = min(b, 1u);
     uint e = x + 1;
@@ -42,9 +45,9 @@ void main(uint3 dtid : SV_DispatchThreadID)
     int r = int(idx) % int(div);
     uint ox2 = uint(r) + ox;
     uint oy2 = uint(q) + oy;
-    int base = int(3872u * oy2 + ox2 * 16);
-    { int _g0 = base + int(12537792u); if (_g0 >= 0) ScratchBuffer.Store4(uint(_g0), uint4(0, 0, 0, 0)); }
-    { int _g1 = base + int(13068256u); if (_g1 >= 0) ScratchBuffer.Store4(uint(_g1), uint4(0, 0, 0, 0)); }
-    { int _g2 = base + int(13598720u); if (_g2 >= 0) ScratchBuffer.Store4(uint(_g2), uint4(0, 0, 0, 0)); }
-    { int _g3 = base + int(14129184u); if (_g3 >= 0) ScratchBuffer.Store4(uint(_g3), uint4(0, 0, 0, 0)); }
+    int base = int(FSR411_ROW_QTR * oy2 + ox2 * 16);
+    { int _g0 = base + int(FSR411_BASE_H2); if (_g0 >= 0) ScratchBuffer.Store4(uint(_g0), uint4(0, 0, 0, 0)); }
+    { int _g1 = base + int((FSR411_BASE_H2 + FSR411_PLANE_QTR)); if (_g1 >= 0) ScratchBuffer.Store4(uint(_g1), uint4(0, 0, 0, 0)); }
+    { int _g2 = base + int((FSR411_BASE_H2 + 2u * FSR411_PLANE_QTR)); if (_g2 >= 0) ScratchBuffer.Store4(uint(_g2), uint4(0, 0, 0, 0)); }
+    { int _g3 = base + int((FSR411_BASE_H2 + 3u * FSR411_PLANE_QTR)); if (_g3 >= 0) ScratchBuffer.Store4(uint(_g3), uint4(0, 0, 0, 0)); }
 }

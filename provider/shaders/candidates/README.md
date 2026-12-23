@@ -5,7 +5,7 @@
 This folder holds the auto-exposure (AE) kernels that were written while the
 FSR 4.1.1 chain was being reverse-engineered. Only one of them is used. The
 other is kept for history. The neural and epilogue kernels for 4.1.1 live in
-`../reimpl411/`, `../reimpl2160/`, and `../reimpl4320/`, not here.
+`../reimpl411/` (parameterized by `FULL_K=1|2|4` for all three classes), not here.
 
 Terms used below:
 

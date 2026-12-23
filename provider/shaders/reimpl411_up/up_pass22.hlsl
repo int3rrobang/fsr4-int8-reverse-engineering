@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_UP_ENTRY reimpl_pass11_up
+#elif FULL_K == 2
+#define FSR411_UP_ENTRY reimpl_pass11_up_2160
+#else
+#define FSR411_UP_ENTRY reimpl_pass11_up_4320
+#endif
 // Ultra Performance candidate for FFX_FSR4_PASS_22 (logical neural pass 11).
 // Derived from: [private] (entry reimpl_pass11).
 // Generation: [private] (mechanical derivation,
@@ -83,11 +93,11 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass11_up(uint3 tid : SV_DispatchThreadID)
+void FSR411_UP_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
-    if (tx > 479u || ty > 269u)
+    if (tx > (FSR411_HALF_W - 1u) || ty > (FSR411_HALF_H - 1u))
         return;
 
     // ---- stage A: 3x3 conv 16ch -> 16ch (4 dwords) ----
@@ -103,7 +113,7 @@ void reimpl_pass11_up(uint3 tid : SV_DispatchThreadID)
         for (int p = 0; p < 9; p++) {
             const uint rowA = ty + uint(p / 3);
             const uint colA = (tx + uint(p % 3)) * 16u;
-            const uint4 px = ScratchBuffer.Load4(8342464u + rowA * 7712u + colA);
+            const uint4 px = ScratchBuffer.Load4(FSR411_BASE_IN + rowA * FSR411_ROW_HALF + colA);
             [unroll]
             for (int d = 0; d < 4; d++) {
                 const uint waddr = 113920u + 16u * uint(4 * k + d) + 256u * uint(p);
@@ -141,7 +151,7 @@ void reimpl_pass11_up(uint3 tid : SV_DispatchThreadID)
     }
 
     // ---- stage B: passthrough (kept in SSA regs for stage C) ----
-    const uint passRow = 10440128u + (ty + 1u) * 7712u + (tx + 1u) * 16u;
+    const uint passRow = FSR411_BASE_H1 + (ty + 1u) * FSR411_ROW_HALF + (tx + 1u) * 16u;
     const uint ps0 = ScratchBuffer.Load(passRow);
     const uint ps1 = ScratchBuffer.Load(passRow + 4u);
     const uint ps2 = ScratchBuffer.Load(passRow + 8u);
@@ -223,7 +233,7 @@ void reimpl_pass11_up(uint3 tid : SV_DispatchThreadID)
         // residual: input-plane pixel (block 692 reload) for m<4, passthrough else
         uint raddr;
         if (m < 4)
-            raddr = 8342464u + (ty + 1u) * 7712u + (tx + 1u) * 16u + 4u * uint(m);
+            raddr = FSR411_BASE_IN + (ty + 1u) * FSR411_ROW_HALF + (tx + 1u) * 16u + 4u * uint(m);
         else if (m == 4)
             raddr = passRow;
         else if (m == 5)
@@ -283,7 +293,7 @@ void reimpl_pass11_up(uint3 tid : SV_DispatchThreadID)
                     }
                 }
                 // residual reads the base-0 tensor at the raw store index
-                const uint rdw = ScratchBuffer.Load(rowE * 15392u + colE + 4u * uint(dw));
+                const uint rdw = ScratchBuffer.Load(rowE * FSR411_ROW_FULL + colE + 4u * uint(dw));
                 int4 lanes;
                 [unroll]
                 for (int j = 0; j < 4; j++) {
@@ -295,7 +305,7 @@ void reimpl_pass11_up(uint3 tid : SV_DispatchThreadID)
                     lanes[j] = int16_wrap(int(round(v * 32.0f)));
                 }
                 const uint val = pack_bytes(lanes);
-                const uint addr = 12537792u + rowE * 15392u + colE + 4u * uint(dw);
+                const uint addr = FSR411_BASE_H2 + rowE * FSR411_ROW_FULL + colE + 4u * uint(dw);
                 ScratchBuffer.Store(addr, val);
             }
         }

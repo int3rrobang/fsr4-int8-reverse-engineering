@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_ENTRY reimpl_pass6
+#elif FULL_K == 2
+#define FSR411_ENTRY reimpl_pass6_2160
+#else
+#define FSR411_ENTRY reimpl_pass6_4320
+#endif
 
 // ============================================================================
 // 4.1.1 logical pass 6 reimplementation (our_reimplementation) - Global 5111
@@ -44,11 +54,11 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass6(uint3 tid : SV_DispatchThreadID)
+void FSR411_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
-    if (tx > 239u || ty > 134u)
+    if (tx > (FSR411_QTR_W - 1u) || ty > (FSR411_QTR_H - 1u))
         return;
 
     // ---- bias[64] from t18@32768 ----
@@ -64,14 +74,14 @@ void reimpl_pass6(uint3 tid : SV_DispatchThreadID)
 
     // ---- input window: 8 taps (2 planes x 2x2), tap g = tap*2+plane ----
     uint4 INL[8];
-    INL[0] = ScratchBuffer.Load4(0x7f69f0u + 32u * tx + 15424u * ty);
-    INL[1] = ScratchBuffer.Load4(0x9f6bf0u + 32u * tx + 15424u * ty);
-    INL[2] = ScratchBuffer.Load4(0x7f6a00u + 32u * tx + 15424u * ty);
-    INL[3] = ScratchBuffer.Load4(0x9f6c00u + 32u * tx + 15424u * ty);
-    INL[4] = ScratchBuffer.Load4(0x7f8810u + 32u * tx + 15424u * ty);
-    INL[5] = ScratchBuffer.Load4(0x9f8a10u + 32u * tx + 15424u * ty);
-    INL[6] = ScratchBuffer.Load4(0x7f8820u + 32u * tx + 15424u * ty);
-    INL[7] = ScratchBuffer.Load4(0x9f8a20u + 32u * tx + 15424u * ty);
+    INL[0] = ScratchBuffer.Load4((FSR411_BASE_IN + FSR411_ROW_HALF + 16u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
+    INL[1] = ScratchBuffer.Load4((FSR411_BASE_H1 + FSR411_ROW_HALF + 16u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
+    INL[2] = ScratchBuffer.Load4((FSR411_BASE_IN + FSR411_ROW_HALF + 32u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
+    INL[3] = ScratchBuffer.Load4((FSR411_BASE_H1 + FSR411_ROW_HALF + 32u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
+    INL[4] = ScratchBuffer.Load4((FSR411_BASE_IN + 2u * FSR411_ROW_HALF + 16u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
+    INL[5] = ScratchBuffer.Load4((FSR411_BASE_H1 + 2u * FSR411_ROW_HALF + 16u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
+    INL[6] = ScratchBuffer.Load4((FSR411_BASE_IN + 2u * FSR411_ROW_HALF + 32u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
+    INL[7] = ScratchBuffer.Load4((FSR411_BASE_H1 + 2u * FSR411_ROW_HALF + 32u) + 32u * tx + (FSR411_ROW_FULL + 32u) * ty);
 
     // ---- conv: slot[4q+qq] += sum_g sum_j dot4(INL[g][j], Wload[qq][j]) ----
     // W byte base for (q, g): 24576 + 2048*(g>>1) + 128*q + 16*(g&1),
@@ -109,7 +119,7 @@ void reimpl_pass6(uint3 tid : SV_DispatchThreadID)
             lanes[j3] = int16_wrap(int(r));
         }
         const uint val = pack_bytes(lanes);
-        const uint addr = 12537792u + 530464u * (d >> 2) + 3872u * (ty + 1u)
+        const uint addr = FSR411_BASE_H2 + FSR411_PLANE_QTR * (d >> 2) + FSR411_ROW_QTR * (ty + 1u)
                         + 16u * (tx + 1u) + 4u * (d & 3);
         ScratchBuffer.Store(addr, val);
     }

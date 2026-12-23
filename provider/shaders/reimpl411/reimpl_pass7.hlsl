@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_ENTRY reimpl_pass7
+#elif FULL_K == 2
+#define FSR411_ENTRY reimpl_pass7_2160
+#else
+#define FSR411_ENTRY reimpl_pass7_4320
+#endif
 
 // ============================================================================
 // 4.1.1 logical pass 7 reimplementation (our_reimplementation) - Global 5114
@@ -51,11 +61,11 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass7(uint3 tid : SV_DispatchThreadID)
+void FSR411_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
-    if (tx > 239u || ty > 134u)
+    if (tx > (FSR411_QTR_W - 1u) || ty > (FSR411_QTR_H - 1u))
         return;
 
     // ---- phase 1: 3x3 conv 16ch -> 32ch ----
@@ -66,9 +76,9 @@ void reimpl_pass7(uint3 tid : SV_DispatchThreadID)
         int acc1 = asint(b.y);
         int acc2 = asint(b.z);
         int acc3 = asint(b.w);
-        const uint chBase = 12537792u + uint(j >> 2) * 530464u + 3872u * ty + tx * 16u;
+        const uint chBase = FSR411_BASE_H2 + uint(j >> 2) * FSR411_PLANE_QTR + FSR411_ROW_QTR * ty + tx * 16u;
         for (int g = 0; g < 9; g++) {
-            const uint4 act = ScratchBuffer.Load4(chBase + uint(g / 3) * 3872u + uint(g % 3) * 16u);
+            const uint4 act = ScratchBuffer.Load4(chBase + uint(g / 3) * FSR411_ROW_QTR + uint(g % 3) * 16u);
             const uint wBase = 33024u + uint(j) * 64u + uint(g) * 512u;
             // DXIL: UMad(16,(j<<2)|k,g*512)+33024 -> k stride 16B, m stride 4B.
             uint wrow[4];
@@ -100,9 +110,9 @@ void reimpl_pass7(uint3 tid : SV_DispatchThreadID)
                                  requant_shift(acc3, 7u, 63)));
     }
     // passthrough rows for the tail residual (device 784-loop)
-    const uint rBase = 12537792u + 3872u * (ty + 1u) + tx * 16u + 16u;
+    const uint rBase = FSR411_BASE_H2 + FSR411_ROW_QTR * (ty + 1u) + tx * 16u + 16u;
     for (int p = 0; p < 8; p++)
-        tmp[8 + p] = ScratchBuffer.Load(rBase + (uint(p / 4) + 2u) * 530464u + uint(p % 4) * 4u);
+        tmp[8 + p] = ScratchBuffer.Load(rBase + (uint(p / 4) + 2u) * FSR411_PLANE_QTR + uint(p % 4) * 4u);
 
     // ---- stage 2: 1x1 64ch -> 128ch + ReLU ----
     uint hid[32];
@@ -131,10 +141,10 @@ void reimpl_pass7(uint3 tid : SV_DispatchThreadID)
     // ---- tail residual reload (device 1165-loop) ----
     uint res[8];
     for (int r2 = 0; r2 < 8; r2++)
-        res[r2] = ScratchBuffer.Load(rBase + uint(r2 / 4) * 530464u + uint(r2 % 4) * 4u);
+        res[r2] = ScratchBuffer.Load(rBase + uint(r2 / 4) * FSR411_PLANE_QTR + uint(r2 % 4) * 4u);
 
     // ---- stage 3 + tail ----
-    const uint oBase = 14659648u + 3872u * (ty + 1u) + tx * 16u + 16u;
+    const uint oBase = FSR411_BASE_MID + FSR411_ROW_QTR * (ty + 1u) + tx * 16u + 16u;
     for (int i2 = 0; i2 < 16; i2++) {
         uint4 b3 = t18_initializer.Load4(54656u + uint(i2) * 16u);
         int c0 = asint(b3.x);
@@ -160,6 +170,6 @@ void reimpl_pass7(uint3 tid : SV_DispatchThreadID)
             const float r = round((t1 + t2) * ((i2 < 8) ? 32.0f : 16.0f));
             lanes[j3] = int16_wrap(int(r));
         }
-        ScratchBuffer.Store(oBase + uint(i2 / 4) * 530464u + uint(i2 % 4) * 4u, pack_bytes(lanes));
+        ScratchBuffer.Store(oBase + uint(i2 / 4) * FSR411_PLANE_QTR + uint(i2 % 4) * 4u, pack_bytes(lanes));
     }
 }

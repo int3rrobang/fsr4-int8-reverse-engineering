@@ -33,9 +33,9 @@ DLL is gitignored. Never commit it.
 
 | Piece | Where it comes from |
 |---|---|
-| 27 Quality-class kernels: PRE, 12 neural passes, 13 epilogues, POST | Compiled from `provider/shaders/reimpl411/` |
-| The same 27 at the 2160 and 4320 output classes | Compiled from `provider/shaders/reimpl2160/` and `reimpl4320/` |
-| Ultra Performance kernels (9 specialised passes × 3 classes) | Compiled from `provider/shaders/reimpl411_up/`, `reimpl2160_up/`, `reimpl4320_up/` |
+| 27 Quality-class kernels: PRE, 12 neural passes, 13 epilogues, POST | Compiled from `provider/shaders/reimpl411/` with `-DFULL_K=1` |
+| The same 27 at the 2160 and 4320 output classes | The same `provider/shaders/reimpl411/` sources with `-DFULL_K=2` / `-DFULL_K=4` |
+| Ultra Performance kernels (9 specialised passes × 3 classes) | Compiled from `provider/shaders/reimpl411_up/` with `-DFULL_K=1/2/4` |
 | Autoexposure (AE) | Compiled from `provider/shaders/candidates/ae_411_ours/ae_ours.hlsl` |
 | RCAS sharpening, 5 variants | Compiled from the SDK's own `rcas.hlsl` (via `cas_sharpen.hlsl`) |
 | Colour-space variants of PRE/POST (non-linear, sRGB, PQ) | The same PRE/POST/UP-POST sources, compiled with `FFX_MLSR_COLORSPACE=1/2/3` |

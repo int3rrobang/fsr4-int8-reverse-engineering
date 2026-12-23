@@ -7,6 +7,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_UP_ENTRY reimpl_pass2_up
+#elif FULL_K == 2
+#define FSR411_UP_ENTRY reimpl_pass2_up_2160
+#else
+#define FSR411_UP_ENTRY reimpl_pass2_up_4320
+#endif
 // Ultra Performance candidate for FFX_FSR4_PASS_4 (logical neural pass 2 (ConvNextBlock family)).
 // Derived from: [private] (entry reimpl_pass2).
 // Generation: [private] (mechanical derivation,
@@ -139,13 +149,13 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass2_up(uint3 tid : SV_DispatchThreadID, uint3 _fsr4_gid : SV_GroupID)
+void FSR411_UP_ENTRY(uint3 tid : SV_DispatchThreadID, uint3 _fsr4_gid : SV_GroupID)
 {
     FSR4_VEGA_ZERO_INIT(_fsr4_gid);
     const uint tx = tid.x;
     const uint ty = tid.y;
     const uint tz = tid.z;
-    if (tx > 959u || ty > 539u)
+    if (tx > (FSR411_WORK_W - 1u) || ty > (FSR411_WORK_H - 1u))
         return;
 #if defined(DIAG) || defined(DIAG3) || defined(DIAG4)
     if (ty >= 90u)
@@ -166,7 +176,7 @@ void reimpl_pass2_up(uint3 tid : SV_DispatchThreadID, uint3 _fsr4_gid : SV_Group
     uint4 rowD[9]; // per offset: 4 packed dwords = 16 int8 channels
     [unroll]
     for (int o = 0; o < 9; o++) {
-        const uint addr = 8342464u + 15392u * (ty + OFF[o].x) + 16u * tx + OFF[o].y;
+        const uint addr = FSR411_BASE_IN + FSR411_ROW_FULL * (ty + OFF[o].x) + 16u * tx + OFF[o].y;
         rowD[o] = ScratchBuffer.Load4(addr);
     }
 
@@ -288,7 +298,7 @@ void reimpl_pass2_up(uint3 tid : SV_DispatchThreadID, uint3 _fsr4_gid : SV_Group
     }
 #endif
     // ---- tail: residual + float requant, pack s8, store 4 dwords ----
-    const uint centerAddr = 8342464u + 15392u * (ty + 1u) + 16u * tx + 16u;
+    const uint centerAddr = FSR411_BASE_IN + FSR411_ROW_FULL * (ty + 1u) + 16u * tx + 16u;
     const uint4 center = ScratchBuffer.Load4(centerAddr);
 #ifdef DIAG2
     if ((tx == 252u && ty == 32u) || (tx == 267u && ty == 41u)) {
@@ -320,7 +330,7 @@ void reimpl_pass2_up(uint3 tid : SV_DispatchThreadID, uint3 _fsr4_gid : SV_Group
     }
 #endif
     const bool inRange = tx < ml2c_cb[3].x && ty < ml2c_cb[3].y;
-    const uint outRow = 15392u * (ty + 1u) + 16u * (tx + 1u); // output plane base 0
+    const uint outRow = FSR411_ROW_FULL * (ty + 1u) + 16u * (tx + 1u); // output plane base 0
 
     [unroll]
     for (int d = 0; d < 4; d++) {

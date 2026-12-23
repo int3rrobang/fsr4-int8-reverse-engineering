@@ -6,6 +6,9 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
 
 // 411 epilogue reconstruction: fsr4_model_v07_fp8_no_scale_pass10_post (DLL sha c9389b86b5a5)
 // M411RunHash-equivalent vs DLL on tested tensor blocks (see report).
@@ -21,8 +24,8 @@ void main(uint3 dtid : SV_DispatchThreadID)
     uint tid = dtid.x;
     uint x = tensorSizes[11].x;
     uint y = tensorSizes[11].y;
-    uint a = 481u - x;
-    uint b = 271u - y;
+    uint a = (FSR411_HALF_W + 1u) - x;
+    uint b = (FSR411_HALF_H + 1u) - y;
     uint c = min(a, 5u);
     uint d = min(b, 1u);
     uint e = x + 1;
@@ -42,7 +45,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
     int r = int(idx) % int(div);
     uint ox2 = uint(r) + ox;
     uint oy2 = uint(q) + oy;
-    int base = int(7712u * oy2 + ox2 * 16);
-    { int _g0 = base + int(8342464u); if (_g0 >= 0) ScratchBuffer.Store4(uint(_g0), uint4(0, 0, 0, 0)); }
-    { int _g1 = base + int(10440128u); if (_g1 >= 0) ScratchBuffer.Store4(uint(_g1), uint4(0, 0, 0, 0)); }
+    int base = int(FSR411_ROW_HALF * oy2 + ox2 * 16);
+    { int _g0 = base + int(FSR411_BASE_IN); if (_g0 >= 0) ScratchBuffer.Store4(uint(_g0), uint4(0, 0, 0, 0)); }
+    { int _g1 = base + int(FSR411_BASE_H1); if (_g1 >= 0) ScratchBuffer.Store4(uint(_g1), uint4(0, 0, 0, 0)); }
 }
