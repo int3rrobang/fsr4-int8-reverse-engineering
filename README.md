@@ -172,7 +172,7 @@ flowchart LR
 | [`provider/host/`](provider/host/README.md) | FFX-compatible provider C++ host code, CMake build, CPU smoke test (`ffx411_smoke`), and synthetic GPU verifier (`ffx_oracle`) |
 | [`provider/shaders/reimpl412_lite/`](docs/FSR412_LITE_NOTES.md) | Hardware-agnostic DP4A 10-pass **FSR 4.1.2 Lite** kernels (`1080/2160/4320 × Std/UP/DRS`) |
 | [`provider/shaders/targets/`](provider/shaders/targets/vega_gfx9/README.md) | Auto-discovered per-GPU shader targets (`target.json` + HLSL + hardware notes) |
-| [`provider/shaders/reimpl411/`](provider/shaders/reimpl411/README.md) | Pinned 28-pass **FSR 4.1.1 / 4.1.2 Full** kernels (`1080/2160/4320`, `*_up/`, `kernel_pins.json`) |
+| [`provider/shaders/reimpl411/`](provider/shaders/reimpl411/README.md) | Pinned 28-pass **FSR 4.1.1 / 4.1.2 Full** kernels (`FULL_K=1/2/4` for `1080/2160/4320`, 36 parameterized sources, `*_up/`, `kernel_pins.json`) |
 | `provider/scripts/` | Builders (`build_412_lite_dll.py`, `build_411_dll.py`), parallel DXC cache (`dxc_cache.py`), GPU verifier (`verify_dll.py`), Vega DXIL auditor |
 | [`autoresearch/`](autoresearch/README.md) | D3D12 HLSL & pass-graph optimization loop (`chain_bench`, `eval.py`, `prepare_fixtures.py`, `pre_bench`, `post_bench`, `omp` hooks) |
 | [`AGENTS.md`](AGENTS.md) & [`.agents/skills/`](.agents/skills/fsr4-autoresearch/SKILL.md) | Agent orientation and autonomous GPU kernel optimization skill |

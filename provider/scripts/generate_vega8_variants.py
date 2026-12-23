@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Generate Vega 8 / RDNA 1 instrumented HLSL variants for all 6 FSR 4.1.1
-dot4 shader directories:
-  reimpl411, reimpl2160, reimpl4320,
-  reimpl411_up, reimpl2160_up, reimpl4320_up.
+"""Generate Vega 8 / RDNA 1 instrumented HLSL variants for the FSR 4.1.1
+dot4 shader directories (FULL_K-parameterized):
+  reimpl411, reimpl411_up.
 
 Writes mirrored subdirectories under provider/shaders/vega8_candidates/<dir>/
 using `FSR4_VEGA_ZERO_INIT(...)` and `FSR4_DOT4_I8_BOTH(...)` from
@@ -23,11 +22,7 @@ OUT_ROOT = SHADERS / "vega8_candidates"
 
 TARGET_DIRS = (
     "reimpl411",
-    "reimpl2160",
-    "reimpl4320",
     "reimpl411_up",
-    "reimpl2160_up",
-    "reimpl4320_up",
 )
 
 ENTRY_RE = re.compile(
@@ -38,7 +33,7 @@ ENTRY_RE = re.compile(
 
 def instrument_hlsl(text: str, rel_name: str) -> tuple[str, int]:
     """Inject vega_dot4_fix.hlsli, SV_GroupID zero init, and FSR4_DOT4_I8_BOTH."""
-    # Prepend include (resolved via -I bench/shaders or relative ../../vega_dot4_fix.hlsli)
+    # Prepend include (resolved via -I provider/shaders or relative ../../vega_dot4_fix.hlsli)
     inc = '#include "../../vega_dot4_fix.hlsli"\n'
     if "vega_dot4_fix.hlsli" not in text:
         text = inc + text
@@ -67,7 +62,7 @@ def instrument_hlsl(text: str, rel_name: str) -> tuple[str, int]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Generate Vega-safe HLSL candidates for all 6 shader lanes.")
+    ap = argparse.ArgumentParser(description="Generate Vega-safe HLSL candidates for the FULL_K shader lanes.")
     ap.add_argument("--out-root", type=Path, default=OUT_ROOT)
     args = ap.parse_args()
 

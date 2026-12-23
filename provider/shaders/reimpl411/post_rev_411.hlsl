@@ -6,6 +6,9 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
 
 // post_rev_411.hlsl — clean-room 411 POST (Global 5132 / PASS_26).
 //
@@ -122,7 +125,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
             int lx = ix - 1 + (int)kx, ly = iy - 1 + (int)ky;
             if (lx < 0 || ly < 0 || lx >= w2 || ly >= h2)
                 continue;
-            uint addr = (uint)((iy + (int)ky) * 15392 + (ix + (int)kx) * 16);
+            uint addr = (uint)((iy + (int)ky) * ((int)FSR411_ROW_FULL) + (ix + (int)kx) * 16);
             uint4 d = ScratchBuffer.Load4(addr);
             uint vs[4] = { d.x, d.y, d.z, d.w };
             [unroll] for (uint ff = 0; ff < 16; ff++)
@@ -169,7 +172,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
         c3[k] = dot4add_i8packed(relu_result[6], PW2_W[b + 6], c3[k]);
         c3[k] = dot4add_i8packed(relu_result[7], PW2_W[b + 7], c3[k]);
     }
-    uint4 rd = ScratchBuffer.Load4((uint)((iy + 1) * 15392 + (ix + 1) * 16));
+    uint4 rd = ScratchBuffer.Load4((uint)((iy + 1) * ((int)FSR411_ROW_FULL) + (ix + 1) * 16));
     uint packedVss[4];
     [unroll] for (uint i4 = 0; i4 < 16; i4 += 4)
     {

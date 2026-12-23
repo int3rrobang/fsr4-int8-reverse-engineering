@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_ENTRY reimpl_pass9
+#elif FULL_K == 2
+#define FSR411_ENTRY reimpl_pass9_2160
+#else
+#define FSR411_ENTRY reimpl_pass9_4320
+#endif
 
 // ============================================================================
 // 4.1.1 pass9 reimplementation (our_reimplementation) - Global 5120
@@ -53,12 +63,12 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass9(uint3 tid : SV_DispatchThreadID)
+void FSR411_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
     const uint tz = tid.z;
-    if (tx > 239u || ty > 134u)
+    if (tx > (FSR411_QTR_W - 1u) || ty > (FSR411_QTR_H - 1u))
         return;
 
     // ---- stage 1: 3x3 conv, tiles 0/1 -> s1[8] ----
@@ -75,7 +85,7 @@ void reimpl_pass9(uint3 tid : SV_DispatchThreadID)
         for (int t = 0; t < 9; t++) {
             const uint dy = uint(t / 3);
             const uint dx = uint(t % 3);
-            const uint addr = 12537792u + 530464u * tile + 3872u * (ty + dy) + 16u * tx + 16u * dx;
+            const uint addr = FSR411_BASE_H2 + FSR411_PLANE_QTR * tile + FSR411_ROW_QTR * (ty + dy) + 16u * tx + 16u * dx;
             const uint4 px = ScratchBuffer.Load4(addr);
             const uint wbase = 76800u + 512u * t + 64u * i;
             acc0 = dot4add_i8packed(px.x, t18_initializer.Load(wbase), acc0);
@@ -108,7 +118,7 @@ void reimpl_pass9(uint3 tid : SV_DispatchThreadID)
         in16[r] = s1[r];
     [unroll]
     for (int g2 = 0; g2 < 2; g2++) {
-        const uint4 px = ScratchBuffer.Load4(12537792u + 530464u * (2u + g2) + 3872u * (ty + 1u) + 16u * tx + 16u);
+        const uint4 px = ScratchBuffer.Load4(FSR411_BASE_H2 + FSR411_PLANE_QTR * (2u + g2) + FSR411_ROW_QTR * (ty + 1u) + 16u * tx + 16u);
         in16[8 + 4 * g2 + 0] = px.x;
         in16[8 + 4 * g2 + 1] = px.y;
         in16[8 + 4 * g2 + 2] = px.z;
@@ -147,7 +157,7 @@ void reimpl_pass9(uint3 tid : SV_DispatchThreadID)
     uint r9[16];
     [unroll]
     for (int g3 = 0; g3 < 2; g3++) {
-        const uint4 px = ScratchBuffer.Load4(12537792u + 530464u * g3 + 3872u * (ty + 1u) + 16u * tx + 16u);
+        const uint4 px = ScratchBuffer.Load4(FSR411_BASE_H2 + FSR411_PLANE_QTR * g3 + FSR411_ROW_QTR * (ty + 1u) + 16u * tx + 16u);
         r9[4 * g3 + 0] = px.x;
         r9[4 * g3 + 1] = px.y;
         r9[4 * g3 + 2] = px.z;
@@ -225,7 +235,7 @@ void reimpl_pass9(uint3 tid : SV_DispatchThreadID)
                     d3 = dot4add_i8packed(out10[2 * p3], t18_initializer.Load(w + 192u), d3);
                     d3 = dot4add_i8packed(out10[2 * p3 + 1], t18_initializer.Load(w + 196u), d3);
                 }
-                const uint resid = ScratchBuffer.Load(8342464u + 2097664u * tile + 7712u * (row + 1u) + 16u * col + 16u + 4u * lane);
+                const uint resid = ScratchBuffer.Load(FSR411_BASE_IN + FSR411_PLANE_HALF * tile + FSR411_ROW_HALF * (row + 1u) + 16u * col + 16u + 4u * lane);
                 const int sb0 = int(((resid) & 0xFFu) << 24) >> 24;
                 const int sb1 = int(((resid >> 8u) & 0xFFu) << 24) >> 24;
                 const int sb2 = int(((resid >> 16u) & 0xFFu) << 24) >> 24;
@@ -235,10 +245,10 @@ void reimpl_pass9(uint3 tid : SV_DispatchThreadID)
                 lanes2.y = int16_wrap(int(round((float(sb1) * 0.03125f + float(d1) * 0.0001220703125f) * 16.0f)));
                 lanes2.z = int16_wrap(int(round((float(sb2) * 0.03125f + float(d2) * 0.0001220703125f) * 16.0f)));
                 lanes2.w = int16_wrap(int(round((float(sb3) * 0.03125f + float(d3) * 0.0001220703125f) * 16.0f)));
-                const bool inRange = col < 480u && row < 270u;
+                const bool inRange = col < FSR411_HALF_W && row < FSR411_HALF_H;
                 const uint val = inRange ? pack_bytes(lanes2) : 0u;
                 const uint addr = inRange
-                    ? (14659648u + 2097664u * tile + 7712u * (row + 1u) + 16u * col + 16u + 4u * lane)
+                    ? (FSR411_BASE_MID + FSR411_PLANE_HALF * tile + FSR411_ROW_HALF * (row + 1u) + 16u * col + 16u + 4u * lane)
                     : 134217728u;
                 ScratchBuffer.Store(addr, val);
             }

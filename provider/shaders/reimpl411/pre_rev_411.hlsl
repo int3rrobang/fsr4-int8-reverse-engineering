@@ -6,6 +6,9 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
 
 // pre_rev_411.hlsl — clean-room 411 PRE (Global 5093 / FFX_FSR4_PASS_0).
 // Target container: c15c7bddd277af0e (17968B, entry fsr4_model_v07_fp8_no_scale_prepass).
@@ -278,7 +281,7 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
             uint ly5 = LocalThreadId.x >> 5;
             uint sx = sxBase | lx;
             uint sy = (syBase | 1) + ly5;
-            uint byteAddress = mad(15392, sy, (sx << 4) + 16);
+            uint byteAddress = mad(((int)FSR411_ROW_FULL), sy, (sx << 4) + 16);
 
             ScratchBuffer.Store4(byteAddress, storageBytes);
         }

@@ -6,11 +6,12 @@ Pipeline (no AMD bytes vendored; everything proprietary is derived locally):
   1. extract_411_official.py carves the t18 initializer out of your
      official DLL, hash-verified against the pinned model hash.
   2. dxc compiles every kernel of the three public lanes (Quality 1080,
-     2160, 4320: bench/shaders/reimpl411, reimpl2160, reimpl4320), the Ultra
-     Performance kernels (reimpl411_up, reimpl2160_up, reimpl4320_up), the
-     autoexposure kernel (candidates/ae_411_ours/ae_ours.hlsl), and the five
-     RCAS variants from the SDK's rcas.hlsl (MIT) via cas_sharpen.hlsl.
-     Each kernel's flags and output hash come from bench/shaders/kernel_pins.json:
+     2160, 4320) from the FULL_K-parameterized sources in reimpl411/, the
+     Ultra Performance kernels from reimpl411_up/, the autoexposure kernel
+     (candidates/ae_411_ours/ae_ours.hlsl), and the five RCAS variants from
+     the SDK's rcas.hlsl (MIT) via cas_sharpen.hlsl. FULL_K=1/2/4 selects the
+     1080/2160/4320 class.
+     Each kernel's flags and output hash come from provider/shaders/kernel_pins.json:
      the pin is the exact DXBC this repo's toolchain produces for the code
      that was proven byte-exact. The build refuses any compile error and any
      kernel whose bytes differ from its pin (a different dxc version can
@@ -76,22 +77,25 @@ DEFAULT_MANIFEST = SHADERS / "reimpl411/manifest_411_quality_p4.json"
 AE_HLSL = PUBLIC_ROOT / "provider/shaders/candidates/ae_411_ours/ae_ours.hlsl"
 CAS_HLSL = PROVIDER_DIR / "cas_sharpen.hlsl"
 
-# (manifest, symbol suffix). Quality keeps the unsuffixed names the host uses.
+# (manifest, symbol suffix, FULL_K). Quality keeps the unsuffixed names the host uses.
 LANES = [
-    (DEFAULT_MANIFEST, ""),
-    (SHADERS / "reimpl2160/manifest_411_2160.json", "_2160"),
-    (SHADERS / "reimpl4320/manifest_411_4320.json", "_4320"),
+    (DEFAULT_MANIFEST, "", 1),
+    (SHADERS / "reimpl411/manifest_411_2160.json", "_2160", 2),
+    (SHADERS / "reimpl411/manifest_411_4320.json", "_4320", 4),
 ]
+LANE_TAG = {1: "", 2: "@2160", 4: "@4320"}
+LANE_RES = {1: 0, 2: 1, 4: 2}
+ENTRY_SUFFIX = {1: "", 2: "_2160", 4: "_4320"}
 AE_SYM = "shaders_ffx_fsr4_spd_autoexposure_pass"
 # Ultra Performance. Only the 9 specialised passes per family are compiled from
 # the staged homegrown HLSL; every other row reuses the common payload of the
 # lane it names. UP_TABLES rows are (ffx pass number, or None for AE; dispatch
 # x; dispatch y); dispatch z is 1.
 UP_SPECIALISED = (2, 4, 6, 8, 10, 20, 22, 24, 26)
-UP_FAMILIES = {  # family suffix -> (staged dir, HLSL file prefix)
-    "": ("reimpl411_up", "up_pass"),
-    "_2160": ("reimpl2160_up", "up2160_pass"),
-    "_4320": ("reimpl4320_up", "up4320_pass"),
+UP_FAMILIES = {  # family suffix -> (staged dir, HLSL file prefix, FULL_K)
+    "": ("reimpl411_up", "up_pass", 1),
+    "_2160": ("reimpl411_up", "up_pass", 2),
+    "_4320": ("reimpl411_up", "up_pass", 4),
 }
 # (pass_table suffix, lane suffix, UP family suffix, grid)
 UP_TABLES = [
@@ -277,25 +281,26 @@ PINS_PATH = SHADERS / "kernel_pins.json"
 PINS = json.loads(PINS_PATH.read_text(encoding="utf8"))
 
 
-def pin_for(src):
+def pin_for(src, k=1):
     rel = Path(src).resolve().relative_to(PUBLIC_ROOT).as_posix()
-    pin = PINS["kernels"].get(rel)
+    key = rel + LANE_TAG[k]
+    pin = PINS["kernels"].get(key)
     if pin is None:
-        print(f"{rel} has no entry in {PINS_PATH.name} (fail-closed)")
+        print(f"{key} has no entry in {PINS_PATH.name} (fail-closed)")
         sys.exit(2)
     return pin
 
 
-def pinned_flags(src):
-    return ["-enable-16bit-types"] if pin_for(src)["enable_16bit_types"] else []
+def pinned_flags(src, k=1):
+    return ["-enable-16bit-types"] if pin_for(src, k)["enable_16bit_types"] else []
 
 
-def check_pin(src, out):
+def check_pin(src, out, k=1):
     """Refuse a kernel whose compiled bytes differ from the proven pin."""
-    pin = pin_for(src)
+    pin = pin_for(src, k)
     got = hashlib.sha256(Path(out).read_bytes()).hexdigest()
     if got != pin["dxbc_sha256"]:
-        print(f"{Path(src).name}: compiled DXBC {got[:16]}... != pinned {pin['dxbc_sha256'][:16]}...\n"
+        print(f"{Path(src).name}{LANE_TAG[k]}: compiled DXBC {got[:16]}... != pinned {pin['dxbc_sha256'][:16]}...\n"
               f"  The pins were produced with: {PINS['toolchain']}\n"
               f"  A different dxc can change the generated code, so this kernel is not the one\n"
               f"  that was proven exact. Use the pinned dxc (--dxc) and rebuild (fail-closed).")
@@ -308,7 +313,7 @@ VEGA_CANDIDATES = SHADERS / "vega8_candidates"
 
 def resolve_vega_src(src, vega_mode):
     """When --vega-fix or --vega-fp16 is active, substitute the instrumented
-    Vega-safe HLSL from bench/shaders/vega8_candidates/<subdir>/<name> if it exists."""
+    Vega-safe HLSL from provider/shaders/vega8_candidates/<subdir>/<name> if it exists."""
     if not vega_mode:
         return src
     try:
@@ -345,30 +350,34 @@ def verify_vega_dxil(dxc, dxbc_path):
         sys.exit(2)
 
 
-def compile_spec(stem, src, ffx_sdk):
+def compile_spec(stem, src, ffx_sdk, k=1):
     """Per-kernel dxc arguments (pre_rev_411 defines = evidence-pinned Quality
-    permutation; the RESOLUTION define selects the 1080/2160/4320 geometry)."""
+    permutation; FULL_K + FFX_MLSR_RESOLUTION select the 1080/2160/4320 geometry)."""
     REIMPL_DIR = SHADERS / "reimpl411"
     PRE_DEFINES = ["-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1", "-DFFX_MLSR_COLORSPACE=0",
                    "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
                    "-DFFX_MLSR_LOW_RES_MV=1"]
+    full_k = f"-DFULL_K={k}"
     if stem.startswith("pre_rev_411"):
-        res = "2" if stem.endswith("_4320") else "1" if stem.endswith("_2160") else "0"
+        res = str(LANE_RES[k])
         inc = ["-I", str(REIMPL_DIR), "-I", str(src.parent)]
         if ffx_sdk and (ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12").is_dir():
             inc += ["-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12")]
         inc += ["-I", str(SHADER_SHIM_DIR)]
         return (["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_prepass",
-                 "-HV", "2021", "-O3", f"-DFFX_MLSR_RESOLUTION={res}"]
-                + pinned_flags(src) + PRE_DEFINES + inc)
+                 "-HV", "2021", "-O3", full_k, f"-DFFX_MLSR_RESOLUTION={res}"]
+                + pinned_flags(src, k) + PRE_DEFINES + inc)
     if stem.startswith("post_rev_411"):
         return (["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
-                 "-HV", "2021", "-O3", "-I", str(REIMPL_DIR), "-I", str(src.parent),
+                 "-HV", "2021", "-O3", full_k, "-I", str(REIMPL_DIR), "-I", str(src.parent),
                  "-I", str(SHADER_SHIM_DIR)]
-                + pinned_flags(src))
+                + pinned_flags(src, k))
     if stem.startswith("pass"):
-        return ["-T", "cs_6_6", "-E", "main", "-HV", "2021", "-O3"] + pinned_flags(src)
-    return ["-T", "cs_6_6", "-E", stem, "-HV", "2021", "-O3"] + pinned_flags(src)
+        return (["-T", "cs_6_6", "-E", "main", "-HV", "2021", "-O3", full_k,
+                 "-I", str(REIMPL_DIR)] + pinned_flags(src, k))
+    entry = stem + ENTRY_SUFFIX[k]
+    return (["-T", "cs_6_6", "-E", entry, "-HV", "2021", "-O3", full_k,
+             "-I", str(REIMPL_DIR)] + pinned_flags(src, k))
 
 
 def up_entry(n, fam):
@@ -401,9 +410,11 @@ def exposure_srv(dxc, dxbc_path):
     return None
 
 
-def color_spec(stage, res, cs, src, ffx_sdk):
+def color_spec(stage, k, cs, src, ffx_sdk):
     """dxc arguments for one colour variant: the pinned private command with only
-    the colorspace define varied. res: 0/1/2 = 1080/2160/4320 geometry."""
+    the colorspace define varied. k: 1/2/4 = 1080/2160/4320 geometry."""
+    res = LANE_RES[k]
+    full_k = f"-DFULL_K={k}"
     if stage == "pre":
         inc = ["-I", str(SHADERS / "reimpl411"), "-I", str(src.parent)]
         if (ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12").is_dir():
@@ -413,17 +424,17 @@ def color_spec(stage, res, cs, src, ffx_sdk):
                  "-HV", "2021", "-enable-16bit-types", "-no-warnings",
                  f"-DFFX_MLSR_COLORSPACE={cs}", "-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1",
                  "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
-                 "-DFFX_MLSR_LOW_RES_MV=1", f"-DFFX_MLSR_RESOLUTION={res}"]
+                 "-DFFX_MLSR_LOW_RES_MV=1", f"-DFFX_MLSR_RESOLUTION={res}", full_k]
                 + inc)
     if stage == "post":
         return (["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass", "-O3",
                  "-HV", "2021", "-enable-16bit-types", "-no-warnings",
                  f"-DFFX_MLSR_COLORSPACE={cs}", "-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1",
-                 f"-DFFX_MLSR_RESOLUTION={res}", "-DFFX_DEBUG_VISUALIZE=0",
+                 f"-DFFX_MLSR_RESOLUTION={res}", "-DFFX_DEBUG_VISUALIZE=0", full_k,
                  "-I", str(SHADERS / "reimpl411"), "-I", str(src.parent),
                  "-I", str(SHADER_SHIM_DIR)])
-    return (["-T", "cs_6_6", "-E", up_entry(26, res), "-O3", "-HV", "2021",
-             "-enable-16bit-types", "-no-warnings", f"-DFFX_MLSR_COLORSPACE={cs}",
+    return (["-T", "cs_6_6", "-E", up_entry(26, ENTRY_SUFFIX[k]), "-O3", "-HV", "2021",
+             "-enable-16bit-types", "-no-warnings", f"-DFFX_MLSR_COLORSPACE={cs}", full_k,
              "-I", str(SHADERS / "reimpl411"), "-I", str(src.parent),
              "-I", str(SHADER_SHIM_DIR)])
 
@@ -444,9 +455,59 @@ def declares_exposure(dxc, dxbc_path):
     return any(name in txt for name in EXPOSURE_NAMES)
 
 
+def discover_targets() -> dict[str, dict]:
+    """Discover plugin GPU targets from provider/shaders/targets/*/target.json.
+
+    Only targets whose "pipeline" is "full" or "both" apply here; a missing
+    "pipeline" defaults to "lite" so existing Lite-only targets stay untouched.
+    Overrides map FFX pass names (optionally prefixed "UP:") to a relative HLSL
+    path, or to a per-class dict {"1080": ..., "2160": ..., "4320": ...}.
+    """
+    targets: dict[str, dict] = {}
+    targets_root = SHADERS / "targets"
+    if not targets_root.is_dir():
+        return targets
+    for cfg_path in sorted(targets_root.glob("*/target.json")):
+        data = json.loads(cfg_path.read_text(encoding="utf8").rstrip("\x00"))
+        if data.get("pipeline", "lite") not in ("full", "both"):
+            continue
+        tdir = cfg_path.parent
+        overrides: dict[tuple[bool, str, int], str] = {}
+        for key, val in data.get("overrides", {}).items():
+            up = key.startswith("UP:") or key.startswith("up:")
+            pix = key.split(":", 1)[1] if up else key
+            if isinstance(val, str):
+                per_k = {1: val, 2: val, 4: val}
+            else:
+                per_k = {}
+                for kname, rel in val.items():
+                    k = {"1080": 1, "2160": 2, "4320": 4,
+                         "1": 1, "2": 2, "4": 4}.get(str(kname))
+                    if k is None:
+                        raise ValueError(f"target {data.get('name')}: bad resolution key {kname!r}")
+                    per_k[k] = rel
+            for k, rel in per_k.items():
+                p = (tdir / rel).resolve()
+                if not p.is_file():
+                    raise FileNotFoundError(f"target {data.get('name')} missing override shader: {p}")
+                overrides[(up, pix, k)] = p.relative_to(PUBLIC_ROOT).as_posix()
+        spec = dict(data)
+        spec["dir"] = tdir
+        spec["overrides"] = overrides
+        targets[data["name"]] = spec
+        for alias in data.get("aliases", []):
+            targets[alias] = spec
+    return targets
+
+
 def main():
+    plugin_targets = discover_targets()
+    builtin_targets = ("generic",)
+    all_target_names = list(builtin_targets) + [
+        name for name in sorted(plugin_targets) if name not in builtin_targets
+    ]
     ap = argparse.ArgumentParser(description="Build the 4.1.1 provider DLL from public sources + official DLL.")
-    ap.add_argument("--dll", required=True, help="your official amd_fidelityfx_upscaler_dx12.dll")
+    ap.add_argument("--dll", default=None, help="your official amd_fidelityfx_upscaler_dx12.dll")
     ap.add_argument("--ffx-sdk-root", default=None, help="FidelityFX-SDK checkout (or $FFX_SDK_ROOT); required for RCAS")
     ap.add_argument("--dxc", default=None, help="dxc path (default: PATH lookup)")
     ap.add_argument("--cmake", default=None, help="cmake path (default: PATH lookup)")
@@ -466,10 +527,34 @@ def main():
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4), help="parallel DXC compile workers")
     ap.add_argument("--no-cache", action="store_true", help="disable content-hash DXBC cache")
     ap.add_argument("--cache-dir", default=str(PUBLIC_ROOT / ".dxbc_cache"), help="content-hash DXBC cache directory")
+    ap.add_argument("--target", choices=all_target_names, default="generic",
+                    help="Shader/backend target (generic or plugin targets from provider/shaders/targets/*/target.json). Use --list-targets to inspect.")
+    ap.add_argument("--list-targets", action="store_true", help="List available builtin and plugin targets and exit")
     args = ap.parse_args()
+    if args.list_targets:
+        print("Builtin targets: generic")
+        seen = set()
+        for spec in plugin_targets.values():
+            if spec["name"] in seen:
+                continue
+            seen.add(spec["name"])
+            aliases = f" (aliases: {', '.join(spec.get('aliases', []))})" if spec.get("aliases") else ""
+            print(f"Plugin target  : {spec['name']}{aliases} — {spec.get('description', '')}")
+        return 0
+    if not args.dll:
+        ap.error("--dll is required unless --list-targets is set")
     if args.vega_fix and args.vega_fp16:
         print('Specify at most one of --vega-fix or --vega-fp16')
         sys.exit(2)
+    plugin_spec = plugin_targets.get(args.target)
+    if plugin_spec and (args.vega_fix or args.vega_fp16):
+        print("Cannot combine --target with legacy --vega-fix/--vega-fp16")
+        sys.exit(2)
+    target_overrides = plugin_spec["overrides"] if plugin_spec else {}
+
+    def override_for(up: bool, pix: str, k: int):
+        return target_overrides.get((up, pix, k))
+
     vega_mode = 'fp16' if args.vega_fp16 else ('dyn' if args.vega_fix else None)
     if vega_mode:
         print(f'== Vega 8 mode enabled: {vega_mode} (stock DXBC pins bypassed; DXIL safety audit active) ==')
@@ -504,53 +589,59 @@ def main():
     dxbc_dir = build_dir / "dxbc"
     dxbc_dir.mkdir(parents=True, exist_ok=True)
 
-    lanes = [(Path(args.manifest), "")] + LANES[1:]
+    lanes = [(Path(args.manifest), "", 1)] + LANES[1:]
     jobs = []
     lane_checks = []
-    for mpath, suffix in lanes:
+    lane_kernel_path = {}
+    for mpath, suffix, k in lanes:
         for p in load_passes(mpath):
             if "AUTOEXPOSURE" in p["pix_pass"]:
                 continue  # AE is shared by all lanes; compiled below
-            orig_src = PUBLIC_ROOT / p["kernel"]
-            src = resolve_vega_src(orig_src, vega_mode)
+            canonical = PUBLIC_ROOT / p["kernel"]
+            override_rel = override_for(False, p["pix_pass"], k)
+            eff_src = PUBLIC_ROOT / override_rel if override_rel else canonical
+            src = resolve_vega_src(eff_src, vega_mode)
             if not src.is_file():
                 print(f"missing kernel source {src} (fail-closed)")
                 sys.exit(2)
-            out = dxbc_dir / f"{suffix or '_q'}_{src.stem}.dxbc"
-            spec = compile_spec(orig_src.stem, orig_src, ffx_sdk)
-            if vega_mode and src != orig_src:
+            out = dxbc_dir / f"{suffix or '_q'}_{canonical.stem}.dxbc"
+            spec = compile_spec(canonical.stem, canonical, ffx_sdk, k)
+            if vega_mode and src != eff_src:
                 spec = spec + vega_extra_flags(vega_mode)
             key = ("lane", suffix, p["pix_pass"])
             jobs.append(dxc_cache.CompileJob(
                 key=key, src=src, args=tuple(spec), out=out,
                 verify_vega=bool(vega_mode), label=f"{suffix or 'q'}_{p['pix_pass']}",
             ))
-            lane_checks.append((key, suffix, p["pix_pass"], orig_src, out))
+            lane_checks.append((key, suffix, p["pix_pass"], canonical, out, k, override_rel is None))
+            lane_kernel_path[(suffix, p["pix_pass"])] = eff_src.relative_to(PUBLIC_ROOT).as_posix()
 
     # Ultra Performance kernels: specialised passes only, from the staged HLSL.
     up_kernel_path = {}  # (family, n) -> repo-relative HLSL path
     up_checks = []
-    for fam, (fam_dir, prefix) in UP_FAMILIES.items():
+    for fam, (fam_dir, prefix, k) in UP_FAMILIES.items():
         for n in UP_SPECIALISED:
-            src = SHADERS / fam_dir / f"{prefix}{n:02d}.hlsl"
-            if not src.is_file():
-                print(f"missing UP kernel source {src} (fail-closed)")
+            canonical = SHADERS / fam_dir / f"{prefix}{n:02d}.hlsl"
+            override_rel = override_for(True, f"FFX_FSR4_PASS_{n}", k)
+            eff_src = PUBLIC_ROOT / override_rel if override_rel else canonical
+            if not eff_src.is_file():
+                print(f"missing UP kernel source {eff_src} (fail-closed)")
                 sys.exit(2)
-            orig_up_src = src
-            v_up_src = resolve_vega_src(orig_up_src, vega_mode)
-            out = dxbc_dir / f"up{fam or '_q'}_{orig_up_src.stem}.dxbc"
+            v_up_src = resolve_vega_src(eff_src, vega_mode)
+            out = dxbc_dir / f"up{fam or '_q'}_{canonical.stem}.dxbc"
             up_spec = (["-T", "cs_6_6", "-E", up_entry(n, fam), "-HV", "2021", "-O3",
-                        "-no-warnings", "-I", str(SHADERS / "reimpl411"), "-I", str(orig_up_src.parent)]
-                       + pinned_flags(orig_up_src))
-            if vega_mode and v_up_src != orig_up_src:
+                        "-no-warnings", f"-DFULL_K={k}",
+                        "-I", str(SHADERS / "reimpl411"), "-I", str(eff_src.parent)]
+                       + pinned_flags(canonical, k))
+            if vega_mode and v_up_src != eff_src:
                 up_spec = up_spec + vega_extra_flags(vega_mode)
             key = ("up", fam, n)
             jobs.append(dxc_cache.CompileJob(
                 key=key, src=v_up_src, args=tuple(up_spec), out=out,
                 verify_vega=bool(vega_mode), label=f"up{fam or '_1080'}_pass{n}",
             ))
-            up_kernel_path[(fam, n)] = src.relative_to(PUBLIC_ROOT).as_posix()
-            up_checks.append((key, fam, n, orig_up_src, out))
+            up_kernel_path[(fam, n)] = eff_src.relative_to(PUBLIC_ROOT).as_posix()
+            up_checks.append((key, fam, n, canonical, out, k, override_rel is None))
 
     ae_out = dxbc_dir / "ae.dxbc"
     ae_inc = ["-I", str(ffx_sdk / "Kits/FidelityFX/api/internal/gpu")]
@@ -588,31 +679,35 @@ def main():
             verify_vega=False, label=f"cas_{name}",
         ))
 
-    lane_manifest = {suffix: mpath for mpath, suffix in lanes}
+    lane_manifest = {suffix: mpath for mpath, suffix, _k in lanes}
     color_jobs_meta = []
     for stem, suffix, stage, base_sym in COLOR_FAMILIES:
-        if stage == "up":
-            src = SHADERS / UP_FAMILIES[suffix][0] / f"{UP_FAMILIES[suffix][1]}26.hlsl"
-            res, base_path = suffix, dxbc_dir / f"up{suffix or '_q'}_{src.stem}.dxbc"
+        k = {"": 1, "_2160": 2, "_4320": 4}[suffix]
+        up_stage = stage == "up"
+        if up_stage:
+            canonical = SHADERS / UP_FAMILIES[suffix][0] / f"{UP_FAMILIES[suffix][1]}26.hlsl"
+            pix = "FFX_FSR4_PASS_26"
+            base_path = dxbc_dir / f"up{suffix or '_q'}_{canonical.stem}.dxbc"
         else:
             pix = "FFX_FSR4_PASS_0" if stage == "pre" else "FFX_FSR4_PASS_26"
-            src = PUBLIC_ROOT / next(p["kernel"] for p in load_passes(lane_manifest[suffix])
-                                     if p["pix_pass"] == pix)
-            res = {"": 0, "_2160": 1, "_4320": 2}[suffix]
-            base_path = dxbc_dir / f"{suffix or '_q'}_{src.stem}.dxbc"
+            canonical = PUBLIC_ROOT / next(p["kernel"] for p in load_passes(lane_manifest[suffix])
+                                           if p["pix_pass"] == pix)
+            base_path = dxbc_dir / f"{suffix or '_q'}_{canonical.stem}.dxbc"
+        override_rel = override_for(up_stage, pix, k)
+        eff_src = PUBLIC_ROOT / override_rel if override_rel else canonical
         cs_outs = {}
         for cs in COLOR_CS:
             out = dxbc_dir / f"color_{stem}_cs{cs}.dxbc"
-            c_src = resolve_vega_src(src, vega_mode)
-            c_spec = color_spec(stage, res, cs, src, ffx_sdk)
-            if vega_mode and c_src != src:
+            c_src = resolve_vega_src(eff_src, vega_mode)
+            c_spec = color_spec(stage, k, cs, eff_src, ffx_sdk)
+            if vega_mode and c_src != eff_src:
                 c_spec = c_spec + vega_extra_flags(vega_mode)
             jobs.append(dxc_cache.CompileJob(
                 key=("color", stem, cs), src=c_src, args=tuple(c_spec), out=out,
                 verify_vega=bool(vega_mode), label=f"color_{stem}_cs{cs}",
             ))
             cs_outs[cs] = out
-        color_jobs_meta.append((stem, base_sym, base_path, cs_outs))
+        color_jobs_meta.append((stem, base_sym, base_path, cs_outs, override_rel is None))
 
     try:
         blobs_by_key, n_hits, n_compiled = dxc_cache.compile_batch(
@@ -623,14 +718,14 @@ def main():
         sys.exit(2)
 
     compiled = {}  # (suffix, pix_pass) -> bytes
-    for key, suffix, pix_pass, orig_src, out in lane_checks:
-        if not vega_mode:
-            check_pin(orig_src, out)
+    for key, suffix, pix_pass, canonical, out, k, pinned in lane_checks:
+        if not vega_mode and pinned:
+            check_pin(canonical, out, k)
         compiled[(suffix, pix_pass)] = blobs_by_key[key]
 
-    for key, fam, n, orig_up_src, out in up_checks:
-        if not vega_mode:
-            check_pin(orig_up_src, out)
+    for key, fam, n, canonical, out, k, pinned in up_checks:
+        if not vega_mode and pinned:
+            check_pin(canonical, out, k)
         compiled[(f"up{fam}", f"FFX_FSR4_PASS_{n}")] = blobs_by_key[key]
 
     check_pin(AE_HLSL, ae_out)
@@ -650,14 +745,14 @@ def main():
         sys.exit(2)
 
     color = []  # (stem, base symbol, {cs: dxbc bytes})
-    for stem, base_sym, base_path, cs_outs in color_jobs_meta:
+    for stem, base_sym, base_path, cs_outs, pinned in color_jobs_meta:
         if exposure_srv(dxc, base_path) != SDK_EXPOSURE_SRV:
             print(f"colour base {base_sym} does not declare t{SDK_EXPOSURE_SRV} (fail-closed)")
             sys.exit(2)
         variants = {}
         for cs in COLOR_CS:
             out = cs_outs[cs]
-            if not vega_mode:
+            if not vega_mode and pinned:
                 check_color_pin(stem, cs, out)
             if declares_exposure(dxc, out):
                 print(f"colour {stem} cs{cs} declares an exposure SRV (fail-closed)")
@@ -683,7 +778,7 @@ def main():
         emitted.add(sym)
         decls.append(sym)
 
-    for mpath, suffix in lanes:
+    for mpath, suffix, _k in lanes:
         rows = []
         for p in load_passes(mpath):
             pix = p["pix_pass"]
@@ -695,7 +790,8 @@ def main():
             if sym not in emitted:
                 emit_blob(sym, data, f"{pix}: {p['role']} (compiled at build time)")
                 blob_count += 1
-                blobs.append(f'extern "C" const char* kernel_{sym} = "{p["kernel"]}";')
+                kpath = lane_kernel_path.get((suffix, pix), p["kernel"])
+                blobs.append(f'extern "C" const char* kernel_{sym} = "{kpath}";')
             d = p["dispatch"] or [0, 0, 0]
             rows.append(
                 f'    {{ "{pix}", "{p["role"]}", {CLASS_ENUM[p["classification"]]}, '
@@ -705,7 +801,6 @@ def main():
         table_blocks.append((suffix, rows, len(rows)))
     # Ultra Performance and DRS tables: role/root/class from the named lane's manifest,
     # common rows reuse that lane's payload, specialised UP rows the UP kernels (DRS: fam None, none).
-    lane_manifest = {suffix: mpath for mpath, suffix in lanes}
     for tname, lane, fam, grid in UP_TABLES + DRS_TABLES:
         passes = {p["pix_pass"]: p for p in load_passes(lane_manifest[lane])}
         rows = []
@@ -720,7 +815,9 @@ def main():
                     sym = "shaders_up" + fam + sym_for(pix)[len("shaders"):]
                     data, kpath = compiled[(f"up{fam}", pix)], up_kernel_path[(fam, n)]
                 else:
-                    sym, data, kpath = sym_for(pix) + lane, compiled[(lane, pix)], p["kernel"]
+                    sym = sym_for(pix) + lane
+                    data = compiled[(lane, pix)]
+                    kpath = lane_kernel_path.get((lane, pix), p["kernel"])
             if sym not in emitted:
                 emit_blob(sym, data, f"{p['pix_pass']}: {p['role']} (UP, compiled at build time)")
                 blob_count += 1

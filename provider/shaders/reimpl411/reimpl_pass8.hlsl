@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_ENTRY reimpl_pass8
+#elif FULL_K == 2
+#define FSR411_ENTRY reimpl_pass8_2160
+#else
+#define FSR411_ENTRY reimpl_pass8_4320
+#endif
 
 // ============================================================================
 // 4.1.1 logical pass 8 reimplementation (our_reimplementation) - Global 5117
@@ -37,10 +47,10 @@
 ByteAddressBuffer t18_initializer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);
 
-static const uint IN_PLANE = 14659648u;
-static const uint OUT_PLANE = 12537792u;
-static const uint ROW = 3872u;
-static const uint BANK = 530464u;
+static const uint IN_PLANE = FSR411_BASE_MID;
+static const uint OUT_PLANE = FSR411_BASE_H2;
+static const uint ROW = FSR411_ROW_QTR;
+static const uint BANK = FSR411_PLANE_QTR;
 static const uint W0_BASE = 54912u;
 static const uint B0_BASE = 59520u;
 static const uint W1_BASE = 59648u;
@@ -67,11 +77,11 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass8(uint3 tid : SV_DispatchThreadID)
+void FSR411_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
-    if (tx > 239u || ty > 134u)
+    if (tx > (FSR411_QTR_W - 1u) || ty > (FSR411_QTR_H - 1u))
         return;
 
     uint act0[16];

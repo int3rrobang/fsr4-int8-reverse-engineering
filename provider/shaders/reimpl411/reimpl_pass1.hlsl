@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_ENTRY reimpl_pass1
+#elif FULL_K == 2
+#define FSR411_ENTRY reimpl_pass1_2160
+#else
+#define FSR411_ENTRY reimpl_pass1_4320
+#endif
 
 // ============================================================================
 // 4.1.1 pass1 (Global 5096, container 38eaa041...) reimplementation (our_reimplementation)
@@ -120,12 +130,12 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass1(uint3 tid : SV_DispatchThreadID)
+void FSR411_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
     const uint tz = tid.z;
-    if (tx > 959u || ty > 539u)
+    if (tx > (FSR411_WORK_W - 1u) || ty > (FSR411_WORK_H - 1u))
         return;
 #if defined(DIAG) || defined(DIAG3) || defined(DIAG4)
     if (ty >= 90u)
@@ -146,7 +156,7 @@ void reimpl_pass1(uint3 tid : SV_DispatchThreadID)
     uint4 rowD[9]; // per offset: 4 packed dwords = 16 int8 channels
     [unroll]
     for (int o = 0; o < 9; o++) {
-        const uint addr = 0u + 15392u * (ty + OFF[o].x) + 16u * tx + OFF[o].y;
+        const uint addr = 0u + FSR411_ROW_FULL * (ty + OFF[o].x) + 16u * tx + OFF[o].y;
         rowD[o] = ScratchBuffer.Load4(addr);
     }
 
@@ -268,7 +278,7 @@ void reimpl_pass1(uint3 tid : SV_DispatchThreadID)
     }
 #endif
     // ---- tail: residual + float requant, pack s8, store 4 dwords ----
-    const uint centerAddr = 0u + 15392u * (ty + 1u) + 16u * tx + 16u;
+    const uint centerAddr = 0u + FSR411_ROW_FULL * (ty + 1u) + 16u * tx + 16u;
     const uint4 center = ScratchBuffer.Load4(centerAddr);
 #ifdef DIAG2
     if ((tx == 252u && ty == 32u) || (tx == 267u && ty == 41u)) {
@@ -300,7 +310,7 @@ void reimpl_pass1(uint3 tid : SV_DispatchThreadID)
     }
 #endif
     const bool inRange = tx < ml2c_cb[2].x && ty < ml2c_cb[2].y;
-    const uint outRow = 8342464u + 15392u * (ty + 1u) + 16u * (tx + 1u);
+    const uint outRow = FSR411_BASE_IN + FSR411_ROW_FULL * (ty + 1u) + 16u * (tx + 1u);
 
     [unroll]
     for (int d = 0; d < 4; d++) {

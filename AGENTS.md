@@ -18,9 +18,9 @@ recommend the best existing target (`--list-targets`), and offer to either:
 ## Repository Map
 
 - `provider/host/` — Single-source C++ FFX provider DLL (`amd_fidelityfx_upscaler_dx12.dll`), CPU smoke test (`ffx411_smoke`), and GPU end-to-end synthetic verifier (`ffx_oracle`).
-- `provider/shaders/reimpl411/`, `reimpl2160/`, `reimpl4320/`, `*_up/` — Pinned Full 4.1.1 / 4.1.2 kernels (`kernel_pins.json`).
+- `provider/shaders/reimpl411/`, `reimpl411_up/` — Pinned Full 4.1.1 / 4.1.2 kernels, parameterized by `-DFULL_K=1|2|4` for 1080/2160/4320 (`kernel_pins.json`).
 - `provider/shaders/reimpl412_lite/` — Hardware-agnostic DP4A 4.1.2 Lite kernels (canonical reference).
-- `provider/shaders/targets/<arch>/` — Architecture-specific Lite targets auto-discovered via `target.json`. Put per-GPU hardware notes and compiler quirks inside each target's `README.md`, not here.
+- `provider/shaders/targets/<arch>/` — Architecture-specific targets auto-discovered via `target.json` (`"pipeline": "full"|"both"` for Full 4.1.1, default `"lite"`). Put per-GPU hardware notes and compiler quirks inside each target's `README.md`, not here.
 - `provider/scripts/` — Builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), GPU verification matrix (`verify_dll.py`), and static utilities.
 - `autoresearch/` — Hot-reload D3D12 pass-graph benchmark (`chain_bench/`), evaluator (`eval.py`), fixture generator (`prepare_fixtures.py`), `omp` hook scripts (`measure.sh`, `checks.sh`), candidate `tracks/`, and `results/results.jsonl`.
 - `analysis/` — Read-only PE/DXBC inspection utilities.

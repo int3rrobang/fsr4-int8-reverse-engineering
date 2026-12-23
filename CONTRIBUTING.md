@@ -32,8 +32,8 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
 - **Accuracy tier:** Shipping targets must pass `provider/scripts/verify_dll.py` under their declared `--tier` (`14/14 PASS`, `badexp=0`):
   - `exact` — `0` mismatched bytes vs baseline.
   - `inexact` — `psnr_db >= 48`, `|signed_bias| <= 0.005`, `q_corr >= 0.9999`, `p999_abs_diff <= 0.02`, `border_max_abs_diff <= 0.05`, plus temporal stability. First-class GPU target.
-  - `approximate` — `psnr_db >= 38`, `|signed_bias| <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, plus temporal stability, a `>=5%` speedup, and **mandatory visual side-by-side / real-scene comparison attached to the PR**.
-- **Full 4.1.1 integrity:** Do not break `provider/shaders/kernel_pins.json` or `ffx411_smoke`.
+  - `approximate` — `psnr_db >= 38`, `|signed_bias| <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, `border_max_abs_diff <= 0.10`, plus temporal stability, a `>=5%` speedup, and **mandatory visual side-by-side / real-scene comparison attached to the PR**.
+- **Full 4.1.1 integrity:** Do not break `provider/shaders/kernel_pins.json` or `ffx411_smoke`. The Full kernels are parameterized by `-DFULL_K=1|2|4`; higher-class pins are keyed with `@2160` / `@4320`.
 - **Licensing & repo hygiene:**
   - All new code must carry `SPDX-License-Identifier: MIT` (retaining AMD's MIT notice where derived from MIT-licensed FidelityFX files).
   - Do not commit bulky compiled binaries (`*.dll`, `*.exe`, `*.pdb`, `*.dxbc`), proprietary game captures, or personal absolute paths/usernames.

@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_UP_ENTRY reimpl_pass4_up
+#elif FULL_K == 2
+#define FSR411_UP_ENTRY reimpl_pass4_up_2160
+#else
+#define FSR411_UP_ENTRY reimpl_pass4_up_4320
+#endif
 // Ultra Performance candidate for FFX_FSR4_PASS_8 (logical neural pass 4 (FasterNetBlock numFeatures=32)).
 // Derived from: [private] (entry reimpl_pass4).
 // Generation: [private] (mechanical derivation,
@@ -184,13 +194,13 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass4_up(uint3 tid : SV_DispatchThreadID)
+void FSR411_UP_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
-    if (tx > 479u || ty > 269u)
+    if (tx > (FSR411_HALF_W - 1u) || ty > (FSR411_HALF_H - 1u))
         return;
-    const bool inRange = tx < 480u && ty < 270u;
+    const bool inRange = tx < FSR411_HALF_W && ty < FSR411_HALF_H;
 
     // ---- biases ----
     int acc0[16]; int acc1[64]; int acc2[32];
@@ -218,9 +228,11 @@ void reimpl_pass4_up(uint3 tid : SV_DispatchThreadID)
         const int row = int(ty) + dy;
         const int col = int(tx) + dx;
         // logical tensor = plane rows 1..270, cols 1..480
-        if (row < 1 || row > 270 || col < 1 || col > 480)
+#if FULL_K == 1
+        if (row < 1 || row > FSR411_HALF_H_I || col < 1 || col > FSR411_HALF_W_I)
             continue;
-        const uint4 pix = ScratchBuffer.Load4(8342464u + 7712u * uint(row) + 16u * uint(col));
+#endif
+        const uint4 pix = ScratchBuffer.Load4(FSR411_BASE_IN + FSR411_ROW_HALF * uint(row) + 16u * uint(col));
         [unroll]
         for (int g = 0; g < 4; g++) {
             [unroll]
@@ -243,10 +255,10 @@ void reimpl_pass4_up(uint3 tid : SV_DispatchThreadID)
         conv_result[d0] = pack_bytes(q);
     }
     // channels 16-31 passthrough: P1 pixel at the output position
-    conv_result[4] = ScratchBuffer.Load(10440128u + 7712u * (ty + 1u) + 16u * (tx + 1u));
-    conv_result[5] = ScratchBuffer.Load(10440128u + 7712u * (ty + 1u) + 16u * (tx + 1u) + 4u);
-    conv_result[6] = ScratchBuffer.Load(10440128u + 7712u * (ty + 1u) + 16u * (tx + 1u) + 8u);
-    conv_result[7] = ScratchBuffer.Load(10440128u + 7712u * (ty + 1u) + 16u * (tx + 1u) + 12u);
+    conv_result[4] = ScratchBuffer.Load(FSR411_BASE_H1 + FSR411_ROW_HALF * (ty + 1u) + 16u * (tx + 1u));
+    conv_result[5] = ScratchBuffer.Load(FSR411_BASE_H1 + FSR411_ROW_HALF * (ty + 1u) + 16u * (tx + 1u) + 4u);
+    conv_result[6] = ScratchBuffer.Load(FSR411_BASE_H1 + FSR411_ROW_HALF * (ty + 1u) + 16u * (tx + 1u) + 8u);
+    conv_result[7] = ScratchBuffer.Load(FSR411_BASE_H1 + FSR411_ROW_HALF * (ty + 1u) + 16u * (tx + 1u) + 12u);
 
     // ---- stage 1: pw 32->64 + ReLU ----
     [unroll]
@@ -293,14 +305,14 @@ void reimpl_pass4_up(uint3 tid : SV_DispatchThreadID)
     [unroll]
     for (int qq = 0; qq < 2; qq++) {
         const float scale = (qq == 0) ? 64.0f : 32.0f;
-        const uint rbase = (qq == 0) ? 8342464u : 10440128u;
-        const uint wbase = (qq == 0) ? 12537792u : 14635456u;
+        const uint rbase = (qq == 0) ? FSR411_BASE_IN : FSR411_BASE_H1;
+        const uint wbase = (qq == 0) ? FSR411_BASE_H2 : FSR411_BASE_H3;
         [unroll]
         for (int d4 = 0; d4 < 4; d4++) {
             int4 lanes;
             [unroll]
             for (int j3 = 0; j3 < 4; j3++) {
-                const uint raddr = rbase + 7712u * (ty + 1u) + 16u * (tx + 1u) + 4u * d4;
+                const uint raddr = rbase + FSR411_ROW_HALF * (ty + 1u) + 16u * (tx + 1u) + 4u * d4;
                 const uint rdw = ScratchBuffer.Load(raddr);
                 const int rb = (int)(((rdw >> (8 * j3)) & 0xFFu) << 24) >> 24;
                 const float rscale = (qq == 0) ? 0.015625f : 0.03125f;   // 2^-6 plane 0 / 2^-5 plane 1 (official UP DXIL select)
@@ -310,7 +322,7 @@ void reimpl_pass4_up(uint3 tid : SV_DispatchThreadID)
                 lanes[j3] = iv;
             }
             const uint val = inRange ? pack_bytes(lanes) : 0u;
-            const uint addr = wbase + 7712u * (ty + 1u) + 16u * (tx + 1u) + 4u * d4;
+            const uint addr = wbase + FSR411_ROW_HALF * (ty + 1u) + 16u * (tx + 1u) + 4u * d4;
             ScratchBuffer.Store(addr, val);
         }
     }

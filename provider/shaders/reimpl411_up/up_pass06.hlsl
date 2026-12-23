@@ -6,6 +6,16 @@
 // against the AMD container. See README.md and docs/evidence411/.
 // Copyright (C) 2025 Advanced Micro Devices, Inc. (upstream implementation)
 // Copyright (C) 2026 int3rrobang (reimplementation)
+//
+// Parameterized over resolution class: -DFULL_K=1 (1080), 2 (2160), 4 (4320).
+#include "full_layout.hlsli"
+#if FULL_K == 1
+#define FSR411_UP_ENTRY reimpl_pass3_up
+#elif FULL_K == 2
+#define FSR411_UP_ENTRY reimpl_pass3_up_2160
+#else
+#define FSR411_UP_ENTRY reimpl_pass3_up_4320
+#endif
 // Ultra Performance candidate for FFX_FSR4_PASS_6 (logical neural pass 3 (DownscaleStridedConv2x2 16->32)).
 // Derived from: [private] (entry reimpl_pass3).
 // Generation: [private] (mechanical derivation,
@@ -64,14 +74,14 @@ int int16_wrap(int v)
 }
 
 [numthreads(64, 1, 1)]
-void reimpl_pass3_up(uint3 tid : SV_DispatchThreadID)
+void FSR411_UP_ENTRY(uint3 tid : SV_DispatchThreadID)
 {
     const uint tx = tid.x;
     const uint ty = tid.y;
     const uint tz = tid.z;
-    if (tx > 479u || ty > 269u)
+    if (tx > (FSR411_HALF_W - 1u) || ty > (FSR411_HALF_H - 1u))
         return;
-    const bool inRange = tx < 480u && ty < 270u;
+    const bool inRange = tx < FSR411_HALF_W && ty < FSR411_HALF_H;
 
     // ---- bias[32] from t18@10624 (tz-sliced by 128 B in the container; z=1) ----
     int slot[32];
@@ -88,7 +98,7 @@ void reimpl_pass3_up(uint3 tid : SV_DispatchThreadID)
     uint4 P[4];
     [unroll]
     for (int p = 0; p < 4; p++) {
-        const uint row = 15392u * (2u * ty + 1u + (p >> 1));
+        const uint row = FSR411_ROW_FULL * (2u * ty + 1u + (p >> 1));
         const uint col = 32u * tx + 16u + 16u * (p & 1u);
         P[p] = ScratchBuffer.Load4(row + col);
     }
@@ -132,7 +142,7 @@ void reimpl_pass3_up(uint3 tid : SV_DispatchThreadID)
                 lanes[j3] = int16_wrap(int(r));
             }
             const uint val = inRange ? pack_bytes(lanes) : 0u;
-            const uint addr = 8342464u + 2097664u * q + 7712u * (ty + 1u) + 16u * (tx + 1u) + 4u * d;
+            const uint addr = FSR411_BASE_IN + FSR411_PLANE_HALF * q + FSR411_ROW_HALF * (ty + 1u) + 16u * (tx + 1u) + 4u * d;
             ScratchBuffer.Store(addr, val);
         }
     }

@@ -372,6 +372,7 @@ def main():
             "-HV", "2021", "-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1",
             "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
             "-DFFX_MLSR_LOW_RES_MV=1", f"-DFFX_MLSR_RESOLUTION={scale_to_res[scale]}",
+            f"-DFULL_K={scale}",
             "-I", str(SHADERS / "reimpl411"),
         ]
         fsr4_dx12 = ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12"
@@ -445,9 +446,9 @@ def main():
         }
     else:
         pre_sources = {
-            1: (target_overrides.get("FFX_FSR4_PASS_0", "provider/shaders/reimpl411/pre_rev_411.hlsl"), "fsr4_model_v07_fp8_no_scale_prepass"),
-            2: ("provider/shaders/reimpl2160/pre_rev_411_v15_2160.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
-            4: ("provider/shaders/reimpl4320/pre_rev_411_v15_4320.hlsl", "fsr4_model_v07_fp8_no_scale_prepass"),
+            scale: (target_overrides.get("FFX_FSR4_PASS_0", "provider/shaders/reimpl411/pre_rev_411.hlsl"),
+                    "fsr4_model_v07_fp8_no_scale_prepass")
+            for scale in (1, 2, 4)
         }
     post_rel = kernel_for("FFX_FSR4_PASS_26", "provider/shaders/reimpl412_lite/lite_postpass.hlsl")
     lite_rows = {p["pix_pass"]: p for p in manifest["passes"]}
