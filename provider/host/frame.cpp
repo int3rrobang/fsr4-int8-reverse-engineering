@@ -10,7 +10,7 @@
 #include "cas_blob.inc"
 
 #include <d3d12.h>
-#include <wrl/client.h>
+#include "com_ptr.h"
 #include <cmath>
 #include <cstring>
 
@@ -18,8 +18,6 @@
 
 namespace fsr411 {
 namespace {
-
-using Microsoft::WRL::ComPtr;
 
 void Transition(ID3D12GraphicsCommandList* cl, ID3D12Resource* res,
                 D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {

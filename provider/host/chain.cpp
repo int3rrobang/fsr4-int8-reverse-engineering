@@ -7,8 +7,8 @@
 
 #include <d3d12.h>
 #include <dxgi.h>
-#include <wrl/client.h>
 #include <cstring>
+#include "com_ptr.h"
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -17,8 +17,6 @@
 
 namespace fsr411 {
 namespace {
-
-using Microsoft::WRL::ComPtr;
 
 std::vector<uint8_t> LoadFileBytes(const std::string& path) {
     std::ifstream f(path, std::ios::binary);

@@ -22,7 +22,7 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
-#include <wrl/client.h>
+#include "com_ptr.h"
 
 #include <algorithm>
 #include <cctype>
@@ -33,8 +33,6 @@
 #include <cstring>
 #include <string>
 #include <vector>
-
-using Microsoft::WRL::ComPtr;
 
 // ---------------------------------------------------------------------------
 // Minimal FFX API ABI (values mirror the FFX API headers).
@@ -734,9 +732,9 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
     // Optional per-pass timestamp export.
     auto PTs = (int(*)(uint64_t*))GetProcAddress(h, "fsr411_debug_ts");
     if (o.stages && PTs)
-        _putenv_s("ORACLE_STAGES", "1");
+        _putenv("ORACLE_STAGES=1");
     else
-        _putenv_s("ORACLE_STAGES", "");
+        _putenv("ORACLE_STAGES=");
 
     uint32_t createFlags = 0;
     if (o.ae) createFlags |= kCreateEnableAutoExposure;

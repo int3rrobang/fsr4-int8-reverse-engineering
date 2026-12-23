@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -37,6 +38,8 @@ import dxc_cache
 
 PROVIDER_DIR = PUBLIC_ROOT / "provider/host"
 SHADERS = PUBLIC_ROOT / "provider/shaders"
+SHADER_SHIM_DIR = SHADERS / "sdk_shim"
+MINGW_TOOLCHAIN = PUBLIC_ROOT / "cmake/mingw-w64-x86_64.cmake"
 LITE_MANIFEST = SHADERS / "reimpl412_lite/manifest_412_lite_1080.json"
 LITE_UP_SIZE = 27392
 LITE_UP_SHA = "4c57292d9963e82dec86134060eef0c2b66214cd1a31a9e9bc73739b5fe2d1d7"
@@ -219,16 +222,45 @@ def discover_targets() -> dict[str, dict]:
     return targets
 
 
-def cmake_generator_args(generator: str | None) -> list[str]:
-    """Return CMake generator/architecture flags (auto-detects VS on Windows)."""
+def cmake_generator_args(generator: str | None, mingw: bool = False) -> list[str]:
+    """Return CMake generator/architecture flags.
+
+    Visual Studio generators are multi-config and need -A x64; Ninja,
+    Unix Makefiles and MinGW Makefiles are single-config and must never get
+    -A x64.
+    """
+    if mingw:
+        gen = generator or ("Ninja" if shutil.which("ninja") else "Unix Makefiles")
+        return ["-G", gen]
     if generator:
         args = ["-G", generator]
         if "Visual Studio" in generator:
             args += ["-A", "x64"]
         return args
-    # Omitting -G lets CMake auto-select the latest installed Visual Studio on
-    # Windows (VS 2026 / 2022 / 2019) while enforcing x64.
-    return ["-A", "x64"]
+    if os.name == "nt":
+        # Omitting -G lets CMake auto-select the latest installed Visual Studio
+        # on Windows (VS 2026 / 2022 / 2019) while enforcing x64.
+        return ["-A", "x64"]
+    return []
+
+
+def is_multi_config_generator(generator: str | None, mingw: bool) -> bool:
+    if mingw:
+        return False
+    if generator:
+        return "Visual Studio" in generator or "Xcode" in generator
+    return os.name == "nt"
+
+
+def runner_prefix(args) -> list[str]:
+    """Command prefix for running Windows test .exe files on a non-Windows host."""
+    if args.runner:
+        return shlex.split(args.runner)
+    if os.name != "nt":
+        wine = shutil.which("wine") or shutil.which("wine64")
+        if wine:
+            return [wine]
+    return []
 
 
 def main():
@@ -242,7 +274,10 @@ def main():
     ap.add_argument("--ffx-sdk-root", help="Path to FidelityFX-SDK checkout")
     ap.add_argument("--dxc", default=None, help="Path to dxc.exe")
     ap.add_argument("--cmake", default=None, help="Path to cmake.exe")
-    ap.add_argument("--generator", default=None, help="Optional CMake generator (default: auto-detect Visual Studio x64)")
+    ap.add_argument("--generator", default=None, help="Optional CMake generator (default: auto-detect Visual Studio x64 or use Ninja/Makefiles with --mingw)")
+    ap.add_argument("--toolchain", default=None, help="Path to a CMake toolchain file (e.g. cmake/mingw-w64-x86_64.cmake)")
+    ap.add_argument("--mingw", action="store_true", help="Cross-compile with MinGW-w64 (uses cmake/mingw-w64-x86_64.cmake and a single-config generator)")
+    ap.add_argument("--runner", default=None, help="Command prefix used to run Windows binaries under --smoke (e.g. wine or \"proton run\")")
     ap.add_argument("--build-dir", default=None)
     ap.add_argument("--gen-dir", default=None)
     ap.add_argument("--target", choices=all_target_names, default=None,
@@ -287,13 +322,13 @@ def main():
     vega_opt = (t18_layout == "vega_fp32")
     vega_mode = "dyn" if target == "vega-fix" else ("fp16" if target == "vega-fp16" else None)
 
-    dxc = args.dxc or shutil.which("dxc")
+    dxc = dxc_cache.find_dxc(args.dxc)
     if not dxc:
-        print("dxc.exe not found; pass --dxc")
+        print("dxc not found (looked for dxc / dxc.exe on PATH); pass --dxc")
         return 2
-    cmake = args.cmake or shutil.which("cmake")
+    cmake = dxc_cache.find_cmake(args.cmake)
     if not cmake and not args.codegen_only:
-        print("cmake.exe not found; pass --cmake")
+        print("cmake not found; pass --cmake")
         return 2
 
     ffx_sdk = Path(args.ffx_sdk_root).resolve()
@@ -333,19 +368,32 @@ def main():
     scale_to_res = {1: 0, 2: 1, 4: 2}
 
     def pre_defines_for(scale: int):
-        return [
+        args = [
             "-HV", "2021", "-DFFX_MLSR_AUTOEXPOSURE_ENABLED=1",
             "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0",
             "-DFFX_MLSR_LOW_RES_MV=1", f"-DFFX_MLSR_RESOLUTION={scale_to_res[scale]}",
             "-I", str(SHADERS / "reimpl411"),
-            "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12"),
         ]
+        fsr4_dx12 = ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/dx12"
+        if fsr4_dx12.is_dir():
+            args += ["-I", str(fsr4_dx12)]
+        # Last so a full FSR 4 SDK checkout still takes precedence.
+        args += ["-I", str(SHADER_SHIM_DIR)]
+        return args
 
-    sdk_inc = [
-        "-I", str(ffx_sdk / "Kits/FidelityFX/api/internal/gpu"),
-        "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/include/gpu"),
-        "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/internal/shaders"),
-    ]
+    sdk_inc: list[str] = []
+    for rel in (
+        "Kits/FidelityFX/api/internal/gpu",
+        "Kits/FidelityFX/upscalers/fsr4/include/gpu",
+        "Kits/FidelityFX/upscalers/fsr4/internal/shaders",
+        # Public FidelityFX-SDK keeps shared SPD / FSR1 GPU headers under fsr3.
+        "Kits/FidelityFX/upscalers/fsr3/include/gpu",
+    ):
+        d = ffx_sdk / rel
+        if d.is_dir():
+            sdk_inc += ["-I", str(d)]
+    # Last so a full FSR 4 SDK checkout still takes precedence.
+    sdk_inc += ["-I", str(SHADER_SHIM_DIR)]
 
     target_overrides = dict(plugin_spec["overrides"]) if plugin_spec else {}
     for item in args.override_shader:
@@ -376,7 +424,7 @@ def main():
         if p.get("enable_16bit_types"):
             cargs.append("-enable-16bit-types")
         if "AUTOEXPOSURE" in pix:
-            cargs += ["-HV", "2021", "-DFFX_GPU=1", "-DFFX_HLSL=1"] + sdk_inc[:4]
+            cargs += ["-HV", "2021", "-DFFX_GPU=1", "-DFFX_HLSL=1"] + sdk_inc
         elif pix == "FFX_FSR4_PASS_0":
             cargs += ["-no-warnings", "-DFFX_MLSR_COLORSPACE=0"] + pre_defines_for(1)
         elif pix == "FFX_FSR4_PASS_1":
@@ -796,18 +844,37 @@ def main():
         return 0
 
     # 4. CMake build
+    toolchain = Path(args.toolchain).resolve() if args.toolchain else (MINGW_TOOLCHAIN if args.mingw else None)
+    mingw_mode = bool(args.mingw or (toolchain is not None and "mingw" in toolchain.name.lower()))
+    if toolchain is not None and not toolchain.is_file():
+        print(f"toolchain file not found: {toolchain}")
+        return 2
     cmake_defs = {"FSR411_VEGA_OPT": "ON" if vega_opt else "OFF"}
     if plugin_spec:
         cmake_defs.update(plugin_spec.get("cmake_defines", {}))
     print(f"== step 4/4: CMake build (target={target}, FSR411_LITE_1080=ON, {cmake_defs}) ==")
-    cfg = [cmake, "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir),
-           *cmake_generator_args(args.generator),
-           "-DFSR411_LITE_1080=ON",
-           *[f"-D{k}={v}" for k, v in cmake_defs.items()],
-           f"-DFSR411_GEN_DIR={gen}", f"-DFFX_SDK_ROOT={ffx_sdk}"]
+    gen_args = cmake_generator_args(args.generator, mingw=mingw_mode)
+    multi_config = is_multi_config_generator(args.generator, mingw_mode)
+    cfg = [cmake, "-S", str(PROVIDER_DIR.resolve()), "-B", str(build_dir), *gen_args]
+    if toolchain is not None:
+        cfg += [f"-DCMAKE_TOOLCHAIN_FILE={toolchain}"]
+    if not multi_config:
+        cfg += ["-DCMAKE_BUILD_TYPE=Release"]
+    cfg += [
+        "-DFSR411_LITE_1080=ON",
+        *[f"-D{k}={v}" for k, v in cmake_defs.items()],
+        f"-DFSR411_GEN_DIR={gen}", f"-DFFX_SDK_ROOT={ffx_sdk}",
+    ]
     run(cfg)
-    run([cmake, "--build", str(build_dir), "--config", "Release", "--parallel", "4"])
-    cands = sorted(build_dir.rglob("*fidelityfx_upscaler_dx12.dll"))
+    build_cmd = [cmake, "--build", str(build_dir)]
+    if multi_config:
+        build_cmd += ["--config", "Release"]
+    build_cmd += ["--parallel", "4"]
+    run(build_cmd)
+    cands = [p for p in (build_dir / "Release/amd_fidelityfx_upscaler_dx12.dll",
+                         build_dir / "amd_fidelityfx_upscaler_dx12.dll") if p.is_file()]
+    if not cands:
+        cands = sorted(build_dir.rglob("*fidelityfx_upscaler_dx12.dll"))
     if not cands:
         print("built DLL not found under", build_dir)
         return 2
@@ -815,10 +882,17 @@ def main():
     print(f"DLL: {dll} ({dll.stat().st_size} bytes, sha256 {hashlib.sha256(dll.read_bytes()).hexdigest()[:16]}...)")
 
     if args.smoke:
-        smoke = build_dir / "Release/ffx411_smoke.exe"
-        if not smoke.is_file():
-            smoke = build_dir / "ffx411_smoke.exe"
-        run([str(smoke), str(dll)], cwd=str(smoke.parent))
+        smoke = next((p for p in (build_dir / "Release/ffx411_smoke.exe", build_dir / "ffx411_smoke.exe") if p.is_file()), None)
+        if smoke is None:
+            print("smoke executable not found under", build_dir)
+            return 2
+        prefix = runner_prefix(args)
+        if os.name != "nt" and not prefix:
+            print("note: running Windows smoke test on a non-Windows host requires --runner (e.g. --runner wine)")
+            return 2
+        r = run(prefix + [str(smoke), str(dll)], cwd=str(smoke.parent))
+        if r.stdout:
+            print(r.stdout.rstrip())
     return 0
 
 

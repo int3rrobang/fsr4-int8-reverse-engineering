@@ -21,11 +21,12 @@
 #include "provider.h"
 #include "pass_table.h"
 
-#include <wrl/client.h>
 #include <windows.h>
+#include "com_ptr.h"
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <fstream>
 #include <cstdarg>
 #include <string>
@@ -35,7 +36,7 @@
 #include "ffx_api_types.h"
 #include "dx12/ffx_api_dx12.h"
 #include "ffx_upscale.h"
-#include "internal/ffx_provider.h"
+#include "ffx_provider_compat.h"
 
 namespace {
 
@@ -48,8 +49,6 @@ namespace {
 #define FSR411_SCRATCH_2160 83232256ull
 #define FSR411_SCRATCH_4320 332352256ull
 #endif
-
-using Microsoft::WRL::ComPtr;
 
 #include "cbv_blobs.inc"
 #include "t18_blob.inc"
@@ -123,8 +122,17 @@ void Msg(Ffx411Context* c, const wchar_t* m) {
 void MsgA(Ffx411Context* c, const std::string& m) {
     if (!c || !c->msgFn) return;
     wchar_t w[512];
+#ifdef _MSC_VER
     size_t n = 0;
     mbstowcs_s(&n, w, m.c_str(), _TRUNCATE);
+#else
+    size_t n = std::mbstowcs(w, m.c_str(), 511);
+    if (n == static_cast<size_t>(-1)) {
+        w[0] = L'\0';
+    } else {
+        w[n] = L'\0';
+    }
+#endif
     c->msgFn(0, w);
 }
 
@@ -135,9 +143,15 @@ void FileLog(const char* fmt, ...) {
     char path[260];
     DWORD n = GetTempPathA((DWORD)sizeof path, path);
     if (n == 0 || n >= sizeof path) return;
-    strcat_s(path, "fsr411_dispatch.log");
+    const size_t plen = std::strlen(path);
+    std::snprintf(path + plen, sizeof path - plen, "%s", "fsr411_dispatch.log");
+#ifdef _MSC_VER
     FILE* f = nullptr;
     if (fopen_s(&f, path, "a") != 0 || !f) return;
+#else
+    FILE* f = std::fopen(path, "a");
+    if (!f) return;
+#endif
     va_list ap; va_start(ap, fmt);
     vfprintf(f, fmt, ap);
     va_end(ap);

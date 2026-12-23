@@ -18,7 +18,7 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
-#include <wrl/client.h>
+#include "../../../../provider/host/com_ptr.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,8 +37,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-using Microsoft::WRL::ComPtr;
 
 namespace {
 
@@ -90,12 +88,17 @@ std::string toLower(std::string s) {
 }
 
 std::string getEnvStr(const char* name) {
+#ifdef _MSC_VER
     char* buf = nullptr;
     size_t len = 0;
     if (_dupenv_s(&buf, &len, name) != 0 || !buf) return {};
     std::string out(buf);
     free(buf);
     return out;
+#else
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+#endif
 }
 
 // ---- Deterministic synthetic fixture generators (--synthetic) ----
@@ -612,7 +615,12 @@ struct Options {
 
 void parseDispatch(const std::string& s, UINT& x, UINT& y, UINT& z) {
     unsigned a = 0, b = 0, c = 0;
-    if (sscanf_s(s.c_str(), "%u,%u,%u", &a, &b, &c) != 3 || !a || !b || !c)
+#ifdef _MSC_VER
+    const int n = sscanf_s(s.c_str(), "%u,%u,%u", &a, &b, &c);
+#else
+    const int n = std::sscanf(s.c_str(), "%u,%u,%u", &a, &b, &c);
+#endif
+    if (n != 3 || !a || !b || !c)
         throw std::runtime_error("invalid dispatch triple: " + s);
     x = a; y = b; z = c;
 }
