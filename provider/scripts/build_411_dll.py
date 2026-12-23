@@ -47,24 +47,30 @@ Constant-buffer synthesis (why no capture bytes are needed):
     upscale 1920x1080 x k, k = 1 / 2 / 4 for 1080 / 2160 / 4320).
 
 Usage:
-    python bench/tools/build_411_dll.py --dll <official dll> --ffx-sdk-root <SDK checkout> [--build-dir bench/provider411/build] [--smoke]
+    python provider/scripts/build_411_dll.py --dll <official dll> --ffx-sdk-root <SDK checkout> [--build-dir provider/host/build] [--smoke]
 """
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parents[2]
-PROVIDER_DIR = PUBLIC_ROOT / "bench/provider411"
-SHADERS = PUBLIC_ROOT / "bench/shaders"
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+import dxc_cache
+
+PROVIDER_DIR = PUBLIC_ROOT / "provider/host"
+SHADERS = PUBLIC_ROOT / "provider/shaders"
 DEFAULT_MANIFEST = SHADERS / "reimpl411/manifest_411_quality_p4.json"
-AE_HLSL = PUBLIC_ROOT / "bench/shaders/candidates/ae_411_ours/ae_ours.hlsl"
+AE_HLSL = PUBLIC_ROOT / "provider/shaders/candidates/ae_411_ours/ae_ours.hlsl"
 CAS_HLSL = PROVIDER_DIR / "cas_sharpen.hlsl"
 
 # (manifest, symbol suffix). Quality keeps the unsuffixed names the host uses.
@@ -403,6 +409,9 @@ def main():
                     help="build Vega/RDNA1-safe kernels (-DFSR4_VEGA_DOT4_DYN=1, PR #66 workaround; skips stock DXBC pins and runs DXIL safety audit)")
     ap.add_argument("--vega-fp16", action="store_true",
                     help="build Vega 8 2x-rate packed-FP16 dot4 kernels (-DFSR4_VEGA_FP16_DOT4=1 -enable-16bit-types; skips stock DXBC pins and runs DXIL safety audit)")
+    ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4), help="parallel DXC compile workers")
+    ap.add_argument("--no-cache", action="store_true", help="disable content-hash DXBC cache")
+    ap.add_argument("--cache-dir", default=str(PUBLIC_ROOT / ".dxbc_cache"), help="content-hash DXBC cache directory")
     args = ap.parse_args()
     if args.vega_fix and args.vega_fp16:
         print('Specify at most one of --vega-fix or --vega-fp16')
@@ -414,6 +423,7 @@ def main():
     build_dir = Path(args.build_dir).resolve()
     gen = Path(args.gen_dir).resolve() if args.gen_dir else build_dir / "gen"
     gen.mkdir(parents=True, exist_ok=True)
+    cache_dir = None if args.no_cache else Path(args.cache_dir).resolve()
     ffx_sdk = Path(args.ffx_sdk_root).resolve() if args.ffx_sdk_root else None
     if not ffx_sdk or not (ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/internal/shaders/rcas.hlsl").is_file():
         print("--ffx-sdk-root must point at a FidelityFX-SDK checkout containing rcas.hlsl (fail-closed)")
@@ -430,17 +440,19 @@ def main():
     t18 = (ext_dir / "t18.bin").read_bytes()
     t18_up = (ext_dir / "t18_up.bin").read_bytes()
 
-    # 2. Compile kernels, AE, and RCAS variants.
+    # 2. Compile kernels, AE, RCAS, and colour variants in parallel with content-hash cache.
     dxc = args.dxc or shutil.which("dxc")
     if not dxc:
         print("dxc not found (pass --dxc).")
         sys.exit(2)
-    print("== step 2/4: compiling kernels ==")
+    t_compile0 = time.perf_counter()
+    print(f"== step 2/4: compiling kernels (jobs={args.jobs}, cache={'off' if args.no_cache else 'on'}) ==")
     dxbc_dir = build_dir / "dxbc"
     dxbc_dir.mkdir(parents=True, exist_ok=True)
 
     lanes = [(Path(args.manifest), "")] + LANES[1:]
-    compiled = {}  # (suffix, pix_pass) -> bytes
+    jobs = []
+    lane_checks = []
     for mpath, suffix in lanes:
         for p in load_passes(mpath):
             if "AUTOEXPOSURE" in p["pix_pass"]:
@@ -454,16 +466,16 @@ def main():
             spec = compile_spec(orig_src.stem, orig_src, ffx_sdk)
             if vega_mode and src != orig_src:
                 spec = spec + vega_extra_flags(vega_mode)
-            run([dxc, str(src)] + spec + ["-Fo", str(out)])
-            if vega_mode:
-                verify_vega_dxil(dxc, out)
-            else:
-                check_pin(orig_src, out)
-            compiled[(suffix, p["pix_pass"])] = out.read_bytes()
-            print(f"  {suffix or 'quality'} {p['pix_pass']}: {src.name} ({len(compiled[(suffix, p['pix_pass'])])} B)")
+            key = ("lane", suffix, p["pix_pass"])
+            jobs.append(dxc_cache.CompileJob(
+                key=key, src=src, args=tuple(spec), out=out,
+                verify_vega=bool(vega_mode), label=f"{suffix or 'q'}_{p['pix_pass']}",
+            ))
+            lane_checks.append((key, suffix, p["pix_pass"], orig_src, out))
 
     # Ultra Performance kernels: specialised passes only, from the staged HLSL.
     up_kernel_path = {}  # (family, n) -> repo-relative HLSL path
+    up_checks = []
     for fam, (fam_dir, prefix) in UP_FAMILIES.items():
         for n in UP_SPECIALISED:
             src = SHADERS / fam_dir / f"{prefix}{n:02d}.hlsl"
@@ -473,60 +485,46 @@ def main():
             orig_up_src = src
             v_up_src = resolve_vega_src(orig_up_src, vega_mode)
             out = dxbc_dir / f"up{fam or '_q'}_{orig_up_src.stem}.dxbc"
-            up_cmd = ([dxc, str(v_up_src), "-T", "cs_6_6", "-E", up_entry(n, fam), "-HV", "2021", "-O3",
-                       "-no-warnings", "-I", str(SHADERS / "reimpl411"), "-I", str(orig_up_src.parent)]
-                      + pinned_flags(orig_up_src))
+            up_spec = (["-T", "cs_6_6", "-E", up_entry(n, fam), "-HV", "2021", "-O3",
+                        "-no-warnings", "-I", str(SHADERS / "reimpl411"), "-I", str(orig_up_src.parent)]
+                       + pinned_flags(orig_up_src))
             if vega_mode and v_up_src != orig_up_src:
-                up_cmd = up_cmd + vega_extra_flags(vega_mode)
-            run(up_cmd + ["-Fo", str(out)])
-            if vega_mode:
-                verify_vega_dxil(dxc, out)
-            else:
-                check_pin(orig_up_src, out)
-            compiled[(f"up{fam}", f"FFX_FSR4_PASS_{n}")] = out.read_bytes()
+                up_spec = up_spec + vega_extra_flags(vega_mode)
+            key = ("up", fam, n)
+            jobs.append(dxc_cache.CompileJob(
+                key=key, src=v_up_src, args=tuple(up_spec), out=out,
+                verify_vega=bool(vega_mode), label=f"up{fam or '_1080'}_pass{n}",
+            ))
             up_kernel_path[(fam, n)] = src.relative_to(PUBLIC_ROOT).as_posix()
-            print(f"  UP{fam or '_1080'} FFX_FSR4_PASS_{n}: {src.name} "
-                  f"({len(compiled[(f'up{fam}', f'FFX_FSR4_PASS_{n}')])} B)")
+            up_checks.append((key, fam, n, orig_up_src, out))
 
     ae_out = dxbc_dir / "ae.dxbc"
-    ae_out = dxbc_dir / "ae.dxbc"
-    run([dxc, str(AE_HLSL), "-T", "cs_6_4", "-E", "main", "-HV", "2021", "-O3",
-         "-DFFX_GPU=1", "-DFFX_HLSL=1",
-         "-I", str(ffx_sdk / "Kits/FidelityFX/api/internal/gpu"),
-         "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/include/gpu")]
-        + pinned_flags(AE_HLSL) + ["-Fo", str(ae_out)])
-    check_pin(AE_HLSL, ae_out)
-    ae_dxbc = ae_out.read_bytes()
-    print(f"  AE: ae_ours.hlsl ({len(ae_dxbc)} B)")
+    ae_spec = (["-T", "cs_6_4", "-E", "main", "-HV", "2021", "-O3",
+                "-DFFX_GPU=1", "-DFFX_HLSL=1",
+                "-I", str(ffx_sdk / "Kits/FidelityFX/api/internal/gpu"),
+                "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/include/gpu")]
+               + pinned_flags(AE_HLSL))
+    jobs.append(dxc_cache.CompileJob(
+        key=("ae",), src=AE_HLSL, args=tuple(ae_spec), out=ae_out,
+        verify_vega=False, label="ae_ours",
+    ))
 
-    cas = {}  # name -> (bytes, exposure_srv)
-    cas_inc = [f"-I", str(ffx_sdk / "Kits/FidelityFX/api/internal/gpu"),
+    cas_inc = ["-I", str(ffx_sdk / "Kits/FidelityFX/api/internal/gpu"),
                "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/include/gpu"),
                "-I", str(ffx_sdk / "Kits/FidelityFX/upscalers/fsr4/internal/shaders")]
     for name, cs, ae in CAS_VARIANTS:
         out = dxbc_dir / f"cas_{name}.dxbc"
-        run([dxc, str(CAS_HLSL), "-T", "cs_6_4", "-E", "fsr_rcas_pass", "-O3", "-HV", "2021",
-             "-enable-16bit-types", "-no-warnings",
-             f"-DFFX_MLSR_COLORSPACE={cs}", f"-DFFX_MLSR_AUTOEXPOSURE_ENABLED={ae}"]
-            + cas_inc + ["-Fo", str(out)])
-        srv = exposure_srv(dxc, out)
-        if srv is None and name.startswith("ae"):
-            print(f"RCAS {name} declares no exposure SRV (fail-closed)")
-            sys.exit(2)
-        cas[name] = (out.read_bytes(), srv)
-        print(f"  RCAS {name}: {len(cas[name][0])} B, exposure "
-              f"{'t%d' % srv if srv is not None else 'none'}")
-    # Register contract the host binds (fail-closed): AE sibling t17, no-AE t6.
-    if cas["ae1"][1] != SDK_EXPOSURE_SRV or cas["ae0"][1] != NO_AE_EXPOSURE_SRV:
-        print(f"RCAS exposure registers ae1=t{cas['ae1'][1]} ae0=t{cas['ae0'][1]}, "
-              f"expected t{SDK_EXPOSURE_SRV}/t{NO_AE_EXPOSURE_SRV} (fail-closed)")
-        sys.exit(2)
+        cas_spec = (["-T", "cs_6_4", "-E", "fsr_rcas_pass", "-O3", "-HV", "2021",
+                     "-enable-16bit-types", "-no-warnings",
+                     f"-DFFX_MLSR_COLORSPACE={cs}", f"-DFFX_MLSR_AUTOEXPOSURE_ENABLED={ae}"]
+                    + cas_inc)
+        jobs.append(dxc_cache.CompileJob(
+            key=("cas", name), src=CAS_HLSL, args=tuple(cas_spec), out=out,
+            verify_vega=False, label=f"cas_{name}",
+        ))
 
-    # Colour variants: cs1/2/3 siblings of each reproducible LINEAR family, built
-    # from the same public HLSL. The LINEAR base must declare t17 and the cs
-    # siblings must declare no exposure SRV (fail-closed).
     lane_manifest = {suffix: mpath for mpath, suffix in lanes}
-    color = []  # (stem, base symbol, {cs: dxbc bytes})
+    color_jobs_meta = []
     for stem, suffix, stage, base_sym in COLOR_FAMILIES:
         if stage == "up":
             src = SHADERS / UP_FAMILIES[suffix][0] / f"{UP_FAMILIES[suffix][1]}26.hlsl"
@@ -537,27 +535,72 @@ def main():
                                      if p["pix_pass"] == pix)
             res = {"": 0, "_2160": 1, "_4320": 2}[suffix]
             base_path = dxbc_dir / f"{suffix or '_q'}_{src.stem}.dxbc"
-        if exposure_srv(dxc, base_path) != SDK_EXPOSURE_SRV:
-            print(f"colour base {base_sym} does not declare t{SDK_EXPOSURE_SRV} (fail-closed)")
-            sys.exit(2)
-        variants = {}
+        cs_outs = {}
         for cs in COLOR_CS:
             out = dxbc_dir / f"color_{stem}_cs{cs}.dxbc"
             c_src = resolve_vega_src(src, vega_mode)
             c_spec = color_spec(stage, res, cs, src, ffx_sdk)
             if vega_mode and c_src != src:
                 c_spec = c_spec + vega_extra_flags(vega_mode)
-            run([dxc, str(c_src)] + c_spec + ["-Fo", str(out)])
-            if vega_mode:
-                verify_vega_dxil(dxc, out)
-            else:
+            jobs.append(dxc_cache.CompileJob(
+                key=("color", stem, cs), src=c_src, args=tuple(c_spec), out=out,
+                verify_vega=bool(vega_mode), label=f"color_{stem}_cs{cs}",
+            ))
+            cs_outs[cs] = out
+        color_jobs_meta.append((stem, base_sym, base_path, cs_outs))
+
+    try:
+        blobs_by_key, n_hits, n_compiled = dxc_cache.compile_batch(
+            jobs, dxc=dxc, cache_dir=cache_dir, max_workers=args.jobs,
+        )
+    except RuntimeError as exc:
+        print(exc)
+        sys.exit(2)
+
+    compiled = {}  # (suffix, pix_pass) -> bytes
+    for key, suffix, pix_pass, orig_src, out in lane_checks:
+        if not vega_mode:
+            check_pin(orig_src, out)
+        compiled[(suffix, pix_pass)] = blobs_by_key[key]
+
+    for key, fam, n, orig_up_src, out in up_checks:
+        if not vega_mode:
+            check_pin(orig_up_src, out)
+        compiled[(f"up{fam}", f"FFX_FSR4_PASS_{n}")] = blobs_by_key[key]
+
+    check_pin(AE_HLSL, ae_out)
+    ae_dxbc = blobs_by_key[("ae",)]
+
+    cas = {}  # name -> (bytes, exposure_srv)
+    for name, _cs, _ae in CAS_VARIANTS:
+        out = dxbc_dir / f"cas_{name}.dxbc"
+        srv = exposure_srv(dxc, out)
+        if srv is None and name.startswith("ae"):
+            print(f"RCAS {name} declares no exposure SRV (fail-closed)")
+            sys.exit(2)
+        cas[name] = (blobs_by_key[("cas", name)], srv)
+    if cas["ae1"][1] != SDK_EXPOSURE_SRV or cas["ae0"][1] != NO_AE_EXPOSURE_SRV:
+        print(f"RCAS exposure registers ae1=t{cas['ae1'][1]} ae0=t{cas['ae0'][1]}, "
+              f"expected t{SDK_EXPOSURE_SRV}/t{NO_AE_EXPOSURE_SRV} (fail-closed)")
+        sys.exit(2)
+
+    color = []  # (stem, base symbol, {cs: dxbc bytes})
+    for stem, base_sym, base_path, cs_outs in color_jobs_meta:
+        if exposure_srv(dxc, base_path) != SDK_EXPOSURE_SRV:
+            print(f"colour base {base_sym} does not declare t{SDK_EXPOSURE_SRV} (fail-closed)")
+            sys.exit(2)
+        variants = {}
+        for cs in COLOR_CS:
+            out = cs_outs[cs]
+            if not vega_mode:
                 check_color_pin(stem, cs, out)
             if declares_exposure(dxc, out):
                 print(f"colour {stem} cs{cs} declares an exposure SRV (fail-closed)")
                 sys.exit(2)
-            variants[cs] = out.read_bytes()
+            variants[cs] = blobs_by_key[("color", stem, cs)]
         color.append((stem, base_sym, variants))
-        print(f"  colour {stem}: " + ", ".join(f"cs{c} {len(variants[c])} B" for c in COLOR_CS))
+    print(f"  compiled {len(jobs)} shaders in {time.perf_counter() - t_compile0:.2f}s "
+          f"(cache hits: {n_hits}, freshly compiled: {n_compiled})")
 
     # 3. Codegen.
     print("== step 3/4: emitting generated sources ==")
@@ -628,11 +671,11 @@ def main():
     # Each entry's kernel_path symbol must exist for every row; emitted above
     # per unique symbol. Fine because rows reference only emitted symbols.
     (gen / "shader_blobs.cpp").write_text(
-        "// GENERATED by bench/tools/build_411_dll.py - do not edit.\n"
+        "// GENERATED by provider/scripts/build_411_dll.py - do not edit.\n"
         "// Every kernel is compiled at build time from the public HLSL sources.\n"
         '#include "shader_blobs.h"\n\n' + "\n".join(blobs) +
         f"\nconst unsigned int fsr411_blob_count = {blob_count};\n", encoding="utf8")
-    hdr = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    hdr = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
            "#pragma once", '#include <stdint.h>', "",
            '#ifdef __cplusplus', 'extern "C" {', "#endif"]
     for sym in decls:
@@ -651,7 +694,7 @@ def main():
                       "\n".join(rows), "};",
                       f"const int fsr411_pass_count{suffix} = {n};"]
     (gen / "pass_table.h").write_text(
-        "// GENERATED by bench/tools/build_411_dll.py - do not edit.\n"
+        "// GENERATED by provider/scripts/build_411_dll.py - do not edit.\n"
         "// dxbc_sha256 pins the EMBEDDED blob (verifiable in the receipt).\n"
         "#pragma once\n#include <stdint.h>\n#include \"shader_blobs.h\"\n\n"
         "enum fsr411_pass_class {\n"
@@ -677,7 +720,7 @@ def main():
         "\n".join(def_lines) + "\n#endif\n", encoding="utf8")
 
     # RCAS variants: header contract consumed by provider.h / frame.cpp.
-    cas_cpp = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    cas_cpp = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
                '#include "cas_variants.h"', ""]
     for name, _, _ in CAS_VARIANTS:
         data, _srv = cas[name]
@@ -701,7 +744,7 @@ def main():
         "};", ""]
     (gen / "cas_variants.cpp").write_text("\n".join(cas_cpp), encoding="utf8")
     (gen / "cas_variants.h").write_text(
-        "// GENERATED by bench/tools/build_411_dll.py - do not edit.\n"
+        "// GENERATED by provider/scripts/build_411_dll.py - do not edit.\n"
         "#pragma once\n\n"
         "// RCAS has two selector axes: LINEAR chooses its AUTO_EXPOSURE sibling;\n"
         "// NON_LINEAR/SRGB/PQ choose their colour sibling. PRE/POST/RCAS are\n"
@@ -717,13 +760,13 @@ def main():
         "extern const struct fsr411_cas_blob fsr411_cas_variant_by_cs[4];\n"
         "extern const struct fsr411_cas_blob fsr411_cas_variant_by_ae[2];\n"
         "#ifdef __cplusplus\n}\n#endif\n", encoding="utf8")
-    cas_inc_lines = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    cas_inc_lines = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
                      "// LINEAR no-AE RCAS (kCasDxbc), compiled from the SDK's rcas.hlsl."]
     emit_c_array("kCasDxbc", cas["ae0"][0], "static const unsigned char", cas_inc_lines)
     cas_inc_lines.append(f"static const unsigned kCasDxbcSize = {len(cas['ae0'][0])}u;")
     (gen / "cas_blob.inc").write_text("\n".join(cas_inc_lines) + "\n", encoding="utf8")
 
-    cbv = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    cbv = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
            "// Zero-filled PRE/POST templates: every byte the shaders read is",
            "// patched per-frame by Provider::PatchFrameCbvs; the rest is zero",
            "// and unread. Tensor slices are synthesized per class (see script header)."]
@@ -737,7 +780,7 @@ def main():
         cbv.append(f"static const unsigned kSize{name[1:]} = 272u;")
     (gen / "cbv_blobs.inc").write_text("\n".join(cbv) + "\n", encoding="utf8")
 
-    t18_lines = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    t18_lines = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
                  f"// t18 initializer ({len(t18)} B), carved from the user's official",
                  "// DLL and SHA-256 verified against the pinned model hash."]
     emit_c_array("kT18", t18, "static const unsigned char", t18_lines)
@@ -745,13 +788,13 @@ def main():
     (gen / "t18_blob.inc").write_text("\n".join(t18_lines) + "\n", encoding="utf8")
     # DRS initializer: DRS t18 is byte-identical to the quality t18 (sha a54e552f,
     # verified by the carve), so the same bytes back kT18_DRS. No second carve.
-    t18_drs_lines = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    t18_drs_lines = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
                      "// DRS t18 initializer (== quality t18, sha a54e552f), same carved bytes."]
     emit_c_array("kT18_DRS", t18, "static const unsigned char", t18_drs_lines)
     t18_drs_lines += ["static const size_t kSizeT18_DRS = sizeof(kT18_DRS);",
                       "static const int kT18_DRS_PRESENT = 1;"]
     (gen / "t18_drs_blob.inc").write_text("\n".join(t18_drs_lines) + "\n", encoding="utf8")
-    t18_up_lines = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    t18_up_lines = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
                     f"// UP t18 initializer ({len(t18_up)} B), carved from the user's official",
                     "// DLL and SHA-256 verified against the pinned UP model hash."]
     emit_c_array("kT18_UP", t18_up, "static const unsigned char", t18_up_lines)
@@ -759,15 +802,15 @@ def main():
                      "static const int kT18_UP_PRESENT = 1;"]
     (gen / "t18_up_blob.inc").write_text("\n".join(t18_up_lines) + "\n", encoding="utf8")
 
-    ae_lines = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    ae_lines = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
                 "// Autoexposure kernel, compiled from",
-                "// bench/shaders/candidates/ae_411_ours/ae_ours.hlsl."]
+                "// provider/shaders/candidates/ae_411_ours/ae_ours.hlsl."]
     emit_c_array("kAeDxbc", ae_dxbc, "static const unsigned char", ae_lines)
     ae_lines.append(f"static const unsigned kAeDxbcSize = {len(ae_dxbc)};")
     (gen / "ae_blob.inc").write_text("\n".join(ae_lines) + "\n", encoding="utf8")
     # Colour variant payloads + lookup, consumed by provider.cpp (FSR411_WITH_COLOR_VARIANTS).
     prep_h = [
-        "// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+        "// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
         "#pragma once",
         "#include <stdint.h>", "",
         "// No exposure SRV: every cs1/2/3 payload below declares neither t6",
@@ -788,7 +831,7 @@ def main():
         "    const unsigned char* linear_dxbc, unsigned int colorspace);",
         "#ifdef __cplusplus\n}\n#endif",
     ]
-    prep_cpp = ["// GENERATED by bench/tools/build_411_dll.py - do not edit.",
+    prep_cpp = ["// GENERATED by provider/scripts/build_411_dll.py - do not edit.",
                 '#include "prepost_colorspace_blobs.h"',
                 '#include "shader_blobs.h"', ""]
     lookups = []

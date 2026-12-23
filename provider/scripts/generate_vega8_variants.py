@@ -5,9 +5,9 @@ dot4 shader directories:
   reimpl411, reimpl2160, reimpl4320,
   reimpl411_up, reimpl2160_up, reimpl4320_up.
 
-Writes mirrored subdirectories under bench/shaders/vega8_candidates/<dir>/
+Writes mirrored subdirectories under provider/shaders/vega8_candidates/<dir>/
 using `FSR4_VEGA_ZERO_INIT(...)` and `FSR4_DOT4_I8_BOTH(...)` from
-`bench/shaders/vega_dot4_fix.hlsli`.
+`provider/shaders/vega_dot4_fix.hlsli`.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parents[2]
-SHADERS = PUBLIC_ROOT / "bench/shaders"
+SHADERS = PUBLIC_ROOT / "provider/shaders"
 OUT_ROOT = SHADERS / "vega8_candidates"
 
 TARGET_DIRS = (

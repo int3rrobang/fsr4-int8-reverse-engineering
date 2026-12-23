@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Bring-your-own inputs (never vendored in this repo):
 #   FFX_SDK_ROOT : your FidelityFX-SDK checkout
 #                  (needs api/include + upscalers/include)
-#   FSR411_GEN_DIR : codegen output of bench/tools/build_411_dll.py
+#   FSR411_GEN_DIR : codegen output of provider/scripts/build_411_dll.py
 #                  (compiled kernels + RCAS variants + pass tables + synthesized
 #                  constant buffers + the carved t18; lives under build/)
 if(NOT DEFINED FFX_SDK_ROOT)
@@ -18,7 +18,7 @@ if(NOT DEFINED FFX_SDK_ROOT)
   endif()
 endif()
 if(NOT DEFINED FSR411_GEN_DIR)
-  message(FATAL_ERROR "FSR411_GEN_DIR not set (run bench/tools/build_411_dll.py first).")
+  message(FATAL_ERROR "FSR411_GEN_DIR not set (run provider/scripts/build_411_dll.py first).")
 endif()
 
 set(FFX_API_INCLUDE "${FFX_SDK_ROOT}/Kits/FidelityFX/api/include")

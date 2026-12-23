@@ -1,4 +1,4 @@
-# FFX-compatible FSR 4.1.1 provider (`bench/provider411/`)
+# FFX-compatible FSR 4.1.1 / 4.1.2 provider (`provider/host/`)
 
 This directory builds a working FSR 4.1.1 INT8 provider DLL: a drop-in
 `amd_fidelityfx_upscaler_dx12.dll` that games load through AMD's FFX API.
@@ -12,7 +12,7 @@ You need:
 
 - Windows 10/11, Visual Studio 2026 (MSVC v145), and CMake 3.20 or newer.
 - **DXC 1.9.2602.17**, the version recorded in
-  `bench/shaders/kernel_pins.json`. A different DXC can generate different
+  `provider/shaders/kernel_pins.json`. A different DXC can generate different
   code, and the build refuses any kernel that doesn't match its pin (see
   "How the build checks itself" below).
 - A FidelityFX-SDK checkout, passed as `--ffx-sdk-root` or set in
@@ -22,10 +22,10 @@ You need:
   weights are located by hash, not by filename or offset.
 
 ```powershell
-python bench/tools/build_411_dll.py --dll <your official dll> --ffx-sdk-root <your SDK checkout> --smoke
+python provider/scripts/build_411_dll.py --dll <your official dll> --ffx-sdk-root <your SDK checkout> --smoke
 ```
 
-The output is `bench/provider411/build/Release/amd_fidelityfx_upscaler_dx12.dll`.
+The output is `provider/host/build/Release/amd_fidelityfx_upscaler_dx12.dll`.
 The filename must stay as it is, because games find the provider by name. The
 DLL is gitignored. Never commit it.
 
@@ -33,10 +33,10 @@ DLL is gitignored. Never commit it.
 
 | Piece | Where it comes from |
 |---|---|
-| 27 Quality-class kernels: PRE, 12 neural passes, 13 epilogues, POST | Compiled from `bench/shaders/reimpl411/` |
-| The same 27 at the 2160 and 4320 output classes | Compiled from `bench/shaders/reimpl2160/` and `reimpl4320/` |
-| Ultra Performance kernels (9 specialised passes × 3 classes) | Compiled from `bench/shaders/reimpl411_up/`, `reimpl2160_up/`, `reimpl4320_up/` |
-| Autoexposure (AE) | Compiled from `bench/shaders/candidates/ae_411_ours/ae_ours.hlsl` |
+| 27 Quality-class kernels: PRE, 12 neural passes, 13 epilogues, POST | Compiled from `provider/shaders/reimpl411/` |
+| The same 27 at the 2160 and 4320 output classes | Compiled from `provider/shaders/reimpl2160/` and `reimpl4320/` |
+| Ultra Performance kernels (9 specialised passes × 3 classes) | Compiled from `provider/shaders/reimpl411_up/`, `reimpl2160_up/`, `reimpl4320_up/` |
+| Autoexposure (AE) | Compiled from `provider/shaders/candidates/ae_411_ours/ae_ours.hlsl` |
 | RCAS sharpening, 5 variants | Compiled from the SDK's own `rcas.hlsl` (via `cas_sharpen.hlsl`) |
 | Colour-space variants of PRE/POST (non-linear, sRGB, PQ) | The same PRE/POST/UP-POST sources, compiled with `FFX_MLSR_COLORSPACE=1/2/3` |
 | Network weights (`t18`, 128 KiB each): standard (`a54e552f…`) and Ultra Performance (`3c42fc6e…`) | Taken from your DLL by `extract_411_official.py`; the build stops if either hash doesn't match. DRS uses the standard weights |
@@ -63,7 +63,7 @@ transparency/composition mask. The provider logs this once.
 ## How the build checks itself
 
 - **Weights:** they are taken from your DLL only when the SHA-256 matches. Anything else stops the build.
-- **Kernels:** `bench/shaders/kernel_pins.json` records, for each kernel
+- **Kernels:** `provider/shaders/kernel_pins.json` records, for each kernel
   source, the compile flags and the exact DXBC hash that DXC 1.9.2602.17
   produces. Each pin was created by compiling the public source and showing
   that the result is the same shader the byte-exact proofs ran on: either

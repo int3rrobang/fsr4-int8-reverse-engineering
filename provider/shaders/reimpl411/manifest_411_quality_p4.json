@@ -35,7 +35,7 @@
    "role": "auto_exposure",
    "classification": "EXACT_411",
    "container": "156a468756019b86ba9656265e135e4aa732c61ee6003e49ae08e101aed71d10",
-   "kernel": "bench/shaders/candidates/ae_411_ours/ae_ours.hlsl",
+   "kernel": "provider/shaders/candidates/ae_411_ours/ae_ours.hlsl",
    "dispatch": [
     20,
     12,
@@ -51,7 +51,7 @@
    "role": "PRE",
    "classification": "EXACT_411",
    "container": "88a60e748b74a2bd6fd3a743289dbb63cefd89384df019be896983e6a9a4248d",
-   "kernel": "bench/shaders/reimpl411/pre_rev_411.hlsl",
+   "kernel": "provider/shaders/reimpl411/pre_rev_411.hlsl",
    "dispatch": [
     120,
     68,
@@ -66,7 +66,7 @@
    "role": "epilogue after logical pass 0 (pass0_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "f3b9b2e3dc6eb22d593fa74ec77223cf828c85ba8910be2a2c5ddb5833d7bbed",
-   "kernel": "bench/shaders/reimpl411/pass0_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass0_post.hlsl",
    "dispatch": [
     94,
     1,
@@ -88,7 +88,7 @@
    "role": "epilogue after logical pass 1 (pass1_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "25e5d651fc968bd8b8f2ab6209754b9d1868cf645268b231ea2953a3d426d1b9",
-   "kernel": "bench/shaders/reimpl411/pass1_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass1_post.hlsl",
    "dispatch": [
     94,
     1,
@@ -110,7 +110,7 @@
    "role": "epilogue after logical pass 2 (pass2_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "4272bd8b3df3d1c18312960b7aedecd33b3e2515230c6f3c1c8fbf32f95fb28c",
-   "kernel": "bench/shaders/reimpl411/pass2_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass2_post.hlsl",
    "dispatch": [
     94,
     1,
@@ -132,7 +132,7 @@
    "role": "epilogue after logical pass 3 (pass3_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "2fb9a90ab5124e4cd61608dd2a805012abd0927b9f78627dc3d312c97cf1227a",
-   "kernel": "bench/shaders/reimpl411/pass3_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass3_post.hlsl",
    "dispatch": [
     47,
     1,
@@ -154,7 +154,7 @@
    "role": "epilogue after logical pass 4 (pass4_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "07ab7707e18b6d93f37b751ab115943fd0a8831bb3f7c41e295ff426cadacd30",
-   "kernel": "bench/shaders/reimpl411/pass4_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass4_post.hlsl",
    "dispatch": [
     47,
     1,
@@ -176,7 +176,7 @@
    "role": "epilogue after logical pass 5 (pass5_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "b81fd53d8bb52f9fbd3b7d81c486ab04cac46cd3abd12ffd1ba7d0a9849ebd2e",
-   "kernel": "bench/shaders/reimpl411/pass5_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass5_post.hlsl",
    "dispatch": [
     47,
     1,
@@ -198,7 +198,7 @@
    "role": "epilogue after logical pass 6 (pass6_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "1c87a4e00d877d4330f4b8a37e9d9104c1df9bee86593042b321b05f25ed1c06",
-   "kernel": "bench/shaders/reimpl411/pass6_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass6_post.hlsl",
    "dispatch": [
     24,
     1,
@@ -220,7 +220,7 @@
    "role": "epilogue after logical pass 7 (pass7_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "8055e7867a785d5b69a0502e9d35fe0b19bbbc4ef63576cff4074421ded31020",
-   "kernel": "bench/shaders/reimpl411/pass7_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass7_post.hlsl",
    "dispatch": [
     24,
     1,
@@ -242,7 +242,7 @@
    "role": "epilogue after logical pass 8 (pass8_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "fe627731553537f3535009f2c26d2cd6e5db2940b48f06e3b4c631ca0b4890bd",
-   "kernel": "bench/shaders/reimpl411/pass8_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass8_post.hlsl",
    "dispatch": [
     24,
     1,
@@ -264,7 +264,7 @@
    "role": "epilogue after logical pass 9 (pass9_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "1ca50bfd7366f8df6f287b9477f5069a46e985778615eeced718f1c10c8a2c93",
-   "kernel": "bench/shaders/reimpl411/pass9_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass9_post.hlsl",
    "dispatch": [
     47,
     1,
@@ -286,7 +286,7 @@
    "role": "epilogue after logical pass 10 (pass10_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "c9389b86b5a579bd030674e476ba31eb90cc24efe472f4226ee4045731ebb03a",
-   "kernel": "bench/shaders/reimpl411/pass10_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass10_post.hlsl",
    "dispatch": [
     47,
     1,
@@ -308,7 +308,7 @@
    "role": "epilogue after logical pass 11 (pass11_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "62d9101a5bf39c80aa92fe9fb7f077a4a92de5f8f3fd79e972eac41d8f48be8d",
-   "kernel": "bench/shaders/reimpl411/pass11_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass11_post.hlsl",
    "dispatch": [
     94,
     1,
@@ -330,7 +330,7 @@
    "role": "epilogue after logical pass 12 (pass12_post, arena zero-fill)",
    "classification": "EXACT_411",
    "container": "4069be19ce32359347627c7f662c2896f1369661d04b5ee940c0771109d0f95f",
-   "kernel": "bench/shaders/reimpl411/pass12_post.hlsl",
+   "kernel": "provider/shaders/reimpl411/pass12_post.hlsl",
    "dispatch": [
     94,
     1,
@@ -352,7 +352,7 @@
    "role": "logical neural pass 1 (ConvNextBlock family)",
    "classification": "EXACT_411",
    "container": "38eaa0412dcd046b533c6740dfa8a4265336c2079edfc73f4fbf712d5da7dcd0",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass1.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass1.hlsl",
    "dispatch": [
     15,
     540,
@@ -367,7 +367,7 @@
    "role": "logical neural pass 2 (ConvNextBlock family)",
    "classification": "EXACT_411",
    "container": "38bcb476648879395f1829a8b1adfc9474832bffc5f699b30132dc6351e8a05c",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass2.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass2.hlsl",
    "dispatch": [
     15,
     540,
@@ -382,7 +382,7 @@
    "role": "logical neural pass 3 (DownscaleStridedConv2x2 16->32)",
    "classification": "EXACT_411",
    "container": "f790b1105a76694849f031061e5eab7388ad492b1a34e71223a0f37554ab7ecd",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass3.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass3.hlsl",
    "dispatch": [
     8,
     270,
@@ -398,7 +398,7 @@
    "role": "logical neural pass 4 (FasterNetBlock numFeatures=32)",
    "classification": "EXACT_411",
    "container": "dafa1819bbf9c84d806948c1979836314ed2f109052d1e4142ed8c32269fa934",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass4.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass4.hlsl",
    "dispatch": [
     8,
     270,
@@ -414,7 +414,7 @@
    "role": "logical neural pass 5 (FasterNetBlock numFeatures=32)",
    "classification": "EXACT_411",
    "container": "d071612eb9273498d7f5a0b7f5599fa1ad8e83699a81b7795a14d783722e8350",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass5.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass5.hlsl",
    "dispatch": [
     8,
     270,
@@ -430,7 +430,7 @@
    "role": "logical neural pass 6",
    "classification": "EXACT_411",
    "container": "3b6977a46a8cc9b21bc2b4ba735f350f820f59623b169e9ce8d53904deb0a7c5",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass6.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass6.hlsl",
    "dispatch": [
     4,
     135,
@@ -446,7 +446,7 @@
    "role": "logical neural pass 7",
    "classification": "EXACT_411",
    "container": "9c56e2d6eeb7457dd88b8f1e19dfb46725cd1e65f32602ed93ef0515a138cd5b",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass7.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass7.hlsl",
    "dispatch": [
     8,
     270,
@@ -462,7 +462,7 @@
    "role": "logical neural pass 8",
    "classification": "EXACT_411",
    "container": "fccef09cae8bbee870b99d06e9de58d5e6d51f9a031ec65235c4d27680f91639",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass8.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass8.hlsl",
    "dispatch": [
     8,
     270,
@@ -478,7 +478,7 @@
    "role": "logical neural pass 9",
    "classification": "EXACT_411",
    "container": "8c27af0446e1a7be0779f3be4fb49984d5692680c90f72a5bedc7a2d96f1ed17",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass9.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass9.hlsl",
    "dispatch": [
     4,
     135,
@@ -494,7 +494,7 @@
    "role": "logical neural pass 10",
    "classification": "EXACT_411",
    "container": "2af2aa7db70216c7bad4c959d804bcd49c9b4c71c198dd97a972b31901732788",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass10.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass10.hlsl",
    "dispatch": [
     8,
     270,
@@ -510,7 +510,7 @@
    "role": "logical neural pass 11",
    "classification": "EXACT_411",
    "container": "0c3304e8e2d28893e33d6bb7d98216c05ac62925d53df6fdad2b6eebf50d681a",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass11.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass11.hlsl",
    "dispatch": [
     8,
     270,
@@ -526,7 +526,7 @@
    "role": "logical neural pass 12",
    "classification": "EXACT_411",
    "container": "e40a640c3e127f495ab88105084f866aaaf7aee90c204d5645bd01306318da76",
-   "kernel": "bench/shaders/reimpl411/reimpl_pass12.hlsl",
+   "kernel": "provider/shaders/reimpl411/reimpl_pass12.hlsl",
    "dispatch": [
     15,
     540,
@@ -542,7 +542,7 @@
    "role": "POST",
    "classification": "EXACT_411",
    "container": "f079cf4e11b8c4bd9921a988a733a098abbb357c6b46ddc58f4964e3f63959f9",
-   "kernel": "bench/shaders/reimpl411/post_rev_411.hlsl",
+   "kernel": "provider/shaders/reimpl411/post_rev_411.hlsl",
    "dispatch": [
     60,
     34,
@@ -553,5 +553,5 @@
    "note": "typed views: t3 R11G11B10F 1280x720, t9 RGBA16F 1920x1080, t17 R32F, u1/u2/u6 UAVs; zero barriers, no scratch writes"
   }
  ],
- "export_note": "Public export: kernel paths translated from bench/shaders/candidates/* to bench/shaders/reimpl411/ (ae_ours stays under bench/shaders/candidates/ae_411_ours/). All 28 passes EXACT_411 (our kernels, byte-identical to AMD containers on captured pre-states). container SHAs identify AMD containers and resolve only in the private tree. AMD (C) notice in LICENSE."
+ "export_note": "Public export: kernel paths translated from provider/shaders/candidates/* to provider/shaders/reimpl411/ (ae_ours stays under provider/shaders/candidates/ae_411_ours/). All 28 passes EXACT_411 (our kernels, byte-identical to AMD containers on captured pre-states). container SHAs identify AMD containers and resolve only in the private tree. AMD (C) notice in LICENSE."
 }

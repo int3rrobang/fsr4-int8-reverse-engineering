@@ -1,8 +1,8 @@
 import pathlib
 import json
 import sys
-ROOT = pathlib.Path(__file__).resolve().parents[3]
-HARNESS = ROOT / "bench" / "kernel_harness"
+HARNESS = pathlib.Path(__file__).resolve().parents[1]
+ROOT = HARNESS.parents[1]
 sys.path.insert(0, str(HARNESS / "harness"))
 sys.path.insert(0, str(HARNESS))
 

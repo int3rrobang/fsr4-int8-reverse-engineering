@@ -42,7 +42,7 @@ The 2160 and 4320 inputs are synthetic. No captures exist at those sizes.
 
 All nine use `-T cs_6_6 -HV 2021 -O3 -enable-16bit-types -I ../reimpl411`.
 `../kernel_pins.json` holds the expected DXBC hash for each.
-`bench/tools/build_411_dll.py` compiles and checks them all.
+`provider/scripts/build_411_dll.py` compiles and checks them all.
 
 ```powershell
 dxc up_pass02.hlsl -T cs_6_6 -E reimpl_pass1_up -HV 2021 -O3 -enable-16bit-types -I ..\reimpl411 -Fo up_pass02.dxbc

@@ -69,7 +69,7 @@ also passed **differs per kernel, and it matters**: with it, `half` is a real
 generated code changes. Each kernel uses the setting it was proven exact
 with. `../kernel_pins.json` records that setting (`enable_16bit_types`) and the
 exact DXBC hash the compile must produce with DXC 1.9.2602.17.
-`bench/tools/build_411_dll.py` is the reference compile, and it refuses any
+`provider/scripts/build_411_dll.py` is the reference compile, and it refuses any
 kernel that doesn't match its pin.
 
 | Kernel | Profile | Entry point | `-enable-16bit-types` |
