@@ -253,7 +253,7 @@ def main():
     for scale in (1, 2, 4):
         for pix in custom_pix:
             p = lite_rows[pix]
-            ups = (False, True) if pix == "FFX_FSR4_PASS_26" else (False,)
+            ups = (False, True) if pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26") else (False,)
             for up in ups:
                 if scale == 1 and not up:
                     blob = compiled[pix]
@@ -437,7 +437,7 @@ def main():
         is_up = suffix.startswith("_up")
         for pix, role, classification, root, dispatch, sym, sha, kernel in table_entries:
             if pix in custom_pix:
-                selected_up = is_up and pix == "FFX_FSR4_PASS_26"
+                selected_up = is_up and pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26")
                 sym = variant_symbols[(scale, pix, selected_up)]
                 sha = hashlib.sha256(lite_variants[(scale, pix, selected_up)]).hexdigest()
                 if pix == "FFX_FSR4_PASS_0":

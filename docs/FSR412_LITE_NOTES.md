@@ -17,11 +17,11 @@ Compared to full FSR 4.1.1 (28 passes), FSR 4.1.2 Lite collapses the U-Net to **
 | `AE` | `bench/shaders/reimpl411/ae_ours.hlsl` | SPD AutoExposure (`compute` root) |
 | `PASS_0` | `reimpl{411,2160,4320}/pre_rev_411*.hlsl` | Prepass + 16ch input stem (weights `t18[0..1087]`) |
 | `PASS_1` | `reimpl{411,2160,4320}/pass0_post*.hlsl` | Prepass border clear (`960k×540k`) |
-| `PASS_2` | `bench/shaders/reimpl412_lite/lite_pass1.hlsl` | ConvNeXtBlock (16ch DW 3×3 `>>7`, PW1 16→32 ReLU `>>8`, PW2 32→16 + int residual `>>7`) + 2×2 stride-2 downsample 16→32 (`>>7`) |
+| `PASS_2` | `bench/shaders/reimpl412_lite/lite_pass1.hlsl` | ConvNeXtBlock (16ch DW 3×3 Std `>>7` / UP `>>8`, PW1 16→32 ReLU Std `>>9` / UP `>>8`, PW2 32→16 + int residual `>>6`) + 2×2 stride-2 downsample 16→32 (Std `>>7` / UP `>>8`) |
 | `PASS_3` | `bench/shaders/reimpl412_lite/lite_pass1_post.hlsl` | Border clear (`480k×270k`, split 16ch+16ch planes) |
-| `PASS_4` | `bench/shaders/reimpl412_lite/lite_pass2.hlsl` | FasterNet bottleneck (16ch partial 3×3 `>>7`, PW1 32→64 ReLU `>>8`, PW2 64→32 + asymmetric skip `ch 0..15: (acc<<1)+(s8<<6)>>7`, `ch 16..31: acc+(s8<<6)>>7`) |
+| `PASS_4` | `bench/shaders/reimpl412_lite/lite_pass2.hlsl` | FasterNet bottleneck (16ch partial 3×3 `>>8`, PW1 32→64 ReLU `>>8`, PW2 64→32 + asymmetric skip `ch 0..15: (acc<<1)+(s8<<6)>>7`, `ch 16..31: acc+(s8<<6)>>7`) |
 | `PASS_5` | `bench/shaders/reimpl412_lite/lite_pass2_post.hlsl` | Border clear (`480k×270k`, split 16ch+16ch planes) |
-| `PASS_6` | `bench/shaders/reimpl412_lite/lite_pass3.hlsl` | FasterNet decoder (partial 3×3 `>>7`, PW1 32→64 ReLU `>>8`, PW2 64→32 + int skip `acc+(s8<<8)>>8`) + 2×2 CT2D 32→16 + skip from `u11[OFF_S1]` (`(s8<<7)+acc>>7`) |
+| `PASS_6` | `bench/shaders/reimpl412_lite/lite_pass3.hlsl` | FasterNet decoder (partial 3×3 Std `>>8` / UP `>>9`, PW1 32→64 ReLU `>>7`, PW2 64→32 + int skip Std `>>6` / UP `>>7`) + 2×2 CT2D 32→16 + skip from `u11[OFF_S1]` (Std `(s8<<8)+acc>>8` / UP `(s8<<7)+acc>>8`) |
 | `PASS_7` | `bench/shaders/reimpl412_lite/lite_pass3_post.hlsl` | Border clear (`960k×540k`, 16ch) |
 | `PASS_26` | `bench/shaders/reimpl412_lite/lite_postpass.hlsl` | Standard (`LITE_UP=0`): DW `>>8`, PW1 `>>8`, PW2 int residual `(s8<<5)+acc>>6`, 4×4 preloaded MuLaw tile. UP (`LITE_UP=1`): DW `>>7`, PW1 `>>8`, PW2 float residual `round((b4+a)*8.0f)`, direct 3×3 MuLaw fetch. Both: CT2D `1/1024`, `FFX_MLSR_COLORSPACE` 0/1/2/3 |
 
@@ -45,16 +45,19 @@ python bench/tools/build_412_lite_dll.py `
 
 ## Verification (AMD Radeon Vega 8 `gfx902`, correctness-only)
 
-Compared against a Vega-safe DXIL-patched copy of official 4.1.2 Lite (`pass1_std`, `pass2_std`, `pass3_std`, `post_std_ae`, `post_std_no` all patched via `dot4_dyn_dxil` and verified `unsafe_calls=0`):
+Compared against a complete Vega-safe DXIL-patched copy of official 4.1.2 Lite (all 174 unique `dot4AddPacked` DXBC containers across `.rdata` + `.fsr4` patched via `dot4_dyn_dxil` and verified `unsafe_calls=0`):
 
-- **Quality (`1280×720 → 1920×1080`, 3 frames):** **100.000000% bit-exact** (0 mismatched bytes / 8,294,400 bytes per frame: `f0=20232ac92484c9f1`, `f1=30863a69c0ac47aa`, `f2=a1f8dc6f5026f34c`, `badexp=0`, `removed=0x0`).
-- **Performance (`960×540 → 1920×1080`, 3 frames):** **100.000000% bit-exact** (`b1b83c15c1fbcaec`, `ed17e3bb0d46f556`, `edaf7c27894f7e92`).
-- **AutoExposure ON (`create flags=0x20`, 3 frames):** **100.000000% bit-exact** (`b240c58ab4d4de8f`, `193e338fc76c3f53`, `22c9e696bc87207a`).
-- **Balanced (`1129×635 → 1920×1080`):** 99.9926% exact pixels on `f0` (`154 / 2,073,600` single-ULP edge pixels, `mean |Δ| = 9e-8`).
-- **Motion vectors (`mv = (1.5, -0.75)`):** 100.0000% exact on `f0`, 99.9941% exact on `f1` (`123 / 2,073,600` edge pixels, `mean |Δ| = 8.3e-7`).
-- **DRS 1080p (`1280×720 → 1129×635 → 960×540`):** `f0` **100% bit-exact** (`20232ac92484c9f1`), `f1`/`f2` `nz` match oracle to 6 decimals (`0.627280` / `0.627260`, `badexp=0`, `removed=0x0`).
-- **2160p Standard (`1706×960 → 2560×1440`), DRS 2160p, UP-1080 (`640×360 → 1920×1080`), UP-2160 (`853×480 → 2560×1440`), plus 2160p sRGB & UP-1080 PQ:** all create and dispatch cleanly on live Vega 8 (`rc=0`, `badexp=0`, `removed=0x0`, `nz=0.626..0.628`; 4320p Standard/UP/DRS tables compiled and audited `unsafe_calls=0`).
+- **Quality 1080p (`1280×720 → 1920×1080`, 3 frames):** **100.000000% bit-exact** (`0 / 8,294,400` mismatched bytes/frame, `PSNR = ∞`, `badexp = 0`, `removed = 0x0`).
+- **Performance 1080p (`960×540 → 1920×1080`, 3 frames):** **100.000000% bit-exact**.
+- **AutoExposure ON (`create flags=0x20`, 3 frames):** **100.000000% bit-exact**.
+- **Ultra Performance 1080p (`640×360 → 1920×1080`, 2 frames):** **100.000000% bit-exact** (`0 / 2,073,600` mismatched pixels on both `f0` and `f1`, `PSNR = ∞`, `badexp = 0`).
+- **Ultra Performance 2160p (`853×480 → 2560×1440`, 2 frames):** **99.999186% exact** on `f0` (`30 / 3,686,400` FP32 edge-tie px, `PSNR = 90.79 dB`), **99.998264%** on `f1` (`64` px, `PSNR = 81.02 dB`).
+- **Standard 2160p (`1706×960 → 2560×1440`, 2 frames):** **99.998752% exact** on `f0` (`46 / 3,686,400` px, `PSNR = 78.10 dB`), **99.997342%** on `f1` (`98` px, `PSNR = 78.14 dB`).
+- **DRS 1080p (`1280×720 → 1129×635 → 960×540`):** `f0` **100.000000% bit-exact**, `f1` **99.996335%** (`76` px, `PSNR = 94.58 dB`), `f2` **99.961950%** (`789` px, `PSNR = 69.09 dB`).
+- **Balanced (`1129×635 → 1920×1080`):** **99.992573%** on `f0` (`154` single-ULP edge px, `PSNR = 92.76 dB`), **99.926167%** on `f1` (`PSNR = 75.27 dB`).
+- **Motion vectors (`mv = (1.5, -0.75)`):** **100.000000% bit-exact** on `f0`, **99.994068%** on `f1` (`123` edge px, `PSNR = 69.30 dB`).
+- **Live in-game sample (`FidelityFX_FSR.exe`, Sponza, `1280×703 → 1920×1055`, deterministic frames `120..160`):** Clean render, `badexp = 0`, `mean_lum = 0.08316`, `d_temp = 0.0148` (vs Full 4.1.1 `--vega-fix`: `scale = 1.0051`, `resid = 0.52%`, `q_corr = 0.999995`, `PSNR = 35.47 dB`); DRS alternating (`1.5× ↔ 2.0×`) also clean (`badexp = 0`, `d_temp = 0.0157`).
 - **Colourspaces (`NON_LINEAR`, `sRGB`, `PQ`):** all 27 PRE/POST colour variants compiled and verified (`rc=0`, `badexp=0`, `removed=0x0`).
-- **Smoke & 4.1.1 regression:** `ffx411_smoke` PASS on both Lite 1080p and Full 4.1.1 (`FSR411_LITE_1080=OFF`, unchanged Quality 1080p Vega 8 hashes `0734e40956cde754` / `f8710c55959e783e`).
+- **Smoke & 4.1.1 regression:** `ffx411_smoke` PASS on both Lite and Full 4.1.1 (`FSR411_LITE_1080=OFF`).
 - **Note on FP32 tie-breaking in `lite_postpass.hlsl`:** `lr_f` uses `precise float2 lr_base = (inv_scale * 0.5f - 0.5f) + jitter; precise float2 lr_f = lr_base + inv_scale * float2(tid);` to match the exact evaluation order of AMD's IR on half-integer `Round_ne` ties (e.g. `1280/1920` at `tid % 3 == 1`).
 - **Timing:** Formal Vega 8 performance benchmarking is deferred until iGPU clock-locking (e.g. via `ryzenadj`) is set up; all runs above are correctness-only.

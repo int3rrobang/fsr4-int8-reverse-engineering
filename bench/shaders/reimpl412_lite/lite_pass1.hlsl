@@ -92,10 +92,10 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
     [unroll] for (uint i = 0; i < 4; i++)
     {
         int4 q = int4(
-            rq_even_s(acc[i * 4 + 0], 7u),
-            rq_even_s(acc[i * 4 + 1], 7u),
-            rq_even_s(acc[i * 4 + 2], 7u),
-            rq_even_s(acc[i * 4 + 3], 7u)
+            rq_even_s(acc[i * 4 + 0], LITE_UP ? 8u : 7u),
+            rq_even_s(acc[i * 4 + 1], LITE_UP ? 8u : 7u),
+            rq_even_s(acc[i * 4 + 2], LITE_UP ? 8u : 7u),
+            rq_even_s(acc[i * 4 + 3], LITE_UP ? 8u : 7u)
         );
         dw_out[i] = (uint)pack_clamp_s8(q);
     }
@@ -133,10 +133,10 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
         a3 = FSR4_DOT4_I8_BOTH(dw_out[3], w3.w, a3);
 
         int4 q = int4(
-            rq_relu_even_s(a0, 9u),
-            rq_relu_even_s(a1, 9u),
-            rq_relu_even_s(a2, 9u),
-            rq_relu_even_s(a3, 9u)
+            rq_relu_even_s(a0, LITE_UP ? 8u : 9u),
+            rq_relu_even_s(a1, LITE_UP ? 8u : 9u),
+            rq_relu_even_s(a2, LITE_UP ? 8u : 9u),
+            rq_relu_even_s(a3, LITE_UP ? 8u : 9u)
         );
         pw1_out[og] = (uint)pack_clamp_s8(q);
     }
@@ -235,19 +235,20 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
             }
         }
 
-        // Requant: ch 0..15 -> rq_even(acc << 1, 7); ch 16..31 -> rq_even(acc, 7)
+        // Requant: ch 0..15 -> rq_even(acc << 1, sh); ch 16..31 -> rq_even(acc, sh)
         uint lsh = (ch_base < 16u) ? 1u : 0u;
+        uint ds_sh = LITE_UP ? 8u : 7u;
         int4 q0 = int4(
-            rq_even_s(ds_acc[0] << lsh, 7u),
-            rq_even_s(ds_acc[1] << lsh, 7u),
-            rq_even_s(ds_acc[2] << lsh, 7u),
-            rq_even_s(ds_acc[3] << lsh, 7u)
+            rq_even_s(ds_acc[0] << lsh, ds_sh),
+            rq_even_s(ds_acc[1] << lsh, ds_sh),
+            rq_even_s(ds_acc[2] << lsh, ds_sh),
+            rq_even_s(ds_acc[3] << lsh, ds_sh)
         );
         int4 q1 = int4(
-            rq_even_s(ds_acc[4] << lsh, 7u),
-            rq_even_s(ds_acc[5] << lsh, 7u),
-            rq_even_s(ds_acc[6] << lsh, 7u),
-            rq_even_s(ds_acc[7] << lsh, 7u)
+            rq_even_s(ds_acc[4] << lsh, ds_sh),
+            rq_even_s(ds_acc[5] << lsh, ds_sh),
+            rq_even_s(ds_acc[6] << lsh, ds_sh),
+            rq_even_s(ds_acc[7] << lsh, ds_sh)
         );
         uint p0 = (uint)pack_clamp_s8(q0);
         uint p1 = (uint)pack_clamp_s8(q1);

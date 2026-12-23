@@ -89,10 +89,10 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
     [unroll] for (uint i = 0; i < 4; i++)
     {
         int4 q = int4(
-            rq_even_s(s1_acc[i * 4 + 0], 8u),
-            rq_even_s(s1_acc[i * 4 + 1], 8u),
-            rq_even_s(s1_acc[i * 4 + 2], 8u),
-            rq_even_s(s1_acc[i * 4 + 3], 8u)
+            rq_even_s(s1_acc[i * 4 + 0], LITE_UP ? 9u : 8u),
+            rq_even_s(s1_acc[i * 4 + 1], LITE_UP ? 9u : 8u),
+            rq_even_s(s1_acc[i * 4 + 2], LITE_UP ? 9u : 8u),
+            rq_even_s(s1_acc[i * 4 + 3], LITE_UP ? 9u : 8u)
         );
         feat[i] = (uint)pack_clamp_s8(q);
     }
@@ -165,11 +165,12 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
         }
         int4 r4 = unpack_s8s32(res_arr[g]);
         uint rsh = (g < 4u) ? 6u : 7u;
+        uint pw2_sh = LITE_UP ? 7u : 6u;
         int4 q = int4(
-            rq_even_s((r4.x << rsh) + c[0], 6u),
-            rq_even_s((r4.y << rsh) + c[1], 6u),
-            rq_even_s((r4.z << rsh) + c[2], 6u),
-            rq_even_s((r4.w << rsh) + c[3], 6u)
+            rq_even_s((r4.x << rsh) + c[0], pw2_sh),
+            rq_even_s((r4.y << rsh) + c[1], pw2_sh),
+            rq_even_s((r4.z << rsh) + c[2], pw2_sh),
+            rq_even_s((r4.w << rsh) + c[3], pw2_sh)
         );
         pw2_out[g] = (uint)pack_clamp_s8(q);
     }
@@ -224,11 +225,12 @@ void fsr4_model_v07_fp8_no_scale_pass3(uint3 dtid : SV_DispatchThreadID, uint3 g
                     c[oc] = a;
                 }
                 int4 s4 = unpack_s8s32(skip_arr[g]);
+                uint sk_sh = LITE_UP ? 7u : 8u;
                 int4 q = int4(
-                    rq_even_s((s4.x << 8) + c[0], 8u),
-                    rq_even_s((s4.y << 8) + c[1], 8u),
-                    rq_even_s((s4.z << 8) + c[2], 8u),
-                    rq_even_s((s4.w << 8) + c[3], 8u)
+                    rq_even_s((s4.x << sk_sh) + c[0], 8u),
+                    rq_even_s((s4.y << sk_sh) + c[1], 8u),
+                    rq_even_s((s4.z << sk_sh) + c[2], 8u),
+                    rq_even_s((s4.w << sk_sh) + c[3], 8u)
                 );
                 out_w[g] = (uint)pack_clamp_s8(q);
             }

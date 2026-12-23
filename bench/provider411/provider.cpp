@@ -713,6 +713,25 @@ bool Provider::SetDrsOutputSize(uint32_t w, uint32_t h, std::string* err) {
 
 bool Provider::ResolveDispatch(int passNum, const struct fsr411_pass_entry& e,
                                uint32_t dx[3], std::string* err) {
+#if FSR411_LITE_1080
+    // Lite pass grids (pass1=30k x 135k, pass2/3=8k x 270k) differ from full
+    // 4.1.1's UpDerivedDispatch/Drs2160Dispatch laws. Use the Lite table grids,
+    // sizing PRE/POST from the active output dimensions when known.
+    const uint32_t outW = isUltraPerformance_ ? upOutW_ : (isDrs_ ? drsOutW_ : 0u);
+    const uint32_t outH = isUltraPerformance_ ? upOutH_ : (isDrs_ ? drsOutH_ : 0u);
+    if (outW > 0u && outH > 0u) {
+        if (passNum == 0) {
+            dx[0] = (outW + 15u) / 16u; dx[1] = (outH + 15u) / 16u; dx[2] = 1u;
+            return true;
+        }
+        if (passNum == 26) {
+            dx[0] = (outW + 31u) / 32u; dx[1] = (outH + 31u) / 32u; dx[2] = 1u;
+            return true;
+        }
+    }
+    dx[0] = e.dispatch[0]; dx[1] = e.dispatch[1]; dx[2] = e.dispatch[2];
+    return true;
+#endif
     // Universal-res UP derives grids from the latched output (proven laws;
     // PRE = ceil(out/16), POST = ceil(out/32) match the frame path's own
     // texture-derived values). The per-class payload tables keep their pinned
