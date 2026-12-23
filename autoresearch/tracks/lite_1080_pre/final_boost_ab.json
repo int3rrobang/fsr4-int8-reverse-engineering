@@ -1,0 +1,85 @@
+{
+  "shader_a": "D:\\projects\\amd-fsr\\public\\provider\\shaders\\reimpl411\\pre_rev_411.hlsl",
+  "shader_b": "pre_rev_411_opt.hlsl",
+  "defines_a": "",
+  "defines_b": "",
+  "dispatch_a": "120,68,1",
+  "dispatch_b": "120,68,1",
+  "a_sha256": "6bb0c617c5765792963d82c34f328dacccf44065f6191f4199911db0d94a519b",
+  "b_sha256": "48b406ab04207cca3620b566b4c19bc42051c01342d04a2b17ce618181bfb847",
+  "note": "FINAL unlocked boost-clock A/B baseline vs opt",
+  "stable_power": false,
+  "unlocked": false,
+  "result": {
+    "schema": "pre_bench_v1",
+    "adapter": "AMD Radeon(TM) Vega 8 Graphics",
+    "timestamp_freq_hz": 25000000,
+    "stable_power_requested": false,
+    "stable_power_enabled": false,
+    "device_removed_reason": "0x0",
+    "mode": "ab",
+    "dispatch_a": [
+      120,
+      68,
+      1
+    ],
+    "dispatch_b": [
+      120,
+      68,
+      1
+    ],
+    "correctness": {
+      "u11_compare_bytes": 8342464,
+      "u11_mismatch_bytes": 0,
+      "a_u11_fnv1a": "37f92e43ee3f6677",
+      "b_u11_fnv1a": "37f92e43ee3f6677",
+      "u3_compare_bytes": 16588800,
+      "u3_mismatch_bytes": 0,
+      "a_u3_fnv1a": "fb0b6beb6bfa589a",
+      "b_u3_fnv1a": "fb0b6beb6bfa589a",
+      "exact": true
+    },
+    "leg_a": {
+      "median_us": 7555.68,
+      "p05_us": 7325.12,
+      "p95_us": 14482.08,
+      "mean_us": 8767.4,
+      "std_us": 4519.118661,
+      "iters": 20,
+      "pair_medians_us": [
+        9482.24,
+        7706.72,
+        7510.88,
+        7387.68,
+        7471.68
+      ]
+    },
+    "leg_b": {
+      "median_us": 3667.68,
+      "p05_us": 3477.92,
+      "p95_us": 3940,
+      "mean_us": 3681.8768,
+      "std_us": 143.7834583,
+      "iters": 20,
+      "pair_medians_us": [
+        3733.76,
+        3753.12,
+        3577.44,
+        3549.92,
+        3579.2
+      ]
+    },
+    "ab_summary": {
+      "delta_us": -3888,
+      "speedup_pct": 51.45797599,
+      "pair_deltas_us": [
+        -5748.48,
+        -3953.6,
+        -3933.44,
+        -3837.76,
+        -3892.48
+      ],
+      "paired_t_stat": -11.56896142
+    }
+  }
+}

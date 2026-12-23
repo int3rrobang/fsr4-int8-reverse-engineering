@@ -1,0 +1,65 @@
+{
+  "opt": {
+    "median_us": 6964,
+    "p05_us": 6919.52,
+    "p95_us": 7011.68,
+    "mean_us": 6971.68,
+    "std_us": 37.13792671,
+    "iters": 12,
+    "pair_medians_us": []
+  },
+  "opt_no_dilate": {
+    "median_us": 6779.84,
+    "p05_us": 6514.4,
+    "p95_us": 7231.04,
+    "mean_us": 6812.493333,
+    "std_us": 224.39845,
+    "iters": 12,
+    "pair_medians_us": []
+  },
+  "opt_no_depthtile": {
+    "median_us": 6330.72,
+    "p05_us": 6282.4,
+    "p95_us": 6405.44,
+    "mean_us": 6346.08,
+    "std_us": 39.01414444,
+    "iters": 12,
+    "pair_medians_us": []
+  },
+  "opt_no_catmull": {
+    "median_us": 6434.72,
+    "p05_us": 6309.6,
+    "p95_us": 6581.76,
+    "mean_us": 6461.653333,
+    "std_us": 118.3440288,
+    "iters": 12,
+    "pair_medians_us": []
+  },
+  "opt_no_stem": {
+    "median_us": 4058.56,
+    "p05_us": 3924.32,
+    "p95_us": 4220.8,
+    "mean_us": 4095.413333,
+    "std_us": 116.9041788,
+    "iters": 12,
+    "pair_medians_us": []
+  },
+  "opt_no_w_lds": {
+    "median_us": 6281.44,
+    "p05_us": 6146.56,
+    "p95_us": 6376,
+    "mean_us": 6282.28,
+    "std_us": 78.37077346,
+    "iters": 12,
+    "pair_medians_us": []
+  },
+  "opt_no_in_lds": {
+    "median_us": 6996.96,
+    "p05_us": 6942.24,
+    "p95_us": 7348.16,
+    "mean_us": 7068.013333,
+    "std_us": 139.5183709,
+    "iters": 12,
+    "pair_medians_us": []
+  }
+}

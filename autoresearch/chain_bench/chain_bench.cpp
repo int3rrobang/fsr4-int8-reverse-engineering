@@ -334,7 +334,7 @@ struct Gpu {
     ComPtr<ID3D12DescriptorHeap> desc;
     ComPtr<ID3D12DescriptorHeap> clearCpuHeap;
     UINT inc = 0;
-    ComPtr<ID3D12Resource> scratch, initSrc, t18, cbv, readback, flush;
+    ComPtr<ID3D12Resource> scratch, initSrc, t18A, t18B, cbv, readback, flush;
     uint64_t scratchSize = 0, flushSize = 0;
 
     ~Gpu() { if (event) CloseHandle(event); }
@@ -403,13 +403,17 @@ struct Gpu {
         nocbv = makeRoot(true, false);
     }
 
-    void setup(const Chain& c, uint64_t requestedFlush) {
-        scratchSize = c.scratch;
+    void setup(const Chain& ca, const Chain* cb, uint64_t requestedFlush) {
+        scratchSize = ca.scratch;
         scratch = makeBuffer(dev.Get(), scratchSize, D3D12_HEAP_TYPE_DEFAULT,
                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         initSrc = makeBuffer(dev.Get(), scratchSize, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
-        const size_t t18Sz = std::max<size_t>(4, c.t18.size());
-        t18 = makeBuffer(dev.Get(), t18Sz, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        const size_t t18ASz = std::max<size_t>(4, ca.t18.size());
+        t18A = makeBuffer(dev.Get(), t18ASz, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        const size_t t18BSz = cb ? std::max<size_t>(4, cb->t18.size()) : t18ASz;
+        if (cb) {
+            t18B = makeBuffer(dev.Get(), t18BSz, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+        }
         cbv = makeBuffer(dev.Get(), 512, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
         readback = makeBuffer(dev.Get(), scratchSize, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
 
@@ -417,12 +421,14 @@ struct Gpu {
             void* p = nullptr;
             D3D12_RANGE z{0, 0};
             checkHr(cbv->Map(0, &z, &p), "map cbv");
-            memcpy(p, c.cbv.data(), 512);
+            memcpy(p, ca.cbv.data(), 512);
             cbv->Unmap(0, nullptr);
         }
 
         auto upInit = makeBuffer(dev.Get(), scratchSize, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-        auto upT18 = makeBuffer(dev.Get(), t18Sz, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        auto upT18A = makeBuffer(dev.Get(), t18ASz, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
+        ComPtr<ID3D12Resource> upT18B;
+        if (cb) upT18B = makeBuffer(dev.Get(), t18BSz, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
         auto fillUpload = [](ID3D12Resource* r, const std::vector<uint8_t>& v, size_t n) {
             void* p = nullptr;
             D3D12_RANGE z{0, 0};
@@ -431,13 +437,18 @@ struct Gpu {
             memcpy(p, v.data(), v.size());
             r->Unmap(0, nullptr);
         };
-        fillUpload(upInit.Get(), c.init, static_cast<size_t>(scratchSize));
-        fillUpload(upT18.Get(), c.t18, t18Sz);
+        fillUpload(upInit.Get(), ca.init, static_cast<size_t>(scratchSize));
+        fillUpload(upT18A.Get(), ca.t18, t18ASz);
+        if (cb) fillUpload(upT18B.Get(), cb->t18, t18BSz);
 
-        // Descriptor heap: slots 0..11 = UAVs (u0..u11), slots 12..30 = SRVs (t0..t18), slot 31 = flush UAV.
+        // Descriptor heap:
+        //   slots  0..11 = UAVs (u0..u11)
+        //   slots 12..30 = SRVs for Chain A (t0..t18 -> t18A)
+        //   slot  31     = flush UAV
+        //   slots 32..50 = SRVs for Chain B (t0..t18 -> t18B, or t18A if single)
         D3D12_DESCRIPTOR_HEAP_DESC hd{};
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        hd.NumDescriptors = 32;
+        hd.NumDescriptors = 52;
         hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
         checkHr(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&desc)), "CreateDescriptorHeap");
         inc = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -454,17 +465,21 @@ struct Gpu {
             dev->CreateUnorderedAccessView(scratch.Get(), nullptr, &u, h);
         }
 
-        D3D12_SHADER_RESOURCE_VIEW_DESC s{};
-        s.Format = DXGI_FORMAT_R32_TYPELESS;
-        s.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-        s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        s.Buffer.NumElements = static_cast<UINT>(t18Sz / 4);
-        s.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
-        for (UINT i = 0; i < 19; ++i) {
-            auto h = base;
-            h.ptr += static_cast<SIZE_T>(12 + i) * inc;
-            dev->CreateShaderResourceView(t18.Get(), &s, h);
-        }
+        auto fillSrvs = [&](UINT startSlot, ID3D12Resource* res, size_t sz) {
+            D3D12_SHADER_RESOURCE_VIEW_DESC s{};
+            s.Format = DXGI_FORMAT_R32_TYPELESS;
+            s.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+            s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            s.Buffer.NumElements = static_cast<UINT>(sz / 4);
+            s.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+            for (UINT i = 0; i < 19; ++i) {
+                auto h = base;
+                h.ptr += static_cast<SIZE_T>(startSlot + i) * inc;
+                dev->CreateShaderResourceView(res, &s, h);
+            }
+        };
+        fillSrvs(12, t18A.Get(), t18ASz);
+        fillSrvs(32, cb ? t18B.Get() : t18A.Get(), cb ? t18BSz : t18ASz);
 
         if (requestedFlush) {
             flushSize = std::max<uint64_t>(4096, requestedFlush);
@@ -498,19 +513,25 @@ struct Gpu {
         ib.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
         list->ResourceBarrier(1, &ib);
 
-        list->CopyResource(t18.Get(), upT18.Get());
+        list->CopyResource(t18A.Get(), upT18A.Get());
         D3D12_RESOURCE_BARRIER tb{};
         tb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        tb.Transition.pResource = t18.Get();
+        tb.Transition.pResource = t18A.Get();
         tb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         tb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
         tb.Transition.StateAfter = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         list->ResourceBarrier(1, &tb);
+
+        if (cb) {
+            list->CopyResource(t18B.Get(), upT18B.Get());
+            tb.Transition.pResource = t18B.Get();
+            list->ResourceBarrier(1, &tb);
+        }
         submit();
     }
 };
 
-void recordPassChain(Gpu& g, const Chain& c, bool withTimestamps, ID3D12QueryHeap* q,
+void recordPassChain(Gpu& g, const Chain& c, UINT srvStartSlot, bool withTimestamps, ID3D12QueryHeap* q,
                      UINT qbase, uint64_t flushBytes, bool copyReadback) {
     g.resetList();
     g.list->SetDescriptorHeaps(1, g.desc.GetAddressOf());
@@ -542,7 +563,7 @@ void recordPassChain(Gpu& g, const Chain& c, bool withTimestamps, ID3D12QueryHea
 
     D3D12_GPU_DESCRIPTOR_HANDLE gpuBase = g.desc->GetGPUDescriptorHandleForHeapStart();
     D3D12_GPU_DESCRIPTOR_HANDLE srvBase = gpuBase;
-    srvBase.ptr += static_cast<UINT64>(12) * g.inc;
+    srvBase.ptr += static_cast<UINT64>(srvStartSlot) * g.inc;
 
     for (size_t i = 0; i < c.passes.size(); ++i) {
         const auto& p = c.passes[i];
@@ -618,8 +639,8 @@ uint64_t fnv1a(const std::vector<uint8_t>& v) {
     return h;
 }
 
-std::vector<uint8_t> runCorrectness(Gpu& g, const Chain& c) {
-    recordPassChain(g, c, false, nullptr, 0, 0, true);
+std::vector<uint8_t> runCorrectness(Gpu& g, const Chain& c, UINT srvStartSlot) {
+    recordPassChain(g, c, srvStartSlot, false, nullptr, 0, 0, true);
     g.submit();
     void* p = nullptr;
     D3D12_RANGE r{static_cast<SIZE_T>(c.offset), static_cast<SIZE_T>(c.offset + c.size)};
@@ -656,7 +677,7 @@ Stats computeStats(const std::vector<double>& v) {
     return s;
 }
 
-std::vector<double> timeLeg(Gpu& g, const Chain& c, int iters, uint64_t flushBytes,
+std::vector<double> timeLeg(Gpu& g, const Chain& c, UINT srvStartSlot, int iters, uint64_t flushBytes,
                             std::vector<std::vector<double>>& passSamples) {
     const UINT qPerIter = static_cast<UINT>(c.passes.size() + 1);
     D3D12_QUERY_HEAP_DESC qd{};
@@ -669,7 +690,7 @@ std::vector<double> timeLeg(Gpu& g, const Chain& c, int iters, uint64_t flushByt
 
     for (int i = 0; i < iters; ++i) {
         const UINT qbase = static_cast<UINT>(i) * qPerIter;
-        recordPassChain(g, c, true, qh.Get(), qbase, flushBytes, false);
+        recordPassChain(g, c, srvStartSlot, true, qh.Get(), qbase, flushBytes, false);
         g.list->ResolveQueryData(qh.Get(), D3D12_QUERY_TYPE_TIMESTAMP, qbase, qPerIter,
                                  rb.Get(), static_cast<uint64_t>(qbase) * sizeof(uint64_t));
         g.submit();
@@ -788,23 +809,23 @@ int main(int argc, char** argv) {
         g.rootInit();
 
         Chain ca = loadChain(o.a, g.dev.Get(), g.epi.Get(), g.compute.Get(), g.nocbv.Get());
-        const uint64_t flushBytes = static_cast<uint64_t>(o.flushMb) * 1024ull * 1024ull;
-        g.setup(ca, flushBytes);
-
         Chain cb;
-        if (!o.b.empty()) {
+        const bool hasB = !o.b.empty();
+        if (hasB) {
             cb = loadChain(o.b, g.dev.Get(), g.epi.Get(), g.compute.Get(), g.nocbv.Get());
             if (cb.scratch != ca.scratch || cb.offset != ca.offset || cb.size != ca.size ||
-                cb.init != ca.init || cb.t18 != ca.t18 || cb.cbv != ca.cbv) {
-                throw std::runtime_error("A/B chains must share identical inputs and buffer dimensions");
+                cb.init != ca.init || cb.cbv != ca.cbv) {
+                throw std::runtime_error("A/B chains must share identical scratch/init/cbv inputs");
             }
         }
+        const uint64_t flushBytes = static_cast<uint64_t>(o.flushMb) * 1024ull * 1024ull;
+        g.setup(ca, hasB ? &cb : nullptr, flushBytes);
 
         bool stableOk = o.stablePower && SUCCEEDED(g.dev->SetStablePowerState(TRUE));
 
-        auto va = runCorrectness(g, ca);
+        auto va = runCorrectness(g, ca, 12);
         std::vector<uint8_t> vb;
-        if (!o.b.empty()) vb = runCorrectness(g, cb);
+        if (hasB) vb = runCorrectness(g, cb, 32);
 
         std::vector<uint8_t> ref;
         if (!o.ref.empty()) {
@@ -830,15 +851,15 @@ int main(int argc, char** argv) {
         std::vector<std::vector<double>> spa, spb;
         if (!o.correctnessOnly) {
             for (int i = 0; i < o.warmup; ++i) {
-                recordPassChain(g, ca, false, nullptr, 0, flushBytes, false);
+                recordPassChain(g, ca, 12, false, nullptr, 0, flushBytes, false);
                 g.submit();
-                if (!o.b.empty()) {
-                    recordPassChain(g, cb, false, nullptr, 0, flushBytes, false);
+                if (hasB) {
+                    recordPassChain(g, cb, 32, false, nullptr, 0, flushBytes, false);
                     g.submit();
                 }
             }
-            if (o.b.empty()) {
-                auto v = timeLeg(g, ca, o.iters, flushBytes, spa);
+            if (!hasB) {
+                auto v = timeLeg(g, ca, 12, o.iters, flushBytes, spa);
                 sa = computeStats(v);
             } else {
                 std::vector<double> av, bv;
@@ -847,11 +868,11 @@ int main(int argc, char** argv) {
                     std::vector<double> x, y;
                     std::vector<std::vector<double>> px, py;
                     if ((p & 1) == 0) {
-                        x = timeLeg(g, ca, o.iters, flushBytes, px);
-                        y = timeLeg(g, cb, o.iters, flushBytes, py);
+                        x = timeLeg(g, ca, 12, o.iters, flushBytes, px);
+                        y = timeLeg(g, cb, 32, o.iters, flushBytes, py);
                     } else {
-                        y = timeLeg(g, cb, o.iters, flushBytes, py);
-                        x = timeLeg(g, ca, o.iters, flushBytes, px);
+                        y = timeLeg(g, cb, 32, o.iters, flushBytes, py);
+                        x = timeLeg(g, ca, 12, o.iters, flushBytes, px);
                     }
                     av.insert(av.end(), x.begin(), x.end());
                     bv.insert(bv.end(), y.begin(), y.end());

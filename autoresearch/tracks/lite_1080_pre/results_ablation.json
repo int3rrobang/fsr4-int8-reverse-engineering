@@ -1,0 +1,101 @@
+{
+  "full": {
+    "median_us": 11307.52,
+    "p05_us": 11283.52,
+    "p95_us": 11323.68,
+    "mean_us": 11311.584,
+    "std_us": 26.06221398,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_catmull": {
+    "median_us": 10258.08,
+    "p05_us": 10221.44,
+    "p95_us": 10300.32,
+    "mean_us": 10265.81333,
+    "std_us": 32.15666539,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_history_block": {
+    "median_us": 5187.36,
+    "p05_us": 5185.92,
+    "p95_us": 5191.84,
+    "mean_us": 5188.437333,
+    "std_us": 2.452730361,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_dilate": {
+    "median_us": 8099.68,
+    "p05_us": 8075.52,
+    "p95_us": 8168.96,
+    "mean_us": 8113.312,
+    "std_us": 36.14556408,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_input_fetch": {
+    "median_us": 10676.96,
+    "p05_us": 10657.12,
+    "p95_us": 10700.16,
+    "mean_us": 10680.29867,
+    "std_us": 16.26341738,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_stem": {
+    "median_us": 4052.64,
+    "p05_us": 4043.2,
+    "p95_us": 4084,
+    "mean_us": 4061.802667,
+    "std_us": 22.57073724,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_mulaw": {
+    "median_us": 11215.36,
+    "p05_us": 11193.92,
+    "p95_us": 11235.84,
+    "mean_us": 11215.424,
+    "std_us": 15.15775744,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_u3_store": {
+    "median_us": 11195.84,
+    "p05_us": 11173.76,
+    "p95_us": 11219.36,
+    "mean_us": 11200.17067,
+    "std_us": 27.63550747,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_u11_store": {
+    "median_us": 4231.2,
+    "p05_us": 4128.8,
+    "p95_us": 4292,
+    "mean_us": 4225.056,
+    "std_us": 50.10522219,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_recurrent_sample": {
+    "median_us": 11355.2,
+    "p05_us": 11164.48,
+    "p95_us": 11512.96,
+    "mean_us": 11343.456,
+    "std_us": 120.289284,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "no_ycbcr": {
+    "median_us": 10822.72,
+    "p05_us": 10792.8,
+    "p95_us": 11537.44,
+    "mean_us": 10973.52533,
+    "std_us": 298.9044893,
+    "iters": 15,
+    "pair_medians_us": []
+  }
+}

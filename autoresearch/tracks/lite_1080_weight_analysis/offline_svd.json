@@ -1,0 +1,92 @@
+[
+  {
+    "layer": "p1_ds",
+    "rank": 16,
+    "rank_frac": 0.5,
+    "fixtures": {
+      "real": 29.801870797279108,
+      "synth": 21.744967212251094
+    }
+  },
+  {
+    "layer": "p1_ds",
+    "rank": 20,
+    "rank_frac": 0.625,
+    "fixtures": {
+      "real": 33.4287908142563,
+      "synth": 25.00347513895804
+    }
+  },
+  {
+    "layer": "p1_ds",
+    "rank": 24,
+    "rank_frac": 0.75,
+    "fixtures": {
+      "real": 38.01422193856715,
+      "synth": 29.374678876681422
+    }
+  },
+  {
+    "layer": "p1_ds",
+    "rank": 28,
+    "rank_frac": 0.875,
+    "fixtures": {
+      "real": 41.55620367789086,
+      "synth": 35.31132579638645
+    }
+  },
+  {
+    "layer": "p1_ds",
+    "rank": 30,
+    "rank_frac": 0.9375,
+    "fixtures": {
+      "real": 42.6096464181419,
+      "synth": 38.827087727613915
+    }
+  },
+  {
+    "layer": "p3_ct2d",
+    "rank": 8,
+    "rank_frac": 0.5,
+    "fixtures": {
+      "real": 27.398579808743463,
+      "synth": 23.514527086961078
+    }
+  },
+  {
+    "layer": "p3_ct2d",
+    "rank": 10,
+    "rank_frac": 0.625,
+    "fixtures": {
+      "real": 31.00322629916359,
+      "synth": 26.47800383637132
+    }
+  },
+  {
+    "layer": "p3_ct2d",
+    "rank": 12,
+    "rank_frac": 0.75,
+    "fixtures": {
+      "real": 35.574196050420255,
+      "synth": 30.67691472114252
+    }
+  },
+  {
+    "layer": "p3_ct2d",
+    "rank": 14,
+    "rank_frac": 0.875,
+    "fixtures": {
+      "real": 46.77157918418362,
+      "synth": 41.51266062093473
+    }
+  },
+  {
+    "layer": "p3_ct2d",
+    "rank": 15,
+    "rank_frac": 0.9375,
+    "fixtures": {
+      "real": 53.110326384914345,
+      "synth": 47.70034727783091
+    }
+  }
+]

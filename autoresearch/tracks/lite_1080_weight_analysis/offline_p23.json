@@ -1,0 +1,434 @@
+[
+  {
+    "pass": "p3",
+    "H": 60,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 28.34703164158277,
+      "synth": 24.341325291581807
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 60,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 75.33469510415043,
+      "synth": 33.869256673676006
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 60,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 61.06510307672516,
+      "synth": 58.088893400084665
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 60,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 51.00670377580974,
+      "synth": 48.165189574137656
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 56,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 27.952623548292088,
+      "synth": 21.016207000702494
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 56,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 65.44284034192347,
+      "synth": 32.855812538432694
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 56,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 53.61910289818674,
+      "synth": 46.563760561852604
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 56,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 50.30520138464268,
+      "synth": 45.36584154407926
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 52,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 24.4677322517694,
+      "synth": 20.979756270474144
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 52,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 57.57717111263847,
+      "synth": 24.520920918748573
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 52,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 50.4503200662634,
+      "synth": 44.00529872456222
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 52,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 48.981287157807394,
+      "synth": 43.297656114238386
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 48,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 23.507506973747986,
+      "synth": 18.843004076675165
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 48,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 52.063808938209974,
+      "synth": 21.363733480271318
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 48,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 46.85511239440953,
+      "synth": 36.17976891280536
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 48,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 46.29716501540643,
+      "synth": 37.06212948690174
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 44,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 23.25344990468741,
+      "synth": 18.767961857142065
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 44,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 49.18762822492576,
+      "synth": 21.354151089535016
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 44,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 41.78130086993719,
+      "synth": 32.336287161571356
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 44,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 43.2814190654014,
+      "synth": 34.101731833708534
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 40,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 23.158022268433474,
+      "synth": 18.807073530310834
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 40,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 45.69004024458436,
+      "synth": 19.18919597458533
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 40,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 36.99178757318651,
+      "synth": 28.574438216443365
+    }
+  },
+  {
+    "pass": "p3",
+    "H": 40,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 39.99816929159763,
+      "synth": 31.871239992632038
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 60,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 22.102816013477145,
+      "synth": 19.254079218192523
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 60,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 999.0,
+      "synth": 43.340054555092884
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 60,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 79.68408277314322,
+      "synth": 55.36629490727655
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 60,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 45.63526410542872,
+      "synth": 45.55489196363781
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 56,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 19.983313635931598,
+      "synth": 18.317767785723223
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 56,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 78.97165174298829,
+      "synth": 31.43563652289788
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 56,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 47.2896075468783,
+      "synth": 44.45599140858731
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 56,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 44.753393150719205,
+      "synth": 42.7883485680703
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 52,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 20.276285726067318,
+      "synth": 18.23219720023658
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 52,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 62.957421813078945,
+      "synth": 26.997043679516185
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 52,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 41.07338122500288,
+      "synth": 35.91528390793458
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 52,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 41.93619939659909,
+      "synth": 37.87477145142485
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 48,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 19.912254423326022,
+      "synth": 17.17905517299474
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 48,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 46.217798878394554,
+      "synth": 24.1445131965526
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 48,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 37.25673892124291,
+      "synth": 29.700469541491913
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 48,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 39.792950586281925,
+      "synth": 32.26440878843407
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 44,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 17.938838174899058,
+      "synth": 15.694643925684542
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 44,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 39.604016821784846,
+      "synth": 23.495844255832484
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 44,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 33.578926998610655,
+      "synth": 28.193584338162307
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 44,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 37.804321234647254,
+      "synth": 31.337003051998707
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 40,
+    "strategy": "wdrop",
+    "fixtures": {
+      "real": 18.295759796541773,
+      "synth": 15.672812090268035
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 40,
+    "strategy": "adrop",
+    "fixtures": {
+      "real": 38.59856947874092,
+      "synth": 20.327597965207552
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 40,
+    "strategy": "rdrop",
+    "fixtures": {
+      "real": 32.309550813406396,
+      "synth": 25.855549950164733
+    }
+  },
+  {
+    "pass": "p2",
+    "H": 40,
+    "strategy": "rrefit",
+    "fixtures": {
+      "real": 35.725134837293965,
+      "synth": 28.976761410153905
+    }
+  }
+]

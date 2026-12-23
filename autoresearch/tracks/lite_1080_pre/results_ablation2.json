@@ -1,0 +1,38 @@
+{
+  "stem_no_t18": {
+    "median_us": 5786.72,
+    "p05_us": 5729.92,
+    "p95_us": 5978.24,
+    "mean_us": 5831.466667,
+    "std_us": 114.2005185,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "stem_fp32_dot": {
+    "median_us": 11090.08,
+    "p05_us": 10771.68,
+    "p95_us": 11303.36,
+    "mean_us": 11079.88267,
+    "std_us": 171.3374996,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "stem_half4_load": {
+    "median_us": 14418.24,
+    "p05_us": 14394.4,
+    "p95_us": 14432.32,
+    "mean_us": 14416.91733,
+    "std_us": 12.03946813,
+    "iters": 15,
+    "pair_medians_us": []
+  },
+  "stem_no_quad": {
+    "median_us": 8223.2,
+    "p05_us": 8096.64,
+    "p95_us": 8302.24,
+    "mean_us": 8220.853333,
+    "std_us": 76.5419145,
+    "iters": 15,
+    "pair_medians_us": []
+  }
+}

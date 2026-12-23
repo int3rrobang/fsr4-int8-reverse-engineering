@@ -117,7 +117,12 @@ def _lock_path(value: str | None) -> Path:
 def _materialize_chain(compiled_tpl: dict[str, Any], fixtures_dir: Path, fixture_name: str,
                        t18_name: str = "t18_lite_std.bin", cbv0_name: str = "cbv0_1080.bin") -> dict[str, Any]:
     out = json.loads(json.dumps(compiled_tpl))
-    out["t18_bin"] = str((fixtures_dir / t18_name).resolve())
+    t18_sel = out.get("t18_fixture") or t18_name
+    t18_path = Path(t18_sel)
+    if not t18_path.is_absolute():
+        cand_in_fix = fixtures_dir / t18_path
+        t18_path = cand_in_fix if cand_in_fix.is_file() else (PUBLIC_ROOT / t18_path)
+    out["t18_bin"] = str(t18_path.resolve())
     out["cbv0_bin"] = str((fixtures_dir / cbv0_name).resolve())
     out["u11_init_bin"] = str((fixtures_dir / fixture_name).resolve())
     return out

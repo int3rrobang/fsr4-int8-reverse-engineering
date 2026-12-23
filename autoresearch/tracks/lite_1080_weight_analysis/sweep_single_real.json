@@ -1,0 +1,182 @@
+[
+  {
+    "keep": [
+      32,
+      64,
+      64
+    ],
+    "fixture_bin": "t18_lite_std.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "PASS_CORRECTNESS_ONLY",
+        "psnr_db": null,
+        "mismatch_bytes": 0,
+        "max_abs_i8": 0,
+        "mae_i8": 0,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      24,
+      64,
+      64
+    ],
+    "fixture_bin": "t18_lite_std_p124_p264_p364.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 22.527538,
+        "mismatch_bytes": 8109861,
+        "max_abs_i8": 130,
+        "mae_i8": 14.48029731,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      20,
+      64,
+      64
+    ],
+    "fixture_bin": "t18_lite_std_p120_p264_p364.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 23.244083,
+        "mismatch_bytes": 8072803,
+        "max_abs_i8": 132,
+        "mae_i8": 13.00505163,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      16,
+      64,
+      64
+    ],
+    "fixture_bin": "t18_lite_std_p116_p264_p364.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 21.888438,
+        "mismatch_bytes": 8092854,
+        "max_abs_i8": 154,
+        "mae_i8": 15.02181777,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      32,
+      48,
+      64
+    ],
+    "fixture_bin": "t18_lite_std_p132_p248_p364.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 19.912254,
+        "mismatch_bytes": 8161474,
+        "max_abs_i8": 154,
+        "mae_i8": 20.39703725,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      32,
+      40,
+      64
+    ],
+    "fixture_bin": "t18_lite_std_p132_p240_p364.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 18.29576,
+        "mismatch_bytes": 8171878,
+        "max_abs_i8": 192,
+        "mae_i8": 24.2918175,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      32,
+      32,
+      64
+    ],
+    "fixture_bin": "t18_lite_std_p132_p232_p364.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 19.660351,
+        "mismatch_bytes": 8171499,
+        "max_abs_i8": 191,
+        "mae_i8": 20.75272605,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      32,
+      64,
+      48
+    ],
+    "fixture_bin": "t18_lite_std_p132_p264_p348.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 23.507507,
+        "mismatch_bytes": 8000546,
+        "max_abs_i8": 117,
+        "mae_i8": 12.49653855,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      32,
+      64,
+      40
+    ],
+    "fixture_bin": "t18_lite_std_p132_p264_p340.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 23.158022,
+        "mismatch_bytes": 8007994,
+        "max_abs_i8": 140,
+        "mae_i8": 12.70373837,
+        "error": null
+      }
+    }
+  },
+  {
+    "keep": [
+      32,
+      64,
+      32
+    ],
+    "fixture_bin": "t18_lite_std_p132_p264_p332.bin",
+    "fixtures": {
+      "real": {
+        "verdict": "REJECT_INCORRECT",
+        "psnr_db": 23.485759,
+        "mismatch_bytes": 8036980,
+        "max_abs_i8": 118,
+        "mae_i8": 12.61717437,
+        "error": null
+      }
+    }
+  }
+]
