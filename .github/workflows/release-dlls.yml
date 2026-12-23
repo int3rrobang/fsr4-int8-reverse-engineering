@@ -135,12 +135,12 @@ jobs:
             test -f "$dll" || { echo "ERROR: missing built DLL for $target"; exit 1; }
             dump="$(x86_64-w64-mingw32-objdump -p "$dll")"
             for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery; do
-              if ! echo "$dump" | grep -qE "[[:space:]]$sym\$"; then
+              if ! grep -qE "[[:space:]]$sym\$" <<< "$dump"; then
                 echo "ERROR: $target DLL is missing export $sym"
                 exit 1
               fi
             done
-            if echo "$dump" | grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)"; then
+            if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
               echo "ERROR: $target DLL depends on a MinGW runtime DLL"
               exit 1
             fi
