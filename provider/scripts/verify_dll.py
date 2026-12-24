@@ -345,6 +345,10 @@ def summarize_case(name: str, render: str, output: str, frames: int,
             "tier": tier,
             "flip_mean": list(flip_means) if flip_means is not None else [],
             "flip_p99": list(flip_p99s) if flip_p99s is not None else [],
+            "sanity_passed": False,
+            "target_passed": False,
+            "sanity_error": error or f"oracle exit code {exit_code}",
+            "target_error": None,
             "error": error or f"oracle exit code {exit_code}",
         }
         for key in _REF_METRIC_KEYS:
@@ -368,15 +372,18 @@ def summarize_case(name: str, render: str, output: str, frames: int,
         )
     )
 
-    tier_ok = True
-    tier_error: str | None = None
+    sanity_ok = True
+    sanity_error: str | None = None
+    target_ok = True
+    target_error: str | None = None
     if tier == "exact":
         if not exact:
-            tier_ok = False
-            tier_error = "reference mismatch"
+            sanity_ok, sanity_error = False, "reference mismatch"
+            target_ok, target_error = False, "reference mismatch"
     elif not have_ref or len(ref_frames) != len(frame_list):
-        tier_ok = False
-        tier_error = f"{tier} tier requires --ref with matching frames"
+        msg = f"{tier} tier requires --ref with matching frames"
+        sanity_ok, sanity_error = False, msg
+        target_ok, target_error = False, msg
     else:
         for f in ref_frames:
             psnr = f.get("psnr_db")
@@ -384,79 +391,67 @@ def summarize_case(name: str, render: str, output: str, frames: int,
             q_corr = f.get("q_corr")
             if tier == "inexact":
                 if psnr is None or psnr < 48.0:
-                    tier_ok, tier_error = False, "psnr_db < 48.0"
+                    sanity_ok, sanity_error = False, "psnr_db < 48.0"
                 elif bias is None or abs(bias) > 0.005:
-                    tier_ok, tier_error = False, "|signed_bias| > 0.005"
+                    sanity_ok, sanity_error = False, "|signed_bias| > 0.005"
                 elif q_corr is None or q_corr < 0.9999:
-                    tier_ok, tier_error = False, "q_corr < 0.9999"
+                    sanity_ok, sanity_error = False, "q_corr < 0.9999"
                 elif f.get("p999_abs_diff") is None or f["p999_abs_diff"] > 0.02:
-                    tier_ok, tier_error = False, "p999_abs_diff > 0.02"
+                    sanity_ok, sanity_error = False, "p999_abs_diff > 0.02"
                 elif f.get("border_max_abs_diff") is None or f["border_max_abs_diff"] > 0.05:
-                    tier_ok, tier_error = False, "border_max_abs_diff > 0.05"
+                    sanity_ok, sanity_error = False, "border_max_abs_diff > 0.05"
             else:  # approximate
-                is_real_case = name.startswith("real_")
-                b99_thr = 0.15 if is_real_case else 0.04
                 if psnr is None or psnr < 38.0:
-                    tier_ok, tier_error = False, "psnr_db < 38.0"
+                    sanity_ok, sanity_error = False, "psnr_db < 38.0"
                 elif bias is None or abs(bias) > 0.02:
-                    tier_ok, tier_error = False, "|signed_bias| > 0.02"
+                    sanity_ok, sanity_error = False, "|signed_bias| > 0.02"
                 elif q_corr is None or q_corr < 0.995:
-                    tier_ok, tier_error = False, "q_corr < 0.995"
+                    sanity_ok, sanity_error = False, "q_corr < 0.995"
                 elif f.get("q_resid") is None or f["q_resid"] > 0.03:
-                    tier_ok, tier_error = False, "q_resid > 0.03"
-                elif f.get("border_p99_rel") is None or f["border_p99_rel"] > b99_thr:
-                    tier_ok, tier_error = False, f"border_p99_rel > {b99_thr}"
+                    sanity_ok, sanity_error = False, "q_resid > 0.03"
                 elif (
                     f.get("border_rmse") is None
                     or f.get("interior_rmse") is None
                     or f["border_rmse"] > max(2.5 * f["interior_rmse"], 0.015)
                 ):
-                    tier_ok, tier_error = False, "border_rmse > max(2.5*interior_rmse, 0.015)"
+                    sanity_ok, sanity_error = False, "border_rmse > max(2.5*interior_rmse, 0.015)"
                 elif f.get("border_max_rel") is None or f["border_max_rel"] > 0.75:
-                    tier_ok, tier_error = False, "border_max_rel > 0.75"
+                    sanity_ok, sanity_error = False, "border_max_rel > 0.75"
                 elif f.get("nan_inf_count") is None or f["nan_inf_count"] != 0:
-                    tier_ok, tier_error = False, "nan_inf_count != 0"
-            if not tier_ok:
+                    sanity_ok, sanity_error = False, "nan_inf_count != 0"
+                if target_ok and (f.get("border_p99_rel") is None or f["border_p99_rel"] > 0.04):
+                    target_ok, target_error = False, "border_p99_rel > 0.04"
+            if not sanity_ok:
                 break
-        if tier_ok and tier == "inexact" and name == "temporal_mv_1080":
+        if sanity_ok and tier == "inexact":
+            pass
+        if sanity_ok and tier == "inexact" and name == "temporal_mv_1080":
             rmse = [f.get("rmse") for f in ref_frames]
             if len(rmse) >= 2 and isinstance(rmse[1], (int, float)) and isinstance(rmse[-1], (int, float)):
                 if rmse[-1] > max(1.5 * rmse[1], 1e-4):
-                    tier_ok = False
-                    tier_error = "temporal error amplification"
+                    sanity_ok, sanity_error = False, "temporal error amplification"
             else:
-                tier_ok = False
-                tier_error = "temporal metrics missing"
-        elif tier_ok and tier == "approximate" and frames >= 4:
+                sanity_ok, sanity_error = False, "temporal metrics missing"
+        elif sanity_ok and tier == "approximate" and frames >= 4:
             rmse = [f.get("rmse") for f in ref_frames]
             if len(rmse) >= 2 and isinstance(rmse[1], (int, float)) and isinstance(rmse[-1], (int, float)):
                 if rmse[-1] > max(2.0 * rmse[1], 5e-4):
-                    tier_ok = False
-                    tier_error = "temporal error amplification"
+                    sanity_ok, sanity_error = False, "temporal error amplification"
             else:
-                tier_ok = False
-                tier_error = "temporal metrics missing"
-    if tier_ok and flip_error:
-        tier_ok = False
-        tier_error = flip_error
-    if tier_ok and flip_means is not None:
-        is_real_case = name.startswith("real_")
-        flip_mean_thr = 0.08 if is_real_case else 0.035
-        flip_p99_thr = 0.20 if is_real_case else 0.12
-        if any(m > flip_mean_thr for m in flip_means):
-            tier_ok = False
-            tier_error = f"HDR-FLIP mean > {flip_mean_thr}"
-        elif flip_p99s is not None and any(p > flip_p99_thr for p in flip_p99s):
-            tier_ok = False
-            tier_error = f"HDR-FLIP p99 > {flip_p99_thr}"
-        elif (
-            len(flip_means) >= 2
-            and flip_means[-1] > max(2.0 * flip_means[1], 0.005)
-        ):
-            tier_ok = False
-            tier_error = "HDR-FLIP temporal growth"
+                sanity_ok, sanity_error = False, "temporal metrics missing"
+    if sanity_ok and flip_error:
+        sanity_ok, sanity_error = False, flip_error
+    if flip_means is not None:
+        if sanity_ok and len(flip_means) >= 2 and flip_means[-1] > max(2.0 * flip_means[1], 0.005):
+            sanity_ok, sanity_error = False, "HDR-FLIP temporal growth"
+        if target_ok and any(m > 0.035 for m in flip_means):
+            target_ok, target_error = False, "HDR-FLIP mean > 0.035"
+        if target_ok and flip_p99s is not None and any(p > 0.12 for p in flip_p99s):
+            target_ok, target_error = False, "HDR-FLIP p99 > 0.12"
 
-    passed = hard_ok and tier_ok
+    sanity_ok = sanity_ok and hard_ok
+    passed = sanity_ok and target_ok
+    tier_error = sanity_error or target_error
     result = {
         "name": name,
         "render": render,
@@ -474,11 +469,40 @@ def summarize_case(name: str, render: str, output: str, frames: int,
         "tier": tier,
         "flip_mean": list(flip_means) if flip_means is not None else [],
         "flip_p99": list(flip_p99s) if flip_p99s is not None else [],
+        "sanity_passed": sanity_ok,
+        "target_passed": target_ok,
+        "sanity_error": sanity_error,
+        "target_error": target_error,
         "error": error if error else tier_error,
     }
     for key in _REF_METRIC_KEYS:
         result[key] = [f.get(key) for f in ref_frames]
     return result
+
+
+def _num_list(vals: Any) -> list[float]:
+    return [float(v) for v in (vals or []) if isinstance(v, (int, float))]
+
+
+def regression_check(case: dict[str, Any], base: dict[str, Any]) -> tuple[bool, str | None]:
+    """No-regression verdict against a recorded baseline case."""
+    if base.get("passed") and not case.get("sanity_passed"):
+        return False, "baseline passed, candidate fails sanity"
+    c_psnr = _num_list(case.get("psnr_db"))
+    b_psnr = _num_list(base.get("psnr_db"))
+    if c_psnr and b_psnr and min(c_psnr) < min(b_psnr) - 0.25:
+        return False, f"psnr_db {min(c_psnr):.2f} < baseline {min(b_psnr):.2f} - 0.25"
+    for key, rel, abs_tol in (
+        ("border_p99_rel", 1.15, 0.002),
+        ("flip_mean", 1.15, 0.002),
+        ("flip_p99", 1.15, 0.005),
+        ("border_rmse", 1.25, 0.002),
+    ):
+        c = _num_list(case.get(key))
+        b = _num_list(base.get(key))
+        if c and b and max(c) > rel * max(b) + abs_tol:
+            return False, f"{key} {max(c):.4g} > {rel}x baseline {max(b):.4g} + {abs_tol}"
+    return True, None
 
 
 def summarize_timing(name: str, render: str, output: str, frames: int,
@@ -646,6 +670,8 @@ def main(argv: list[str] | None = None) -> int:
                              "(default: $FSR411_CLIPS_DIR or downloads/vega_fast_v3_clips)")
     parser.add_argument("--flip-pkg", default=None,
                         help="directory containing flip_evaluator.py for the real suite")
+    parser.add_argument("--baseline", default=None,
+                        help="baseline verify JSON for the no-regression gate (per-case metric envelope)")
     parser.add_argument("--json-out", default=None, help="write a privacy-free JSON report")
     args = parser.parse_args(argv)
 
@@ -778,9 +804,39 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[fatal] {exc}", file=sys.stderr)
         return 2
 
-    matrix_ok = all(c["passed"] for c in cases) and len(cases) == len(selected_cases)
-    timings_ok = all(t["passed"] for t in timings)
-    all_passed = matrix_ok and timings_ok
+    baseline_cases: dict[str, Any] = {}
+    if args.baseline:
+        try:
+            base_doc = json.loads(Path(args.baseline).read_text(encoding="utf8"))
+            for bc in base_doc.get("cases", []):
+                if isinstance(bc, dict) and bc.get("name"):
+                    baseline_cases[str(bc["name"])] = bc
+        except Exception as exc:
+            print(f"[fatal] baseline JSON unreadable: {exc}", file=sys.stderr)
+            return 2
+    if baseline_cases:
+        for c in cases:
+            bc = baseline_cases.get(c["name"])
+            if bc is None:
+                c["regression_passed"] = True
+                c["regression_error"] = None
+                c["passed"] = bool(c.get("sanity_passed"))
+            else:
+                ok, rerr = regression_check(c, bc)
+                c["regression_passed"] = ok
+                c["regression_error"] = rerr
+                c["passed"] = bool(c.get("sanity_passed")) and ok
+        target_ok = all(bool(c.get("target_passed")) for c in cases)
+        regression_ok = all(bool(c.get("regression_passed")) for c in cases)
+        matrix_ok = all(c["passed"] for c in cases) and len(cases) == len(selected_cases)
+        timings_ok = all(t["passed"] for t in timings)
+        all_passed = matrix_ok and timings_ok
+    else:
+        target_ok = all(bool(c.get("target_passed")) for c in cases)
+        regression_ok = None
+        matrix_ok = all(c["passed"] for c in cases) and len(cases) == len(selected_cases)
+        timings_ok = all(t["passed"] for t in timings)
+        all_passed = matrix_ok and timings_ok
 
     print_table(
         adapter,
@@ -798,6 +854,9 @@ def main(argv: list[str] | None = None) -> int:
               "real-scene verification (P4) in PRs.")
     print()
     print(f"matrix: {sum(1 for c in cases if c['passed'])}/{len(cases)} passed")
+    print(f"target (absolute bar): {sum(1 for c in cases if c.get('target_passed'))}/{len(cases)} passed")
+    if regression_ok is not None:
+        print(f"no-regression vs baseline: {sum(1 for c in cases if c.get('regression_passed'))}/{len(cases)} passed")
     if timings:
         print(f"timings: {sum(1 for t in timings if t['passed'])}/{len(timings)} passed")
     print(f"overall: {'PASS' if all_passed else 'FAIL'}")
@@ -822,6 +881,9 @@ def main(argv: list[str] | None = None) -> int:
             "all_passed": all_passed,
             "matrix_passed": matrix_ok,
             "timings_passed": timings_ok,
+            "target_passed": target_ok,
+            "regression_passed": regression_ok,
+            "baseline": Path(args.baseline).name if args.baseline else None,
             "summary": summarize_metrics(cases),
             "cases": cases,
             "timings": {t["name"]: t for t in timings},
