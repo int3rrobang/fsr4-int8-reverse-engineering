@@ -136,6 +136,10 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$TC" \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/chain-bench" --parallel
+          cmake -S autoresearch/vk_shader_stats -B "$RUNNER_TEMP/vk-shader-stats" \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/vk-shader-stats" --parallel
 
       - name: Verify static runtime on host executables
         run: |
@@ -143,7 +147,8 @@ jobs:
           for exe in \
             "$RUNNER_TEMP/host-tools/ffx_oracle.exe" \
             "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" \
-            "$RUNNER_TEMP/chain-bench/chain_bench.exe"; do
+            "$RUNNER_TEMP/chain-bench/chain_bench.exe" \
+            "$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe"; do
             test -f "$exe" || { echo "ERROR: missing built tool $exe"; exit 1; }
             dump="$(x86_64-w64-mingw32-objdump -p "$exe")"
             if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
@@ -159,6 +164,7 @@ jobs:
           path: |
             ${{ runner.temp }}/host-tools/ffx_oracle.exe
             ${{ runner.temp }}/host-tools/ffx411_smoke.exe
+            ${{ runner.temp }}/vk-shader-stats/vk_shader_stats.exe
           retention-days: 1
 
   build-lite-target:

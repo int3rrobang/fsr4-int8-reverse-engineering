@@ -127,6 +127,10 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$TC" \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/chain-bench" --parallel
+          cmake -S autoresearch/vk_shader_stats -B "$RUNNER_TEMP/vk-shader-stats" \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/vk-shader-stats" --parallel
 
       - name: Cross-compile 4.1.2 Lite targets
         run: |
@@ -164,6 +168,13 @@ jobs:
               exit 1
             fi
           done
+          vk_exe="$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe"
+          test -f "$vk_exe" || { echo "ERROR: missing vk_shader_stats.exe"; exit 1; }
+          dump="$(x86_64-w64-mingw32-objdump -p "$vk_exe")"
+          if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
+            echo "ERROR: vk_shader_stats.exe depends on a MinGW runtime DLL"
+            exit 1
+          fi
 
       - name: Package DLL archives + tools + checksums
         run: |
@@ -227,6 +238,7 @@ jobs:
           cp "$RUNNER_TEMP/host-tools/ffx_oracle.exe" "$tools/"
           cp "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" "$tools/"
           cp "$RUNNER_TEMP/chain-bench/chain_bench.exe" "$tools/"
+          cp "$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe" "$tools/"
           cp provider/scripts/verify_dll.py "$tools/"
           cp provider/scripts/validate_report.py "$tools/"
           (cd "$tools" && zip -q "$DIST/fsr4-tools-win64.zip" *)

@@ -9,57 +9,57 @@ Use this skill when optimizing FSR 4 HLSL kernels or pass graphs for a target GP
 
 Read the target's own `provider/shaders/targets/<arch>/README.md` (if one already exists) for GPU-specific microarchitecture notes and compiler quirks before writing candidates.
 
-## 0. Phase 0: Silent Preflight & 3-Level Setup Prompt
+## 0. Setup & Profiling Ladder (Local Agent Protocol)
 
-Before editing any shader or asking the user to install anything, run silent environment discovery:
+### 0. Silent Preflight (Always Run First)
 
-```powershell
-python autoresearch/bootstrap.py --probe-only
-```
+Run `python autoresearch/bootstrap.py --probe-only` before prompting the user or editing shaders. Detect GPU vendor/name, OS, clock-lock readiness, and installed tools (`dxc`, `chain_bench`, `vk_shader_stats`, `ffx_oracle`, `rga`, `pixtool`, `ngfx`, `RadeonDeveloperServiceCLI`, `gpa-frame-analyzer`, `nvidia-smi`, `rocm-smi`).
 
-This reports the detected GPU(s), OS, Windows Developer Mode status (`--stable-power`), and whether `dxc`, `chain_bench.exe`, `ffx_oracle.exe`, AMD `rga`, `pixtool`, `ngfx`, `nvidia-smi`, `rocm-smi`, and a C++ compiler are present.
+### 1. Ask Once (Tailored to the Detected GPU Only)
 
-### Prompt the User Once (Tailored to Detected GPU)
+**If Level 2 is NOT ready**, show only the lines matching the user's GPU:
+> Detected **[GPU Name]** on **[OS]**. Pick a setup level for FSR 4.1.2 Lite optimization:
+> 1. **Start now (Level 1 — zero UAC, ~50 MB):** Auto-download `chain_bench.exe`, `dxc`, `vk_shader_stats.exe`, and synthetic fixtures into `.tools/` / `.fixtures/`. Gives per-pass D3D12 timings, `--flush-mb` cache probes, DXIL inspection, and live-driver register/spill/subgroup stats on all vendors.
+> 2. **Recommended 80/20 (Level 2 — saves tokens):** Same zero-VS bootstrap, plus:
+>    - **NVIDIA (Win):** Conservative `nvidia-smi -lgc <MHz>,<MHz>` clock lock (**0 MB, ~5 sec**, well below max boost to avoid throttling).
+>    - **Intel (Win):** Windows Developer Mode for `--stable-power` (**0 MB, ~10 sec** via `start ms-settings:developers` or admin `reg add`).
+>    - **AMD (Win):** Windows Developer Mode (**0 MB**) + portable **AMD RGA** zip (**~250 MB**, zero admin, 1-sec exact `amdxc64.dll` DX12 ISA/spill stats).
+>    - **Linux / Steam Deck:** Conservative clock lock (`profile_standard` / `nvidia-smi -lgc`) + free Mesa shader ISA dumps (**0 MB**).
+> 3. **Full hardware counters & wave traces (Level 3 — capture-based):** Also set up **[NVIDIA: PIX (`winget install -e --id Microsoft.PIX` + NVIDIA Control Panel counter toggle) or Nsight Graphics (`ngfx`) / AMD: RGP or PIX / Intel: PIX or Intel GPA]** (plus optional VS Build Tools / MinGW for local DLL builds).
 
-- **If Level 2 is NOT ready:** Show one concise 3-level prompt containing only tools that match the user's detected GPU:
-  > Detected **[GPU Name]** on **[OS]**. Ready to optimize FSR 4.1.2 Lite — pick a setup level:
-  > 1. **Start now (Level 1 — zero UAC):** Auto-download prebuilt `chain_bench.exe` + `dxc.exe` + fixtures (~50 MB) into `.tools/` and start immediately using per-pass timings, `--flush-mb` cache-flush probes, and DXIL inspection.
-  > 2. **Recommended 80/20 (Level 2 — saves tokens):** Same zero-VS bootstrap, plus:
-  >    - **NVIDIA (Win):** Conservative `nvidia-smi -lgc` clock lock (**0 MB, ~5 sec**).
-  >    - **Intel (Win):** Windows Developer Mode for `--stable-power` (**0 MB, ~10 sec**).
-  >    - **AMD (Win):** Windows Developer Mode (**0 MB**) + portable **AMD RGA** zip (**~250 MB**, zero admin, 1-sec VGPR/spill/ISA stats).
-  >    - **Linux / Steam Deck:** Clock lock + free Mesa shader ISA dumps (**0 MB**).
-  > 3. **Full hardware counters & wave traces (Level 3):** Also set up **[AMD: RGP or PIX / NVIDIA: PIX (`winget install -e --id Microsoft.PIX` + NVIDIA Control Panel counter toggle) or Nsight Graphics / Intel: PIX or Intel GPA]** (plus optional VS Build Tools / MinGW for local DLL builds).
-- **If Level 2 IS already ready (and Level 3 is not):** Still offer a 1-line step-up check for power users instead of silently skipping:
-  > Detected **[GPU Name]** — Level 2 (**[clock lock + RGA/Mesa]**) is already ready. Start optimizing now, or step up to Level 3 (**[PIX / RGP / Nsight Graphics / Intel GPA]**) for hardware counters & wave traces?
+**If Level 2 IS already ready (and Level 3 is not)**, ask a 1-line step-up check:
+> Detected **[GPU Name]** — Level 2 is ready. Start optimizing now, or step up to Level 3 (**[PIX / RGP / Nsight Graphics / Intel GPA]**) for hardware counters and wave/warp traces?
 
-**UX Guardrails:**
-- **Never stall on missing optional tools.** If the user picks Level 1 (or declines an install), proceed immediately with what is available and note any measurement caveats (e.g., unlocked boost clocks → use `--pairs 7`).
-- **Auto-bootstrap without Visual Studio.** Run `python autoresearch/bootstrap.py --install` (add `--with-rga` on AMD Windows if the user approved Level 2). It fetches prebuilt `chain_bench.exe`, `ffx_oracle.exe`, portable `dxc`, and the MIT `FidelityFX-SDK v2.4.0` `signedbin` DLL for `prepare_fixtures.py` into untracked `.tools/` and `.fixtures/`. Both `eval.py` and `dxc_cache.py` auto-discover `.tools/`.
-- **Smart mid-run escalation (ask at most once):** If the user picked Level 1 and you hit **3 consecutive `REJECT_NOISE`** results (boost jitter) or a slow pass with no obvious DXIL cause, pause *once* with concrete evidence and offer to upgrade to Level 2.
+**Bootstrap without Visual Studio:** `python autoresearch/bootstrap.py --install` (add `--with-rga` on AMD Windows when Level 2 was approved) downloads prebuilt `chain_bench.exe`, `ffx_oracle.exe`, `vk_shader_stats.exe`, portable `dxc`, and the MIT `FidelityFX-SDK v2.4.0` `signedbin` DLL for `prepare_fixtures.py` into untracked `.tools/` and `.fixtures/`. `eval.py`, `dxc_cache.py`, and `profile_hlsl.py` auto-discover `.tools/`.
 
-## 1. Mindset & 3-Tier CLI Profiling Ladder
+### 2. CLI Profiling Tiers (Use Highest Available; Avoid GUIs)
 
 Profile thoroughly before editing! Print a short **Baseline Profile Summary** (GPU, clock-lock state, per-pass ms, % of frame, warm vs. cold `--flush-mb` delta, top 2 bottleneck passes) so hypotheses are grounded in real measurements rather than guesses.
 
-Use the highest available **CLI-only** profiling tier (avoid driving GUI profilers):
+- **Tier 0 (Level 1 — All Vendors, Zero Extra Installs):**
+  1. **Per-pass D3D12 timings + barrier-gap check:** Run `eval.py` / `chain_bench`, `pre_bench`, and `post_bench` to see where every millisecond goes across all 10 passes (`PRE`, `pass1..3`, epilogues, `POST`). Compare `total_chain_us - sum(pass_us)` to spot inter-pass barrier/drain overhead.
+  2. **Warm vs. cold-cache probe:** Run the baseline at `--flush-mb 0` vs. `--flush-mb 64` (or `128` on large-L2/Infinity-Cache GPUs) to separate L2/VRAM bandwidth pressure from ALU/latency/spill limits.
+  3. **DXIL inspection (`dxc -dumpbin`):** Inspect compiled DXIL for structural red flags before and after edits (`alloca` indexable temp arrays, `dot4add_i8packed` counts, `GroupMemoryBarrierWithGroupSync` counts, transcendentals duplicated inside unrolled loops).
+  4. **Live-driver proxy stats (`vk_shader_stats` via `dxc -spirv` + `VK_KHR_pipeline_executable_properties`):** Register count, local-memory spills, shared memory, subgroup size, IR/ISA:
+     ```powershell
+     python autoresearch/vk_shader_stats/profile_hlsl.py <shader.hlsl> -E <entry> -T cs_6_6 -D LITE_K=1 [--enable-16bit-types] [--dump-ir <dir>]
+     ```
+     See [`autoresearch/vk_shader_stats/README.md`](../../../autoresearch/vk_shader_stats/README.md) for sanity notes: stats match the driver's own ISA metadata and LDS/spills match RGA, while VGPR/ISA counts differ from RGA DX12 because the live Vulkan driver compiles SPIR-V rather than DXIL.
+  5. **Targeted micro-ablations:** When hardware counters aren't installed, isolate memory loads vs. math vs. transcendental ops vs. barrier cost with quick diagnostic edits.
+- **Tier 1 (Level 2 — Clock Lock + Exact Static ISA):**
+  - Lock a **conservative sustained clock** (~60–75% of max boost, or `--stable-power`, or Linux `profile_standard`; never peak boost). Confirm flat clocks before trusting small deltas.
+  - **AMD (Win):** `rga -s dx12 -c <gfx_target> --cs <file.hlsl> --cs-entry <entry> --cs-model cs_6_6 --isa out.isa --analysis out.csv` (or `.tools/rga/rga.exe`) for exact `amdxc64.dll` VGPR/SGPR/scratch/occupancy/ISA in ~1 sec per edit.
+  - **Linux / Steam Deck (Proton / Wine + VKD3D):** Dump real compiled hardware ISA and spill stats via `VKD3D_SHADER_DUMP_PATH` + `RADV_DEBUG=shaders` (AMD) or `INTEL_DEBUG=cs` (Intel) — zero extra installs.
+- **Tier 2 (Level 3 — Capture-Based Hardware Counters & Stall Traces):**
+  - **All Win — PIX CLI (`pixtool.exe`):** Install via `winget install -e --id Microsoft.PIX`, then `pixtool launch chain_bench.exe ... take-capture --frames=1 save-capture out.wpix` to export timing/counter data via PIX's vendor counter plugins (L1/L2 hit rates, VALU utilization, occupancy). *(On NVIDIA, enable **NVIDIA Control Panel → Developer → Manage GPU Performance Counters → Allow access to all users** once so hardware counters aren't empty.)*
+  - **NVIDIA — Nsight Graphics (`ngfx` / Range Profiler) & Nsight Systems (`nsys`):** Reports Speed-of-Light (**SOL%**: SM vs. L1/TEX vs. L2 vs. DRAM) and warp stall histograms (`Long Scoreboard`, `Barrier`, `Math Pipe Throttle`). *(Do **not** use Nsight Compute `ncu` — it is CUDA-only and cannot profile D3D12 HLSL.)*
+  - **AMD — Radeon GPU Profiler (`RadeonDeveloperServiceCLI` / RGP):** SQTT wavefront occupancy timelines and instruction-level stall / barrier drain bubbles between passes.
+  - **Intel — Intel GPA (`gpa-frame-analyzer`) & `iga64`:** EU Active/Stall/Idle %, SLM (LDS) throughput, SIMD16 vs. SIMD32 width.
+  - **Clock/thermal sanity check:** Confirm clocks aren't drooping across long sweeps (`nvidia-smi dmon`, `rocm-smi`/`lact`, or `stable_power_enabled: true` in `chain_bench` JSON).
 
-### Tier 0 — Zero Extra Installs (Always Run First)
-1. **Full per-pass timing + barrier-gap check:** Run `chain_bench` (via `eval.py`), `pre_bench`, and `post_bench` to see where every millisecond goes across all 10 passes (`PRE`, `pass1..3`, epilogues, `POST`). Compare `total_chain_us` against `sum(pass_us)` to spot inter-pass barrier/drain overhead.
-2. **Warm vs. cold-cache bottleneck probe (`--flush-mb`):** Run the baseline at `--flush-mb 0` vs. `--flush-mb 64` (or `128` on large-L2/Infinity-Cache GPUs) to separate L2/VRAM bandwidth pressure from ALU/latency/spill limits.
-3. **DXIL inspection (`dxc -dumpbin`):** Inspect compiled DXIL for structural red flags before and after edits (`alloca` indexable temp arrays, `dot4add_i8packed` counts, `GroupMemoryBarrierWithGroupSync` counts, transcendentals duplicated inside unrolled loops).
-4. **Targeted micro-ablations:** When hardware counters aren't installed, isolate memory loads vs. math vs. transcendental ops vs. barrier cost with quick diagnostic edits.
-
-### Tier 1 — Portable CLI Static ISA (Level 2 — Highest ROI)
-- **AMD (Windows / Linux):** Run `rga -s dx12 -c <gfx_target> --cs <file.hlsl> --cs-entry <entry> --cs-model cs_6_6 --isa out.isa --analysis out.csv` (or `.tools/rga/rga.exe` if bootstrapped). Read exact **VGPRs, SGPRs, scratch spill bytes, LDS bytes, Wave32/Wave64 occupancy, and ISA** in ~1 second per edit—reject spilling candidates before touching the GPU.
-- **Linux / Steam Deck (Proton / Wine + VKD3D):** Dump real compiled hardware ISA and spill stats via `VKD3D_SHADER_DUMP_PATH` + `RADV_DEBUG=shaders` (AMD) or `INTEL_DEBUG=cs` (Intel) — zero extra installs.
-
-### Tier 2 — Hardware Performance Counters (Level 3 When Installed)
-- **Windows (all vendors) — PIX CLI (`pixtool.exe`):** Install via `winget install -e --id Microsoft.PIX`, then `pixtool launch chain_bench.exe ... take-capture --frames=1 save-capture out.wpix` to export timing/counter data via PIX's vendor counter plugins (L1/L2 hit rates, VALU utilization, occupancy). *(On NVIDIA, enable **NVIDIA Control Panel → Developer → Manage GPU Performance Counters → Allow access to all users** once so hardware counters aren't empty.)*
-- **NVIDIA — Nsight Graphics (`ngfx` / Range Profiler) & Nsight Systems (`nsys`):** Reports Speed-of-Light (**SOL%**: SM vs. L1/TEX vs. L2 vs. DRAM) and warp stall histograms (`Long Scoreboard`, `Barrier`, `Math Pipe Throttle`). *(Do **not** use Nsight Compute `ncu` — it is CUDA-only and cannot profile D3D12 HLSL.)*
-- **AMD — Radeon GPU Profiler (`RadeonDeveloperServiceCLI` / RGP):** SQTT wavefront occupancy timelines and instruction-level stall / barrier drain bubbles between passes.
-- **Intel — Intel GPA (`gpa-frame-analyzer`) & `iga64`:** EU Active/Stall/Idle %, SLM (LDS) throughput, SIMD16 vs. SIMD32 width.
-- **Clock/thermal sanity check:** Confirm clocks aren't drooping across long sweeps (`nvidia-smi dmon`, `rocm-smi`/`lact`, or `stable_power_enabled: true` in `chain_bench` JSON).
+### 3. Guardrails
+- **Never stall on missing optional tools** — degrade cleanly (e.g., unlocked clocks → `--pairs 7` interleaved A/B) and start optimizing.
+- **Escalate at most once mid-run** — if Level 1 hits 3 consecutive `REJECT_NOISE` runs or an unexplained stall, pause once with concrete evidence and offer to step up.
 
 ### Diagnostic Signal → Bottleneck Class
 
@@ -69,7 +69,7 @@ Use these signals to classify *what* is limiting a pass, then reason from the ta
 |---|---|
 | Slows down sharply with `--flush-mb 64+` | L2 / VRAM bandwidth or cache capacity |
 | `total_chain_us >> sum(pass_us)` | Inter-pass barrier drain or small-dispatch overhead |
-| Flat under `--flush-mb`, DXIL `alloca` or RGA scratch > 0 | Register pressure / VGPR spilling |
+| Flat under `--flush-mb`, DXIL `alloca` or RGA / `vk_shader_stats` scratch > 0 | Register pressure / VGPR spilling |
 | Flat under `--flush-mb`, zero spills, high VALU / SM% | Compute / ALU or instruction throughput |
 | Flat under `--flush-mb`, low VALU & low bandwidth | Occupancy, wave-size mismatch, or memory/barrier latency |
 
@@ -81,7 +81,7 @@ You are not restricted to local syntax tweaks inside single passes. The harness 
 - **Switch numeric domains when exact (or within the declared tier):** e.g., INT8 dot products in Lite stay strictly `< 2^24`, so FP32 FMA reproduces integer `dot4` bit-for-bit on GPUs without fast DP4A.
 - **Redesign workgroup geometry, wave width, and LDS/register allocation** freely — `eval.py --all-fixtures` fails closed automatically on any single-byte mismatch.
 
-## 2. One-Time Setup (Zero Game Captures Needed)
+## 1. One-Time Setup (Zero Game Captures Needed)
 
 **Fast path (casual machines — no Visual Studio or CMake required):**
 
@@ -89,7 +89,7 @@ You are not restricted to local syntax tweaks inside single passes. The harness 
 python autoresearch/bootstrap.py --install          # add --with-rga on AMD Windows
 ```
 
-This downloads prebuilt `chain_bench.exe`, `ffx_oracle.exe`, portable `dxc`, and the MIT `FidelityFX-SDK v2.4.0` `signedbin` DLL into `.tools/`, and generates local disposable fixtures in `.fixtures/` (`t18_lite_std.bin`, `cbv0_1080.bin`, `u11_synth_structured.bin`, `u11_synth_seed42.bin`, `u11_synth_zero.bin`).
+This downloads prebuilt `chain_bench.exe`, `ffx_oracle.exe`, `vk_shader_stats.exe`, portable `dxc`, and the MIT `FidelityFX-SDK v2.4.0` `signedbin` DLL into `.tools/`, and generates local disposable fixtures in `.fixtures/` (`t18_lite_std.bin`, `cbv0_1080.bin`, `u11_synth_structured.bin`, `u11_synth_seed42.bin`, `u11_synth_zero.bin`).
 
 **Manual / local build path (if building `chain_bench.exe` from source):**
 
@@ -99,7 +99,7 @@ cmake --build autoresearch/chain_bench/build --config Release
 python autoresearch/prepare_fixtures.py --dll <official_lite.dll> --out-dir <outside_repo_dir> [--expand-fp32] [--pre-u11 <real_dump>]
 ```
 
-## 3. Clock Control & Statistical Gating
+## 2. Clock Control & Statistical Gating
 
 Always check `stable_power_enabled` in `chain_bench` JSON output (or verify locked clocks via `nvidia-smi` / `rocm-smi`) and record how clocks were controlled before treating small deltas as signal.
 
@@ -119,7 +119,7 @@ Always check `stable_power_enabled` in `chain_bench` JSON output (or verify lock
 - **Acceptance bar:** Interleaved A/B (`--pairs 5`, `--warmup 30`, `--iters 100`), requiring `speedup_pct >= 1.0` AND `paired_t_stat <= -2.5` for `EXACT`/`INEXACT`, and `speedup_pct >= 5.0` AND `paired_t_stat <= -2.5` for `APPROXIMATE`. Never compare unlocked boost runs against locked-clock runs.
 - **Cold-cache confirmation:** Before promoting a memory/fusion win, confirm it holds under `--flush-mb 64` (or `128`) as well as `--flush-mb 0`.
 
-## 4. Running Experiments (`eval.py` & `omp /autoresearch`)
+## 3. Running Experiments (`eval.py` & `omp /autoresearch`)
 
 Create an isolated track directory `autoresearch/tracks/<arch>_<scope>/` containing a `chain.template.json` and candidate HLSL files.
 
@@ -146,7 +146,7 @@ python autoresearch/eval.py `
 
 Multiple parallel agents or worktrees may run independent loops concurrently across different passes (`PRE`, `pass1..3`, `POST`) — `eval.py` serializes GPU execution automatically on `.gpu.lock`.
 
-## 5. Three-Tier Accuracy Policy (`exact` / `inexact` / `approximate`)
+## 4. Three-Tier Accuracy Policy (`exact` / `inexact` / `approximate`)
 
 `eval.py --track` and `verify_dll.py --tier` share one three-tier accuracy system:
 
@@ -170,7 +170,7 @@ python autoresearch/tests/mutation_test.py --mode all `
 
 It prints a `Mutant | EXACT | INEXACT | APPROXIMATE | Status` table and exits `0` iff every expectation passes. Run it after changing any gate threshold or verification logic.
 
-## 6. Promoting a Verified Winner to a Target
+## 5. Promoting a Verified Winner to a Target
 
 1. Decide scope:
    - **Hardware-agnostic DP4A + standard `t18` wins** that benefit all GPUs → update `provider/shaders/reimpl412_lite/` directly.

@@ -14,7 +14,7 @@ FSR 4.1.2 Lite (and Full 4.1.1/4.1.2) on any DirectX 12 SM 6.6 GPU.
 
 ```powershell
 python autoresearch/bootstrap.py --probe-only      # detect GPU, Developer Mode & profilers
-python autoresearch/bootstrap.py --install         # fetch prebuilt chain_bench, dxc & synthetic fixtures (add --with-rga on AMD Windows)
+python autoresearch/bootstrap.py --install         # fetch prebuilt chain_bench, vk_shader_stats, dxc & synthetic fixtures (add --with-rga on AMD Windows)
 ```
 
 Then jump straight to Step 3 with `--fixtures-dir .fixtures`.
@@ -40,6 +40,17 @@ Then jump straight to Step 3 with `--fixtures-dir .fixtures`.
    *(Enable Windows Developer Mode for `--stable-power`, or use `nvidia-smi -lgc <MHz>` on NVIDIA. Pass `--adapter <substring>` on multi-GPU systems.)*
 4. **Promote winners** into `provider/shaders/targets/<arch>/` (see [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](../.agents/skills/fsr4-autoresearch/SKILL.md)) and verify end-to-end with `provider/scripts/verify_dll.py`.
 
+### Live-driver proxy stats (`vk_shader_stats`)
+
+Before touching the GPU, get live-driver register/spill/shared-memory/subgroup stats from the Vulkan driver's `VK_KHR_pipeline_executable_properties` (all vendors, no SDK):
+
+```powershell
+python autoresearch/vk_shader_stats/profile_hlsl.py provider/shaders/reimpl412_lite/lite_pass1.hlsl `
+  -E fsr4_model_v07_fp8_no_scale_pass1 -T cs_6_6 -D LITE_K=1 [--enable-16bit-types] [--dump-ir out_dir]
+```
+
+See [`vk_shader_stats/README.md`](vk_shader_stats/README.md) for build steps, sanity notes vs RGA, and SPIR-V limitations.
+
 ## `omp /autoresearch` Hooks
 
 `eval.py --omp-metrics` prints `METRIC <name>=<value>` lines compatible with `oh-my-pi`'s `/autoresearch` loop. Starter templates live in [`measure.sh`](measure.sh) and [`checks.sh`](checks.sh).
@@ -49,6 +60,8 @@ Then jump straight to Step 3 with `--fixtures-dir .fixtures`.
 - `chain_bench/` — Hot-reload D3D12 pass-graph runner & interleaved A/B timestamp harness (`chain_bench.exe`)
 - `eval.py` — Parallel cached DXC compiler, GPU lock arbiter, A/B evaluator, and ledger recorder
 - `prepare_fixtures.py` — Carves `t18` and generates structured/random/zero synthetic fixtures (plus optional `--expand-fp32` / `--pre-u11`)
+- `bootstrap.py` — Zero-toolchain preflight + installer (`.tools/`, `.fixtures/`, optional portable RGA)
+- `vk_shader_stats/` — Self-contained Vulkan `VK_KHR_pipeline_executable_properties` stats dumper (`profile_hlsl.py` HLSL → SPIR-V → JSON stats/ISA)
 - `measure.sh`, `checks.sh` — Starter hooks for `omp /autoresearch`
 - `tracks/` — Candidate shader/graph tracks (`lite_1080_pre/pre_bench`, `lite_1080_post/post_bench`, `lite_1080_exact_w2`, `lite_1080_winograd`, `lite_1080_weight_analysis`, etc.)
 - `results/` — Append-only `results.jsonl` experiment ledger
