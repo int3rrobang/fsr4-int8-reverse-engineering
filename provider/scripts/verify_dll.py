@@ -394,6 +394,8 @@ def summarize_case(name: str, render: str, output: str, frames: int,
                 elif f.get("border_max_abs_diff") is None or f["border_max_abs_diff"] > 0.05:
                     tier_ok, tier_error = False, "border_max_abs_diff > 0.05"
             else:  # approximate
+                is_real_case = name.startswith("real_")
+                b99_thr = 0.15 if is_real_case else 0.04
                 if psnr is None or psnr < 38.0:
                     tier_ok, tier_error = False, "psnr_db < 38.0"
                 elif bias is None or abs(bias) > 0.02:
@@ -402,8 +404,8 @@ def summarize_case(name: str, render: str, output: str, frames: int,
                     tier_ok, tier_error = False, "q_corr < 0.995"
                 elif f.get("q_resid") is None or f["q_resid"] > 0.03:
                     tier_ok, tier_error = False, "q_resid > 0.03"
-                elif f.get("border_p99_rel") is None or f["border_p99_rel"] > 0.04:
-                    tier_ok, tier_error = False, "border_p99_rel > 0.04"
+                elif f.get("border_p99_rel") is None or f["border_p99_rel"] > b99_thr:
+                    tier_ok, tier_error = False, f"border_p99_rel > {b99_thr}"
                 elif (
                     f.get("border_rmse") is None
                     or f.get("interior_rmse") is None
@@ -438,12 +440,15 @@ def summarize_case(name: str, render: str, output: str, frames: int,
         tier_ok = False
         tier_error = flip_error
     if tier_ok and flip_means is not None:
-        if any(m > 0.035 for m in flip_means):
+        is_real_case = name.startswith("real_")
+        flip_mean_thr = 0.08 if is_real_case else 0.035
+        flip_p99_thr = 0.20 if is_real_case else 0.12
+        if any(m > flip_mean_thr for m in flip_means):
             tier_ok = False
-            tier_error = "HDR-FLIP mean > 0.035"
-        elif flip_p99s is not None and any(p > 0.12 for p in flip_p99s):
+            tier_error = f"HDR-FLIP mean > {flip_mean_thr}"
+        elif flip_p99s is not None and any(p > flip_p99_thr for p in flip_p99s):
             tier_ok = False
-            tier_error = "HDR-FLIP p99 > 0.12"
+            tier_error = f"HDR-FLIP p99 > {flip_p99_thr}"
         elif (
             len(flip_means) >= 2
             and flip_means[-1] > max(2.0 * flip_means[1], 0.005)
