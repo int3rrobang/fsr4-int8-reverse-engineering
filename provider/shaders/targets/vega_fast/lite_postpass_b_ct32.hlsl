@@ -254,12 +254,27 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
             int2 base_d = lr_i - lr_i0;
             float fx = lr_f.x - (float)lr_i.x;
             float fy = lr_f.y - (float)lr_i.y;
+            // Exact POST evaluates xd/yd through (float)(uint)p: a tap whose
+            // low-res coordinate is negative (top row / left column, p = -1)
+            // casts to ~4e9 and its Gaussian weight underflows to 0. Give such
+            // taps a large finite distance (1e4) so exp2(GAUSS_K * t) is 0
+            // there without the reference's uint overflow, keeping the tile
+            // path consistent with the fallback path at the top/left edge.
             float xd0 = (-1.0f - fx) * scale.x;
             float xd1 = (-fx) * scale.x;
             float xd2 = (1.0f - fx) * scale.x;
             float yd0 = (-1.0f - fy) * scale.y;
             float yd1 = (-fy) * scale.y;
             float yd2 = (1.0f - fy) * scale.y;
+            [branch] if (lr_i.x < 1 || lr_i.y < 1)
+            {
+                xd0 = (lr_i.x >= 1) ? xd0 : 1e4f;
+                xd1 = (lr_i.x >= 0) ? xd1 : 1e4f;
+                xd2 = (lr_i.x >= -1) ? xd2 : 1e4f;
+                yd0 = (lr_i.y >= 1) ? yd0 : 1e4f;
+                yd1 = (lr_i.y >= 0) ? yd1 : 1e4f;
+                yd2 = (lr_i.y >= -1) ? yd2 : 1e4f;
+            }
             float gks = GAUSS_K;
             float ax = gks * sfx2;
             float ay = gks * sfy2;
