@@ -361,6 +361,12 @@ public:
     // width does not give an even tile-column count (mode 3 falls back).
     bool CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
                              uint32_t dx[3]) const;
+    // V6 P6 adaptive checker guard (mode 3 + env FSR411_CHECKER_ADAPT=1): tiny
+    // MV-magnitude reduce pass; the host reads its 16-B readback (non-blocking
+    // Map, one frame delayed) and runs the untouched full chain on the next
+    // frame when the previous frame was a rapid pan / cut.
+    bool RecordCheckerGuard(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                            int ring, std::string* err);
     // CPU mirror of stock FsrRcasCon (+preExposure row): fills the 32-B
     // RcasConstants block. Bit-exact vs stock: con[0] is exp2f of the
     // remapped stops (same CRT), con[1] RNE half-pack (shader-dead: the
@@ -549,6 +555,25 @@ private:
     uint32_t checkerParity_ = 0;
     uint32_t checkerFrame_ = 0;
     ID3D12Resource* rec2Tex_ = nullptr;
+    // V6 P6 adaptive checker guard + warp seam experiment (env-gated, mode 3):
+    // checkerAdapt_ = FSR411_CHECKER_ADAPT (guard active), checkerAdaptThr_ =
+    // mean |vel|_uv threshold (FSR411_CHECKER_ADAPT_THR, default 0.0125),
+    // checkerFeather_ = FSR411_CHECKER_FEATHER bitmask patched into the POST CB
+    // pad word (+100): 1 = 1-px boundary feather, 2 = motion/depth disocclusion
+    // confidence. guardOut_ (default heap raw UAV) + guardRb_ (readback) hold
+    // the 16-B guard result; guardHave_ = at least one guard dispatch recorded.
+    bool checkerAdapt_ = false;
+    bool checkerAdaptLog_ = false;
+    float checkerAdaptThr_ = 0.0125f;
+    uint32_t checkerFeather_ = 0;
+    bool guardHave_ = false;
+    uint32_t checkerFullCount_ = 0;
+    uint32_t checkerFrames_ = 0;
+    ID3D12PipelineState* guardPSO_ = nullptr;
+    ID3D12Resource* guardOut_ = nullptr;
+    ID3D12Resource* guardRb_ = nullptr;
+    ID3D12DescriptorHeap* guardHeap_ = nullptr;  // own 31-desc heap (the warp
+                                                 // shares reuseHeap_ in-frame)
     ID3D12PipelineState* checkerPSO_[5][2] = {};
     ID3D12PipelineState* checkerPostPSO_[4][2] = {};
     ID3D12PipelineState* checkerWarpPSO_[4][2] = {};

@@ -26,6 +26,13 @@
 #ifndef CHECKER_PARITY
 #define CHECKER_PARITY 0
 #endif
+// V6 P6 seam experiment (env FSR411_CHECKER_FEATHER, compile-time variants so
+// the shipped CHECKER_SEAM=0 blob is untouched): bit 1 = 1-px boundary feather
+// toward the 4-tap upscale on the inactive ring touching active tiles; bit 2 =
+// disocclusion confidence (own vs dilated MV + 3x3 depth range).
+#ifndef CHECKER_SEAM
+#define CHECKER_SEAM 0
+#endif
 
 #include "reimpl411/ffx_fsr4_gpu_colorspace_common.h"
 
@@ -117,12 +124,19 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
     // ---- nearest-foreground (max depth, inverted) motion vector, 3x3 ----
     int2 best = clamp(lr_i, izero, lr_max);
     float bestDepth = r_depth[best];
+#if (CHECKER_SEAM & 2)
+    float dmin = bestDepth, dmax = bestDepth;
+#endif
     [unroll] for (int dy = -1; dy <= 1; dy++)
     {
         [unroll] for (int dx = -1; dx <= 1; dx++)
         {
             const int2 p = clamp(lr_i + int2(dx, dy), izero, lr_max);
             const float d = r_depth[p];
+#if (CHECKER_SEAM & 2)
+            dmin = min(dmin, d);
+            dmax = max(dmax, d);
+#endif
             if (d > bestDepth)
             {
                 bestDepth = d;
@@ -131,6 +145,10 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
         }
     }
     float2 vel = r_velocity[best] * mv_scale;
+#if (CHECKER_SEAM & 2)
+    // the pixel's own (undilated) motion vector for the motion-boundary test
+    const float2 vOwn = r_velocity[clamp(lr_i, izero, lr_max)] * mv_scale;
+#endif
     {
         const bool special = !all(abs(vel) < asfloat(0x7F800000u));
         vel = special ? float2(0.0f, 0.0f) : vel;
@@ -138,6 +156,14 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
         vel.x = abs(vel.x) <= inv_size.x * 0.03125f ? 0.0f : vel.x;
         vel.y = abs(vel.y) <= inv_size.y * 0.03125f ? 0.0f : vel.y;
     }
+#if (CHECKER_SEAM & 2)
+    // Disocclusion confidence (scalar, kept live instead of vOwn/dmin/dmax):
+    // drop the history where the dilated MV disagrees with the pixel's own MV
+    // (motion boundary) or where the 3x3 depth range is large (silhouette).
+    const float disoccConf =
+        saturate(1.0f - length(vOwn - vel) / 0.0030f) *
+        saturate(1.0f - (dmax - dmin) / 0.35f);
+#endif
 
     // ---- local 3x3 current-colour range (linear) + 4-tap Gaussian upscale ----
     float3 lo = float3(1e30f, 1e30f, 1e30f);
@@ -203,7 +229,10 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
         // Temporal consistency: keep the warped history only where it agrees
         // with the current frame's own upscale.
         const float d = max(max(abs(hc.x - up.x), abs(hc.y - up.y)), abs(hc.z - up.z));
-        const float w = saturate(1.0f - (d - 0.15f) / (0.50f - 0.15f));
+        float w = saturate(1.0f - (d - 0.15f) / (0.50f - 0.15f));
+#if (CHECKER_SEAM & 2)
+        w *= disoccConf;
+#endif
         res = lerp(up, hc, w);
         // Recurrent warp (same reprojected position, manual bilinear).
         const float4 r00 = (float4)r_recurrent_0[clamp(i0, izero, m)];
@@ -214,6 +243,16 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
         rec = (half4)clamp(rr, 0.0f, 1.0f);
     }
 
+#if (CHECKER_SEAM & 1)
+    // 1-px boundary feather on the ring of inactive pixels touching an active
+    // tile (tile = 64 output px).
+    {
+        const uint lx = uint(x) & 63u, ly = uint(y) & 63u;
+        const uint ex = min(lx, 63u - lx), ey = min(ly, 63u - ly);
+        if (ex == 0u || ey == 0u)
+            res = lerp(up, res, 0.5f);
+    }
+#endif
     rw_history_color[int2(x, y)] = res;
     rw_recurrent_0[int2(x, y)] = rec;
     float3 final_color = res;

@@ -14,6 +14,7 @@
 #include <d3d12.h>
 #include "com_ptr.h"
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 #define FSR411_THROW(err, msg) do { if (err) *err = (msg); return false; } while (0)
@@ -281,6 +282,16 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         const int rm = env ? atoi(env) : 0;
         reuseMode_ = (rm == 1);
         checkerMode_ = (rm == 3);
+        // V6 P6 adaptive checker guard + warp seam experiment: both env-gated
+        // on top of mode 3; default and mode 3 as shipped are untouched.
+        const char* ad = getenv("FSR411_CHECKER_ADAPT");
+        checkerAdapt_ = checkerMode_ && ad && atoi(ad) != 0;
+        const char* al = getenv("FSR411_CHECKER_ADAPT_LOG");
+        checkerAdaptLog_ = checkerAdapt_ && al && atoi(al) != 0;
+        const char* at = getenv("FSR411_CHECKER_ADAPT_THR");
+        if (at && atof(at) > 0.0) checkerAdaptThr_ = (float)atof(at);
+        const char* fe = getenv("FSR411_CHECKER_FEATHER");
+        checkerFeather_ = fe ? (uint32_t)strtoul(fe, nullptr, 0) : 0u;
     }
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &hist2Tex_, err)) return false;
@@ -334,9 +345,47 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
             for (int p = 0; p < 2; ++p) {
                 if (!makePso(rootPost_, fsr411_checker_postb_blobs[cs][p],
                              &checkerPostPSO_[cs][p], "postb")) return false;
-                if (!makePso(rootPost_, fsr411_checker_warp_blobs[cs][p],
+                // seam variant selected at init (0 = shipped warp blob)
+                if (!makePso(rootPost_, fsr411_checker_warp_blobs[cs][p][checkerFeather_ & 3u],
                              &checkerWarpPSO_[cs][p], "warp")) return false;
             }
+        }
+        // V6 P6 adaptive guard shells (only when FSR411_CHECKER_ADAPT=1): the
+        // 16-B result buffer (default heap, raw UAV) + its readback mirror,
+        // zero-seeded so a Map before the first completed copy never triggers.
+        if (checkerAdapt_) {
+            D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC bd = {};
+            bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            bd.Width = 64; bd.Height = 1; bd.DepthOrArraySize = 1; bd.MipLevels = 1;
+            bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            ComPtr<ID3D12Resource> gout;
+            if (FAILED(device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&gout))))
+                FSR411_THROW(err, "create checker guard result");
+            guardOut_ = gout.Detach();
+            hp.Type = D3D12_HEAP_TYPE_READBACK;
+            bd.Flags = D3D12_RESOURCE_FLAG_NONE;
+            ComPtr<ID3D12Resource> grb;
+            if (FAILED(device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
+                    D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&grb))))
+                FSR411_THROW(err, "create checker guard readback");
+            guardRb_ = grb.Detach();
+            {
+                void* p = nullptr; D3D12_RANGE rr{0, 16};
+                if (SUCCEEDED(guardRb_->Map(0, &rr, &p))) {
+                    memset(p, 0, 16);
+                    D3D12_RANGE wr{0, 16};
+                    guardRb_->Unmap(0, &wr);
+                }
+            }
+            if (!makePso(rootPost_, fsr411_checker_guard, &guardPSO_, "guard")) return false;
+            D3D12_DESCRIPTOR_HEAP_DESC hd = {};
+            hd.NumDescriptors = 31; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+            if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&guardHeap_))))
+                FSR411_THROW(err, "create checker guard heap");
         }
     }
     return true;
@@ -1077,6 +1126,44 @@ bool Provider::RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindi
     return true;
 }
 
+bool Provider::RecordCheckerGuard(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                                  int ring, std::string* err) {
+    if (!guardPSO_ || !guardOut_ || !guardRb_ || !b.velTex || !guardHeap_)
+        FSR411_THROW(err, "checker guard shells missing");
+    // Views: u0 = 16-B guard result (raw UAV), t1 = caller velocity.
+    D3D12_CPU_DESCRIPTOR_HANDLE h = guardHeap_->GetCPUDescriptorHandleForHeapStart();
+    for (int i = 0; i < 12; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
+        if (i == 0) WriteRawUAV(device_, hi, guardOut_);
+        else WriteRawUAV(device_, hi, scratch_);
+    }
+    for (int i = 0; i < 19; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
+        if (i == 1) WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT);
+        else WriteRawSRV(device_, hi, initializer_);
+    }
+    ID3D12DescriptorHeap* heaps[] = {guardHeap_};
+    cl->SetDescriptorHeaps(1, heaps);
+    D3D12_GPU_DESCRIPTOR_HANDLE hGpu = guardHeap_->GetGPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE hSrv = hGpu; hSrv.ptr += (SIZE_T)descriptorSize_ * 12;
+    cl->SetComputeRootSignature(rootPost_);
+    cl->SetComputeRootDescriptorTable(0, hGpu);
+    cl->SetComputeRootDescriptorTable(1, hSrv);
+    ID3D12Resource* cbv = framePostCbv_[ring] ? framePostCbv_[ring] : postCbv1_;
+    cl->SetComputeRootConstantBufferView(2, cbv->GetGPUVirtualAddress());
+    cl->SetPipelineState(guardPSO_);
+    TsMark(cl);
+    cl->Dispatch(1, 1, 1);
+    TsMark(cl);
+    UAVBarrier(cl, guardOut_);
+    Transition(cl, guardOut_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    cl->CopyBufferRegion(guardRb_, 0, guardOut_, 0, 16);
+    Transition(cl, guardOut_, D3D12_RESOURCE_STATE_COPY_SOURCE,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    return true;
+}
+
 bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                                    int ring, std::vector<PassReport>* reports, std::string* err,
                                    bool autoExposure,
@@ -1137,6 +1224,30 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
             checkerActive_ = true;
             checkerParity_ = checkerFrame_ & 1u;
         }
+    }
+    // V6 P6 adaptive guard: non-blocking Map of the previous frame's 16-B MV
+    // reduce. Rapid pan / cut (mean |vel|_uv > thr or > 25% of samples above
+    // 1.67% of screen) forces the untouched full chain for this frame.
+    bool guardFull = false;
+    if (checkerAdapt_ && guardHave_ && guardRb_ && !lastReset_) {
+        void* p = nullptr;
+        D3D12_RANGE rr{0, 16};
+        if (SUCCEEDED(guardRb_->Map(0, &rr, &p))) {
+            float v[4];
+            memcpy(v, p, sizeof v);
+            D3D12_RANGE wr{0, 0};
+            guardRb_->Unmap(0, &wr);
+            const bool bad = !(v[0] == v[0]);
+            guardFull = bad || v[0] > checkerAdaptThr_ || v[1] > 0.25f;
+            if (checkerAdaptLog_)
+                fprintf(stderr, "[checker-guard] f=%u mean=%.5f frac=%.4f max=%.4f full=%d\n",
+                        checkerFrame_, v[0], v[1], v[2], guardFull ? 1 : 0);
+        }
+    }
+    if (guardFull) checkerActive_ = false;
+    if (checkerMode_) {
+        ++checkerFrames_;
+        if (guardFull) ++checkerFullCount_;
     }
     ++checkerFrame_;
     if (isDrs_) {
@@ -1240,6 +1351,12 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     // texture is SRV-readable here. Skipped entirely unless runCas.
     if (runCas) {
         if (!RecordCasSharpen(cl, b, sharpness, sharpenPreExposure, err)) return false;
+    }
+    // V6 P6 adaptive guard: tiny MV reduce at the end of the frame (reads the
+    // caller velocity SRV only; result read back next frame).
+    if (checkerAdapt_ && guardPSO_ && guardOut_) {
+        if (!RecordCheckerGuard(cl, b, ring, err)) return false;
+        guardHave_ = true;
     }
     if (dbgStages_ && !ResolveTimestamps(cl, err)) return false;
     // P4.1: restore the dispatch-start invariant - reproj leaves POST as a t9
