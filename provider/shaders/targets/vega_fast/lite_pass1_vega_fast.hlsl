@@ -32,6 +32,7 @@
 #define T18_PW2_B 43616u
 #define T18_DS_B  43648u
 #define T18_POST_CONSTS 118016u
+#define T18_P1_DW_DUP 120096u
 
 ByteAddressBuffer InitializerBuffer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);
@@ -42,6 +43,7 @@ float16_t h_lo(uint u) { return asfloat16((uint16_t)(u & 0xFFFFu)); }
 float16_t h_hi(uint u) { return asfloat16((uint16_t)(u >> 16)); }
 
 float16_t2 vf_w1(uint wd) { float16_t w = asfloat16((uint16_t)(wd & 0xFFFFu)); return float16_t2(w, w); }
+float16_t2 vf_dupw(uint u) { float16_t w = h_lo(u); return float16_t2(w, w); }
 
 // Runtime-loaded clamp + magic-add (+/- 1024h) prevents scalar v_med3_f16 and v_rndne_f16!
 float16_t2 round_clamp_i8_x2(float16_t2 v, float16_t2 rmagic, float16_t2 cmin, float16_t2 cmax)
@@ -104,25 +106,21 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
             float16_t2 act[16];
             unpack_pair(d_prev, d_next, act);
             d_prev = d_next;
-            uint tap_base = T18_DW + (ky * 3u + kx) * 512u;
+            uint tap_dup = T18_P1_DW_DUP + (ky * 3u + kx) * 1024u;
             [unroll] for (uint k = 0; k < 16; k++)
             {
                 float16_t2 ak = act[k];
-                uint4 w0 = InitializerBuffer.Load4(tap_base + k * 32u);
-                uint4 w1 = InitializerBuffer.Load4(tap_base + k * 32u + 16u);
+                uint base = tap_dup + k * 64u;
+                uint4 w0 = InitializerBuffer.Load4(base);
+                uint4 w1 = InitializerBuffer.Load4(base + 16u);
+                uint4 w2 = InitializerBuffer.Load4(base + 32u);
+                uint4 w3 = InitializerBuffer.Load4(base + 48u);
                 [unroll] for (uint c = 0; c < 4; c++)
                 {
-                    float16_t wl = h_lo(w0[c]);
-                    float16_t wh = h_hi(w0[c]);
-                    acc[c * 2 + 0] = mad(ak, float16_t2(wl, wl), acc[c * 2 + 0]);
-                    acc[c * 2 + 1] = mad(ak, float16_t2(wh, wh), acc[c * 2 + 1]);
-                }
-                [unroll] for (uint c = 0; c < 4; c++)
-                {
-                    float16_t wl = h_lo(w1[c]);
-                    float16_t wh = h_hi(w1[c]);
-                    acc[8 + c * 2 + 0] = mad(ak, float16_t2(wl, wl), acc[8 + c * 2 + 0]);
-                    acc[8 + c * 2 + 1] = mad(ak, float16_t2(wh, wh), acc[8 + c * 2 + 1]);
+                    acc[c]      = mad(ak, vf_dupw(w0[c]), acc[c]);
+                    acc[4 + c]  = mad(ak, vf_dupw(w1[c]), acc[4 + c]);
+                    acc[8 + c]  = mad(ak, vf_dupw(w2[c]), acc[8 + c]);
+                    acc[12 + c] = mad(ak, vf_dupw(w3[c]), acc[12 + c]);
                 }
             }
         }

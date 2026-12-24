@@ -225,6 +225,7 @@ def expand_t18_vega_fast(raw: bytes, p2_hidden: int = 64, p3_hidden: int = 64,
       [32768,   43712) pass1 packed FP16 weights [tap][k][oc] + biases
       [44032,  104384) pass2/3a/3b duplicated (w, w) f16x2 weights + biases (rdrop-compacted)
       [104448, 118032) POST pass A duplicated (w, w) f16x2 weights + biases + shared consts
+      [120096, 129312) pass1 3x3 duplicated (w, w) f16x2 weights [tap][k][oc]
     """
     if len(raw) < 27392:
         raise ValueError(f"t18 source too small: {len(raw)} < 27392")
@@ -285,6 +286,16 @@ def expand_t18_vega_fast(raw: bytes, p2_hidden: int = 64, p3_hidden: int = 64,
                     val = float(w[base_tap + c * ic + k]) * scale
                     out[pos:pos + 2] = _pack_f16_le(val)
                     pos += 2
+
+    # 3b. pass1 3x3 duplicated (w, w) f16x2 weights [tap][k][oc] at 120096 (scale 1/64)
+    dw = struct.unpack_from("<2304b", raw, 1152)
+    for tap in range(9):
+        base_tap = tap * 16 * 16
+        for k in range(16):
+            for oc in range(16):
+                val = float(dw[base_tap + oc * 16 + k]) / 64.0
+                pos = 120096 + ((tap * 16 + k) * 16 + oc) * 4
+                out[pos:pos + 4] = _pack_dup_f16_le(val)
 
     p1_b_specs = (
         (3456, 16, 43520, 1.0 / 64.0),
