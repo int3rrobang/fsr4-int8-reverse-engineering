@@ -2,7 +2,7 @@
   "schema": "fsr4_lite_target_v1",
   "name": "vega-fast-turbo",
   "aliases": ["vega_fast_turbo", "vega-fast-visual"],
-  "description": "AMD Vega / GCN5 (gfx902) visually-similar turbo target: 5-tap Jimenez CR + 5-tap cross depth dilation + FP16 PRE stem, rdrop 48/48 pass2/3a (-25% PW1+PW2), FP16 CT2D + 5-tap cross Gaussian + packed FP16 polynomial sigmoid/tanh post_b (4 waves/SIMD, -72% v_exp_f32).",
+  "description": "AMD Vega / GCN5 (gfx902) visually-similar turbo target: 5-tap Jimenez CR + 5-tap cross depth dilation + 1-tap bilinear history (HISTORY_MODE=2) + FP16 PRE stem, rdrop 48/48 pass2/3a (-25% PW1+PW2), FP16 CT2D + 5-tap cross Gaussian + packed FP16 polynomial sigmoid/tanh post_b (4 waves/SIMD, -72% v_exp_f32).",
   "accuracy_tier": "approximate",
   "gpus": ["AMD Radeon Vega 8 (gfx902)", "AMD Radeon RX Vega 56/64 (gfx900)", "AMD Radeon Vega 7/8 Renoir/Cezanne (gfx90c)"],
   "t18_layout": "vega_fast",
@@ -16,7 +16,7 @@
   },
   "pre_extra_defines": [
     "-DVEGA_FAST_DILATE_MODE=1",
-    "-DVEGA_FAST_HISTORY_MODE=1"
+    "-DVEGA_FAST_HISTORY_MODE=2"
   ],
   "pass_extra_defines": {
     "FFX_FSR4_PASS_4": ["-DLITE_P2_HIDDEN_G=6"],
