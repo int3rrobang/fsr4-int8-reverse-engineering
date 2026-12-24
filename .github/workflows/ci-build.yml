@@ -164,7 +164,6 @@ jobs:
           path: |
             ${{ runner.temp }}/host-tools/ffx_oracle.exe
             ${{ runner.temp }}/host-tools/ffx411_smoke.exe
-            ${{ runner.temp }}/vk-shader-stats/vk_shader_stats.exe
           retention-days: 1
 
   build-lite-target:
