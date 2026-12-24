@@ -31,10 +31,18 @@ _VERSION_LOCK = threading.Lock()
 
 
 def find_dxc(explicit: str | None = None) -> str | None:
-    """Locate DXC across platforms (Windows dxc.exe, Linux dxc)."""
+    """Locate DXC across platforms (Windows dxc.exe, Linux dxc, or .tools/dxc)."""
     if explicit:
         return explicit
-    return shutil.which("dxc") or shutil.which("dxc.exe")
+    hit = shutil.which("dxc") or shutil.which("dxc.exe")
+    if hit:
+        return hit
+    tools_dxc = Path(__file__).resolve().parents[2] / ".tools" / "dxc"
+    for rel in ("bin/x64/dxc.exe", "bin/dxc.exe", "bin/dxc"):
+        cand = tools_dxc / rel
+        if cand.is_file():
+            return str(cand)
+    return None
 
 
 def find_cmake(explicit: str | None = None) -> str | None:

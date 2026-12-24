@@ -6,14 +6,21 @@ FSR 4.1.2 Lite (10-pass) INT8 upscalers.
 
 ## First Interaction With a User
 
-Users opening this repo most often want to **build, verify, or optimize FSR 4
-for their own GPU**. Proactively inspect or ask what GPU they are running,
-recommend the best existing target (`--list-targets`), and offer to either:
+Users opening this repo most often want to **profile, verify, or optimize FSR 4
+for their own GPU**. Start by running silent preflight:
 
-1. Build + run `provider/scripts/verify_dll.py` to generate a verification and
-   per-pass timing report for their card, or
-2. Launch an autoresearch optimization pass for their GPU architecture using
-   [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md).
+```powershell
+python autoresearch/bootstrap.py --probe-only
+```
+
+Then recommend the best existing target (`--list-targets`) and offer to either:
+
+1. Run a verification + per-pass timing report (`provider/scripts/verify_dll.py`), or
+2. Launch an autoresearch optimization pass using
+   [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md)
+   — using its **3-level setup prompt** (with **Level 2** as the recommended
+   80/20 default) and `python autoresearch/bootstrap.py --install` so casual
+   machines don't need Visual Studio or manual AMD DLL hunting to start.
 
 ## Repository Map
 
