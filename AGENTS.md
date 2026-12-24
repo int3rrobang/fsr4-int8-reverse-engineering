@@ -20,7 +20,9 @@ Then recommend the best existing target (`--list-targets`) and offer to either:
    [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md)
    — using its **3-level setup prompt** (with **Level 2** as the recommended
    80/20 default) and `python autoresearch/bootstrap.py --install` so casual
-   machines don't need Visual Studio or manual AMD DLL hunting to start.
+   machines don't need Visual Studio or manual AMD DLL hunting to start
+   (includes `vk_shader_stats` for live-driver register/spill/ISA stats on all
+   vendors).
 
 ## Repository Map
 
@@ -29,7 +31,7 @@ Then recommend the best existing target (`--list-targets`) and offer to either:
 - `provider/shaders/reimpl412_lite/` — Hardware-agnostic DP4A 4.1.2 Lite kernels (canonical reference).
 - `provider/shaders/targets/<arch>/` — Architecture-specific targets auto-discovered via `target.json` (`"pipeline": "full"|"both"` for Full 4.1.1, default `"lite"`). Put per-GPU hardware notes and compiler quirks inside each target's `README.md`, not here.
 - `provider/scripts/` — Builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), GPU verification matrix (`verify_dll.py`), and static utilities.
-- `autoresearch/` — Hot-reload D3D12 pass-graph benchmark (`chain_bench/`), evaluator (`eval.py`), fixture generator (`prepare_fixtures.py`), `omp` hook scripts (`measure.sh`, `checks.sh`), candidate `tracks/`, and `results/results.jsonl`.
+- `autoresearch/` — Hot-reload D3D12 pass-graph benchmark (`chain_bench/`), evaluator (`eval.py`), fixture generator (`prepare_fixtures.py`), zero-toolchain bootstrapper (`bootstrap.py`), live Vulkan driver stats (`vk_shader_stats/` + `profile_hlsl.py`), `omp` hook scripts (`measure.sh`, `checks.sh`), candidate `tracks/`, and `results/results.jsonl`.
 - `analysis/` — Read-only PE/DXBC inspection utilities.
 - `docs/` — Evidence records, architecture notes, and lab notebook.
 - `legacy/` — Archived 4.0.2 TU117 tooling (do not mix new work here).

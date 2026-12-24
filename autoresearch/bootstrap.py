@@ -172,6 +172,15 @@ def probe_environment(tools_dir: Path = TOOLS_DIR, fixtures_dir: Path = FIXTURES
         PUBLIC_ROOT / "build/host-tools/ffx_oracle.exe",
     ]
     ffx_oracle = next((str(p) for p in oracle_candidates if p.is_file()), None)
+    vk_candidates = [
+        tools_dir / "vk_shader_stats" / ("vk_shader_stats.exe" if os.name == "nt" else "vk_shader_stats"),
+        PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/Release/vk_shader_stats.exe",
+        PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/vk_shader_stats.exe",
+        PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/vk_shader_stats",
+    ]
+    if os.name == "nt":
+        vk_candidates.insert(0, tools_dir / "fsr4-tools" / "vk_shader_stats.exe")
+    vk_shader_stats = _find_tool(["vk_shader_stats", "vk_shader_stats.exe"], vk_candidates)
 
     rga = _find_tool(
         ["rga", "rga.exe"],
@@ -240,6 +249,7 @@ def probe_environment(tools_dir: Path = TOOLS_DIR, fixtures_dir: Path = FIXTURES
             "dxc": dxc,
             "chain_bench": chain_bench,
             "ffx_oracle": ffx_oracle,
+            "vk_shader_stats": vk_shader_stats,
             "rga": rga,
             "pixtool": pixtool,
             "ngfx": ngfx,
@@ -252,16 +262,16 @@ def probe_environment(tools_dir: Path = TOOLS_DIR, fixtures_dir: Path = FIXTURES
         },
         "fixtures_dir": str(fixtures_dir),
         "fixtures_ready": has_fixtures,
-        "level1_ready": bool(dxc and chain_bench and has_fixtures),
-        "level2_ready": bool(dxc and chain_bench and has_fixtures and clock_ready and profiler_ready),
-        "level3_ready": bool(dxc and chain_bench and has_fixtures and clock_ready and level3_ready),
+        "level1_ready": bool(dxc and chain_bench and vk_shader_stats and has_fixtures),
+        "level2_ready": bool(dxc and chain_bench and vk_shader_stats and has_fixtures and clock_ready and profiler_ready),
+        "level3_ready": bool(dxc and chain_bench and vk_shader_stats and has_fixtures and clock_ready and level3_ready),
         "level2_recommendations": recommendations,
     }
 
 
 def _download_fsr4_tools(tools_dir: Path) -> Path:
     dest = tools_dir / "fsr4-tools"
-    if (dest / "chain_bench.exe").is_file():
+    if (dest / "chain_bench.exe").is_file() and (dest / "vk_shader_stats.exe").is_file():
         return dest / "chain_bench.exe"
     try:
         name, url = _github_latest_asset(REPO_SLUG, r"fsr4-tools-win64\.zip$")
@@ -277,6 +287,29 @@ def _download_fsr4_tools(tools_dir: Path) -> Path:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         zf.extractall(dest)
     return dest / "chain_bench.exe"
+
+
+def _build_vk_shader_stats(tools_dir: Path, cmake: str) -> Path:
+    src = PUBLIC_ROOT / "autoresearch" / "vk_shader_stats"
+    build = tools_dir / "vk_shader_stats_build"
+    exe_name = "vk_shader_stats.exe" if os.name == "nt" else "vk_shader_stats"
+    print("[bootstrap] building vk_shader_stats from source ...", file=sys.stderr)
+    cfg = [cmake, "-S", str(src), "-B", str(build)]
+    if os.name == "nt":
+        cfg += ["-A", "x64"]
+    subprocess.run(cfg, check=True)
+    bld = [cmake, "--build", str(build)]
+    if os.name == "nt":
+        bld += ["--config", "Release"]
+    subprocess.run(bld, check=True)
+    hits = list(build.rglob(exe_name))
+    if not hits:
+        raise RuntimeError(f"{exe_name} not found after building vk_shader_stats")
+    dest = tools_dir / "vk_shader_stats"
+    dest.mkdir(parents=True, exist_ok=True)
+    out = dest / exe_name
+    shutil.copy2(hits[0], out)
+    return out
 
 
 def _download_dxc(tools_dir: Path) -> Path:
@@ -363,10 +396,20 @@ def main() -> int:
     probe = probe_environment(tools_dir, fixtures_dir)
     try:
         if args.install:
-            if not probe["tools"]["chain_bench"]:
+            if not probe["tools"]["chain_bench"] or not probe["tools"]["vk_shader_stats"]:
                 _download_fsr4_tools(tools_dir)
             if not probe["tools"]["dxc"]:
                 _download_dxc(tools_dir)
+            bundled_vk = os.name == "nt" and (tools_dir / "fsr4-tools" / "vk_shader_stats.exe").is_file()
+            if not probe["tools"]["vk_shader_stats"] and not bundled_vk:
+                if probe["tools"]["cmake"]:
+                    _build_vk_shader_stats(tools_dir, probe["tools"]["cmake"])
+                else:
+                    print(
+                        "[bootstrap] warning: vk_shader_stats is unavailable (not in the release "
+                        "bundle and CMake is not installed); per-pass timings and DXIL inspection still work.",
+                        file=sys.stderr,
+                    )
             if not (fixtures_dir / "u11_synth_structured.bin").is_file() or not (fixtures_dir / "t18_lite_std.bin").is_file():
                 dll = _download_signedbin_dll(tools_dir)
                 cmd = [
