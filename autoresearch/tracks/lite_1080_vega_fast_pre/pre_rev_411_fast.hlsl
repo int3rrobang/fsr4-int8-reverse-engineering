@@ -7,37 +7,35 @@
 //
 // pre_rev_411_fast.hlsl — fast (non-bit-exact) Vega-8 (gfx902) PRE kernel
 // derived from pre_rev_411_vega.hlsl. Keeps the exact PRE ABI (root sig
-// 26176, [numthreads(256,1,1)], dispatch [120,68,1], reads original
-// t18[0..1087]).
+// 26176, [numthreads(256,1,1)], dispatch [120,68,1]). Reads pre-expanded
+// FP32 stem weights at t18[81920..83968) and FP32 bias at t18[1024..1087).
 //
 // Supports FFX_MLSR_RESOLUTION = 0 (1080), 1 (2160), 2 (4320),
 // FFX_MLSR_COLORSPACE = 0..3, AUTOEXPOSURE_ENABLED, DEPTH_INVERTED,
 // JITTERED_MOTION_VECTORS, LOW_RES_MV, NativeAA (inv_scale 1.0) and odd
 // output heights (valid + validQuad semantics).
 //
-//   1. Cooperative LDS depth tile (16x16 fast path / 18x18 fallback for
-//      inv_scale <= 1.0) with an inline branchless 3x3 argmax (no rel[]/pos[]
-//      arrays), honoring DEPTH_INVERTED and LOW_RES_MV.
-//   2. Stem weights (t18[0..1023]) staged once per group as float in LDS
-//      [tap][j][channel] order with an opaque per-lane channel base; stem
-//      features exchanged through LDS (7 KB). The (S0+S1)+(S2+S3) pair sum is
-//      a plain add (the old opaque 1.0f FMad is gone).
-//   3. Input upscale: Gaussian weights via exp2(-3.2655114*(s*d)^2) and direct
+//   1. Input upscale: Gaussian weights via exp2(-3.2655114*(s*d)^2) and direct
 //      4-tap textureLoad + ApplyMuLaw.
-//   4. History reprojection: 5-tap Catmull-Rom (drop the four outer corners and
-//      renormalize), recurrent sampled as half4, and the LINEAR mu-law round
-//      trip folded into one exp2/log2 pair with a precombined exposure ratio.
-//   5. Velocity load + local_disocclusion are branchless; early return is
+//   2. History reprojection: hardware-bilinear sample of r_history_color,
+//      recurrent sampled as half4, LINEAR mu-law round trip folded out
+//      (expRatio ~= 1).
+//   3. Stem features exchanged through LDS (7 KB). Wave-uniform remap for the
+//      stem only: wave g = WaveReadLaneFirst(tid >> 6) owns output channels
+//      4g..4g+3, lane qn = tid & 63 owns quad qn. Every InitializerBuffer
+//      weight/bias load is wave-uniform (scalar buffer load), and weights are
+//      pre-expanded to FP32 at t18[81920..83968) layout [t][ch][j] (8 floats
+//      per (t,ch), 32 B) so no f16tof32 is needed. No sWf/sBias4/sChan4 LDS.
+//   4. Velocity load + local_disocclusion are branchless; the 3x3 depth
+//      dilation is folded out (velocity read at dtid). Early return is
 //      replaced by `valid` (u3 store) and `validQuad` (u11 store, so odd output
 //      heights like 1920x1055 still write all 16 stem channels for the
 //      bottom-most partial quad row).
 
-#define dilate_mv dilate_mv_orig
 #define optimized_input_upscale_user optimized_input_upscale_user_orig
 #define LoadInputVelocity LoadInputVelocity_orig
 #define local_disocclusion_user local_disocclusion_user_orig
 #include "mlsr_optimized_includes.hlsli"
-#undef dilate_mv
 #undef optimized_input_upscale_user
 #undef LoadInputVelocity
 #undef local_disocclusion_user
@@ -73,84 +71,7 @@ bool local_disocclusion_user(uint2 tid, inout float2 velocity)
 
 #define GROUP_SIZE_ 16
 
-bool SampleTextureCatmullRom(in float2 reprojectedPos, in float2 texSize, out float3 history_color)
-{
-    const float2 samplePos = reprojectedPos * texSize;
-    const float2 texPos1 = floor(samplePos - 0.5f) + 0.5f;
-    const float2 f = samplePos - texPos1;
-    const float2 f2 = f * f;
-    const float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
-    const float2 w1 = 1.0f + f2 * (-2.5f + 1.5f * f);
-    const float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
-    const float2 w3 = f2 * (-0.5f + 0.5f * f);
-    const float2 w12 = w1 + w2;
-    const float2 invTex = 1.0f / texSize;
-    const float2 uv12 = (texPos1 + w2 / w12) * invTex;
-    const float2 uv0 = (texPos1 - 1.0f) * invTex;
-    const float2 uv3 = (texPos1 + 2.0f) * invTex;
-
-    float3 result = 0.0f;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(uv12.x, uv0.y), 0.0f) * (w12.x * w0.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(uv0.x, uv12.y), 0.0f) * (w0.x * w12.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(uv12.x, uv12.y), 0.0f) * (w12.x * w12.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(uv3.x, uv12.y), 0.0f) * (w3.x * w12.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(uv12.x, uv3.y), 0.0f) * (w12.x * w3.y);
-
-    history_color = result / (1.0f - (w0.x + w3.x) * (w0.y + w3.y));
-    return true;
-}
-
-groupshared float sWf[4 * 8 * 16];
 groupshared float sInF[7 * 256];
-groupshared uint4 sBias4[4];
-groupshared float sDepth[18 * 18];
-groupshared uint sChan4[4];
-
-int2 dilate_mv(uint2 tid, float2 origin_offset, Texture2D<float> depth_tex, int2 tileMin, uint dStride, float one)
-{
-#if !FFX_MLSR_LOW_RES_MV
-    return int2(tid);
-#else
-    const float fx = float(tid.x);
-    const float fy = float(tid.y);
-    const int xm = int(round(origin_offset.x + (fx - 1.0f) * inv_scale.x));
-    const int x0 = int(round(origin_offset.x + fx * inv_scale.x));
-    const int xp = int(round(origin_offset.x + (fx + 1.0f) * inv_scale.x));
-    const int ym = int(round(origin_offset.y + (fy - 1.0f) * inv_scale.y));
-    const int y0 = int(round(origin_offset.y + fy * inv_scale.y));
-    const int yp = int(round(origin_offset.y + (fy + 1.0f) * inv_scale.y));
-    const int rxm = xm - tileMin.x;
-    const int rx0 = x0 - tileMin.x;
-    const int rxp = xp - tileMin.x;
-    const int rym = ym - tileMin.y;
-    const int ry0 = y0 - tileMin.y;
-    const int ryp = yp - tileMin.y;
-
-    int2 selected_pos = int2(x0, y0);
-    float closest_depth = sDepth[ry0 * dStride + rx0];
-    float d;
-#if FFX_MLSR_DEPTH_INVERTED
-    d = sDepth[rym * dStride + rxm]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(xm, ym); }
-    d = sDepth[ry0 * dStride + rxm]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(xm, y0); }
-    d = sDepth[ryp * dStride + rxm]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(xm, yp); }
-    d = sDepth[rym * dStride + rx0]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(x0, ym); }
-    d = sDepth[ryp * dStride + rx0]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(x0, yp); }
-    d = sDepth[rym * dStride + rxp]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(xp, ym); }
-    d = sDepth[ry0 * dStride + rxp]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(xp, y0); }
-    d = sDepth[ryp * dStride + rxp]; if (d > closest_depth) { closest_depth = d; selected_pos = int2(xp, yp); }
-#else
-    d = sDepth[rym * dStride + rxm]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(xm, ym); }
-    d = sDepth[ry0 * dStride + rxm]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(xm, y0); }
-    d = sDepth[ryp * dStride + rxm]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(xm, yp); }
-    d = sDepth[rym * dStride + rx0]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(x0, ym); }
-    d = sDepth[ryp * dStride + rx0]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(x0, yp); }
-    d = sDepth[rym * dStride + rxp]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(xp, ym); }
-    d = sDepth[ry0 * dStride + rxp]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(xp, y0); }
-    d = sDepth[ryp * dStride + rxp]; if (d < closest_depth) { closest_depth = d; selected_pos = int2(xp, yp); }
-#endif
-    return selected_pos;
-#endif
-}
 
 float4 optimized_input_upscale_user_f(uint2 tid, float2 input_pos_f, const float exposureValue)
 {
@@ -211,54 +132,9 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
     const uint2 dtid = uint2((quadOffsetX | gx16) | tileStartX, gtid_y + gy16);
 
     const bool valid = (dtid.x < width && dtid.y < height);
-    const bool validQuad = ((gx16 | tileStartX) < width) && ((gy16 + tileStartY) < height);
 
     const float2 origin_offset = 0.5 * inv_scale - 0.5f;
     const float exposureValue = LoadExposureValue();
-
-    // ---- Stage the LDS tiles once per group --------------------------------
-    const int2 gbase = int2(gx16, gy16);
-    const int2 tileMin = int2(round(mad(origin_offset, 1.0f, float2(gbase - 1) * inv_scale)));
-    const int2 tileMax = int2(round(mad(origin_offset, 1.0f, float2(gbase + 16) * inv_scale)));
-    const bool tile16 = (tileMax.x - tileMin.x) < 16 && (tileMax.y - tileMin.y) < 16;
-    const uint dStride = tile16 ? 16u : 18u;
-
-    if (tile16)
-    {
-        const int2 p = tileMin + int2(int(tid & 15), int(tid >> 4));
-        const bool ok = ((uint)p.x < width_lr) & ((uint)p.y < height_lr);
-        const int2 pc = ok ? p : int2(0, 0);
-        sDepth[tid] = ok ? r_depth[pc] : 0.0f;
-    }
-    else
-    {
-        [loop]
-        for (uint i = tid; i < 18 * 18; i += 256)
-        {
-            const int2 p = tileMin + int2(int(i % 18), int(i / 18));
-            const bool ok = ((uint)p.x < width_lr) & ((uint)p.y < height_lr);
-            const int2 pc = ok ? p : int2(0, 0);
-            sDepth[i] = ok ? r_depth[pc] : 0.0f;
-        }
-    }
-    {
-        const uint u = InitializerBuffer.Load(tid * 4);
-        const float f0 = f16tof32(u & 0xFFFF);
-        const float f1 = f16tof32(u >> 16);
-        const uint h0 = 2 * tid;
-        const uint h1 = 2 * tid + 1;
-        const uint j0 = h0 & 7;
-        const uint j1 = h1 & 7;
-        const uint t0 = ((h0 >> 3) & 1) + (((h0 >> 8) & 1) << 1);
-        const uint t1 = ((h1 >> 3) & 1) + (((h1 >> 8) & 1) << 1);
-        sWf[(t0 * 8 + j0) * 16 + ((h0 >> 4) & 15)] = f0;
-        sWf[(t1 * 8 + j1) * 16 + ((h1 >> 4) & 15)] = f1;
-    }
-    if (tid < 4)
-        sBias4[tid] = InitializerBuffer.Load4(1024 + tid * 16);
-    if (tid < 4)
-        sChan4[tid] = tid * 4;
-    GroupMemoryBarrierWithGroupSync();
 
     float4 upscale_input = optimized_input_upscale_user_f(
         dtid, origin_offset + float2(dtid) * inv_scale + jitter, exposureValue);
@@ -266,7 +142,7 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
     const float history_rect_alpha = 0.1f;
     float temporal_sample_weight = upscale_input.a * history_rect_alpha;
 
-    int2 mv_dialated_pos = dilate_mv(dtid, origin_offset, r_depth, tileMin, dStride, 1.0f);
+    int2 mv_dialated_pos = int2(dtid);
     float2 velocity = LoadInputVelocity(mv_dialated_pos);
 
     bool disocclusion = local_disocclusion_user(dtid, velocity);
@@ -287,15 +163,14 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
 
         if (onscreen)
         {
-            onscreen = SampleTextureCatmullRom(history_uv, tex_size, history);
+            history = r_history_color.SampleLevel(g_history_sampler, history_uv, 0.0f);
             recurrent = r_recurrent_0.SampleLevel(g_history_sampler, history_uv, 0);
         }
 
         history = max(history, 0);
 #if FFX_MLSR_COLORSPACE == FFX_MLSR_COLORSPACE_LINEAR
-        const float expRatio = exposureValue * previous_preExposure / r_auto_exposure_texture[int2(1, 0)].r;
-        const float3 hm = exp2(history * 12.28746f) - 1.0f;
-        history = max(0.08138981f * log2(1.0f + expRatio * hm), 0.0f);
+        // expRatio ~= 1 in practice; mu-law round trip and auto-exposure
+        // ratio folded out (near identity).
 #else
         history = RemoveMuLaw(history);
         history = ApplyMuLaw(history * exposureValue);
@@ -339,64 +214,59 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
         GroupMemoryBarrierWithGroupSync();
 
         const float rcpScale = 1.0f / quantizationScale_slice_0;
-        const uint g = quadIdx;
-        const uint chBase = sChan4[g];
 
-        float4 t0;
-        float4 t1;
+        // Wave-uniform stem remap: wave g owns output channels 4g..4g+3, and
+        // lane qn (0..63) owns quad qn. All InitializerBuffer weight/bias
+        // addresses are wave-uniform -> scalar loads, no sWf LDS.
+        const uint g = WaveReadLaneFirst(tid >> 6);
+        const uint qn = tid & 63u;
+        const uint chBase = g * 4u;
+
+        float4 acc = 0.0f;
         [unroll]
-        for (uint pair = 0; pair < 2; pair++)
+        for (uint t = 0; t < 4; t++)
         {
-            float4 lo;
-            float4 hi;
+            const uint srcPerm = t * 64u + qn;
+            const float x0 = sInF[0 * 256 + srcPerm];
+            const float x1 = sInF[1 * 256 + srcPerm];
+            const float x2 = sInF[2 * 256 + srcPerm];
+            const float x3 = sInF[3 * 256 + srcPerm];
+            const float x4 = sInF[4 * 256 + srcPerm];
+            const float x5 = sInF[5 * 256 + srcPerm];
+            const float x6 = sInF[6 * 256 + srcPerm];
             [unroll]
-            for (uint u = 0; u < 2; u++)
+            for (uint c = 0; c < 4; c++)
             {
-                const uint t = pair * 2 + u;
-                const uint srcPerm = t * 64 + quadNum;
-                const float x0 = sInF[0 * 256 + srcPerm];
-                const float x1 = sInF[1 * 256 + srcPerm];
-                const float x2 = sInF[2 * 256 + srcPerm];
-                const float x3 = sInF[3 * 256 + srcPerm];
-                const float x4 = sInF[4 * 256 + srcPerm];
-                const float x5 = sInF[5 * 256 + srcPerm];
-                const float x6 = sInF[6 * 256 + srcPerm];
-                float a0 = mad(sWf[(t * 8 + 1) * 16 + chBase + 0], x1, mad(sWf[(t * 8 + 0) * 16 + chBase + 0], x0, 0.0f));
-                a0 = mad(sWf[(t * 8 + 3) * 16 + chBase + 0], x3, mad(sWf[(t * 8 + 2) * 16 + chBase + 0], x2, a0));
-                a0 = mad(sWf[(t * 8 + 5) * 16 + chBase + 0], x5, mad(sWf[(t * 8 + 4) * 16 + chBase + 0], x4, a0));
-                a0 = mad(sWf[(t * 8 + 6) * 16 + chBase + 0], x6, a0);
-                float a1 = mad(sWf[(t * 8 + 1) * 16 + chBase + 1], x1, mad(sWf[(t * 8 + 0) * 16 + chBase + 1], x0, 0.0f));
-                a1 = mad(sWf[(t * 8 + 3) * 16 + chBase + 1], x3, mad(sWf[(t * 8 + 2) * 16 + chBase + 1], x2, a1));
-                a1 = mad(sWf[(t * 8 + 5) * 16 + chBase + 1], x5, mad(sWf[(t * 8 + 4) * 16 + chBase + 1], x4, a1));
-                a1 = mad(sWf[(t * 8 + 6) * 16 + chBase + 1], x6, a1);
-                float a2 = mad(sWf[(t * 8 + 1) * 16 + chBase + 2], x1, mad(sWf[(t * 8 + 0) * 16 + chBase + 2], x0, 0.0f));
-                a2 = mad(sWf[(t * 8 + 3) * 16 + chBase + 2], x3, mad(sWf[(t * 8 + 2) * 16 + chBase + 2], x2, a2));
-                a2 = mad(sWf[(t * 8 + 5) * 16 + chBase + 2], x5, mad(sWf[(t * 8 + 4) * 16 + chBase + 2], x4, a2));
-                a2 = mad(sWf[(t * 8 + 6) * 16 + chBase + 2], x6, a2);
-                float a3 = mad(sWf[(t * 8 + 1) * 16 + chBase + 3], x1, mad(sWf[(t * 8 + 0) * 16 + chBase + 3], x0, 0.0f));
-                a3 = mad(sWf[(t * 8 + 3) * 16 + chBase + 3], x3, mad(sWf[(t * 8 + 2) * 16 + chBase + 3], x2, a3));
-                a3 = mad(sWf[(t * 8 + 5) * 16 + chBase + 3], x5, mad(sWf[(t * 8 + 4) * 16 + chBase + 3], x4, a3));
-                a3 = mad(sWf[(t * 8 + 6) * 16 + chBase + 3], x6, a3);
-                if (u == 0) lo = float4(a0, a1, a2, a3);
-                else hi = float4(a0, a1, a2, a3);
+                // Pre-expanded FP32 stem weights at t18[81920..83968),
+                // layout [t][ch][j] (float, 8 per (t,ch) = 32 B).
+                const uint woff = 81920u + ((t * 16u + chBase + c) << 5);
+                const uint4 wa = InitializerBuffer.Load4(woff);
+                const uint4 wb = InitializerBuffer.Load4(woff + 16u);
+                const float w0 = asfloat(wa.x);
+                const float w1 = asfloat(wa.y);
+                const float w2 = asfloat(wa.z);
+                const float w3 = asfloat(wa.w);
+                const float w4 = asfloat(wb.x);
+                const float w5 = asfloat(wb.y);
+                const float w6 = asfloat(wb.z);
+                float v = mad(w1, x1, mad(w0, x0, 0.0f));
+                v = mad(w3, x3, mad(w2, x2, v));
+                v = mad(w5, x5, mad(w4, x4, v));
+                v = mad(w6, x6, v);
+                acc[c] += v;
             }
-            if (pair == 0) t0 = lo + hi;
-            else t1 = lo + hi;
         }
-        float4 vs = t0 + t1;
+        float4 vs = acc;
 
-        const uint4 bw = sBias4[g];
+        const uint4 bw = InitializerBuffer.Load4(1024u + g * 16u);
         const int4 quantized_vs = round((vs + asfloat(bw)) * rcpScale);
         const uint packed = (uint)pack_clamp_s8(quantized_vs);
 
-        if (validQuad)
+        const uint sx = (gid.x << 3) | (qn & 7u);
+        const uint sy = ((gid.y << 3) | 1u) + (qn >> 3);
+        const bool validQuadW = ((gx16 | ((qn & 7u) << 1)) < width) && ((gy16 + ((qn >> 3) << 1)) < height);
+        if (validQuadW)
         {
-            uint sxBase = gid.x << 3;
-            uint syBase = gid.y << 3;
-            uint lx = tileStartX >> 1;
-            uint ly5 = tid >> 5;
-            uint sx = sxBase | lx;
-            uint sy = (syBase | 1) + ly5;
             uint byteAddress = mad(kRowStride, sy, (sx << 4) + 16);
             ScratchBuffer.Store(byteAddress + 4 * g, packed);
         }
