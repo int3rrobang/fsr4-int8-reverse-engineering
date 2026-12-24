@@ -1,20 +1,30 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Expand a 27,392 B FSR 4.1.2 Lite t18 initializer into the 131,072 B
-`t18_vega_fast` layout used by `lite_postpass_fast.hlsl`.
+`t18_vega_fast` layout used by the lite_1080_vega_fast_post kernels.
 
 Layout (exact 131,072 B = stock kInitializerSize):
   [0,      27392)   original t18_lite_std / t18_lite_up verbatim
   [32768,  80896)   Direct FP16 weights in [tap][k][oc] order (pre-scaled):
       pass1/pass2/pass3 + POST tables (see WEIGHT_SPECS)
   [80896,  81920)   Pre-scaled FP16 biases (bias_i32 * layer_scale)
+  [81920,  98304)   POST round-2 tables (pass A/B; see below)
   [98304, 131072)   Winograd F(2x2,3x3) FP16 U4/256 tables [u][v][k][oc]
-  POST regions consumed by lite_postpass_fast.hlsl:
+  POST regions (round-1 single-pass + round-2 split kernels):
       73216: post_dw  (9, 16, 16) f16  scale 1/64  -> offset tap*512 + k*32 + oc*2
       77824: post_pw1 (1, 16, 32) f16  scale 1/32  -> offset k*64 + oc*2
       78848: post_pw2 (1, 32, 16) f16  scale 1/32  -> offset k*32 + oc*2
       79872: post_ct  (4, 16,  8) f16  scale 1/32  -> offset pk*256 + k*16 + oc*2
               (oc 0..3 filter, oc 4..7 recurrent)
+      81920: post_ct_f32 (4, 8, 16) f32 raw int8 -> offset pk*512 + row*64 + in*4
+              (row 0..3 filter, row 4..7 recurrent; used by pass B)
+      83968: post_dw_bc  (9, 16, 16) f16x2 broadcast -> tap*1024 + k*64 + oc*4
+      93184: post_pw1_bc (1, 16, 32) f16x2 broadcast -> k*128 + oc*4
+      95232: post_pw2_bc (1, 32, 16) f16x2 broadcast -> k*64 + oc*4
+      97280: post_dw_bc_b (16) f16x2 broadcast
+      97344: post_pw1_bc_b (32) f16x2 broadcast
+      97472: post_pw2_bc_b (16) f16x2 broadcast
+      97536: clamp/magic f16x2 constants (-128, 127, 0, 1024)
       81568: post_dw_b  (16) scale 1/64
       81600: post_pw1_b (32) scale 1/32
       81664: post_pw2_b (16) scale 1/32
@@ -102,6 +112,43 @@ def expand(raw: bytes) -> bytes:
         assert np.all(np.isfinite(bf)), f"{name} bias overflow"
         b = bf.tobytes()
         out[dst:dst + len(b)] = b
+
+    ct_f32 = np.frombuffer(raw, dtype=np.int8, count=4 * 8 * 16, offset=26752)
+    ct_f32 = ct_f32.astype(np.float32)
+    out[81920:81920 + ct_f32.nbytes] = ct_f32.tobytes()
+
+    # Duplicated-half (f16x2 broadcast) copies of the POST weights/biases so
+    # the kernels can feed a 32-bit scalar dword directly to v_pk_fma_f16 with
+    # no s_bfe weight extraction.
+    bcast_specs = [
+        ("post_dw", 23040, 9, 16, 16, 83968, 1.0 / 64.0),
+        ("post_pw1", 25472, 1, 32, 16, 93184, 1.0 / 32.0),
+        ("post_pw2", 26112, 1, 16, 32, 95232, 1.0 / 32.0),
+    ]
+    for name, src, taps, oc, ic, dst, scale in bcast_specs:
+        w = np.frombuffer(raw, dtype=np.int8, count=taps * oc * ic, offset=src)
+        w = w.reshape(taps, oc, ic).transpose(0, 2, 1).astype(np.float32) * scale
+        wt = w.astype(np.float16)
+        dup = np.repeat(wt.reshape(-1), 2)
+        b = dup.tobytes()
+        assert dst + len(b) <= 98304, f"{name} bcast overflow"
+        out[dst:dst + len(b)] = b
+
+    bcast_bias = [
+        ("post_dw_b", 25344, 16, 97280, 1.0 / 64.0),
+        ("post_pw1_b", 25984, 32, 97344, 1.0 / 32.0),
+        ("post_pw2_b", 26624, 16, 97472, 1.0 / 32.0),
+    ]
+    for name, src, count, dst, scale in bcast_bias:
+        bi = np.frombuffer(raw, dtype=np.int32, count=count, offset=src)
+        bf = (bi.astype(np.float32) * scale).astype(np.float16)
+        dup = np.repeat(bf, 2)
+        b = dup.tobytes()
+        assert dst + len(b) <= 98304, f"{name} bcast bias overflow"
+        out[dst:dst + len(b)] = b
+
+    consts = np.array([-128.0, -128.0, 127.0, 127.0, 0.0, 0.0, 1024.0, 1024.0], dtype=np.float16)
+    out[97536:97536 + consts.nbytes] = consts.tobytes()
 
     for name, src, dst in WINO_SPECS:
         g = np.frombuffer(raw, dtype=np.int8, count=9 * 16 * 16, offset=src)
