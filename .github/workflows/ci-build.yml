@@ -19,6 +19,7 @@ jobs:
     outputs:
       targets: ${{ steps.discover.outputs.targets }}
       run_full_411: ${{ steps.discover.outputs.run_full_411 }}
+      docs_only: ${{ steps.discover.outputs.docs_only }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,10 +50,19 @@ jobs:
           ]
           all_names = [t["name"] for t in all_targets]
 
+          def is_doc_path(p: str) -> bool:
+              return (
+                  p.startswith("docs/")
+                  or p.endswith(".md")
+                  or p.startswith(".agents/skills/")
+                  or p == ".github/pull_request_template.md"
+              )
+
           event = os.environ.get("EVENT_NAME", "")
           base_ref = os.environ.get("BASE_REF", "")
           selected = list(all_names)
           run_full_411 = True
+          docs_only = False
 
           if event == "pull_request" and base_ref:
               diff = subprocess.check_output(
@@ -60,6 +70,7 @@ jobs:
                   text=True,
               ).splitlines()
               changed = [p.strip() for p in diff if p.strip()]
+              docs_only = bool(changed) and all(is_doc_path(p) for p in changed)
               full_411_prefixes = (
                   "provider/shaders/reimpl411/",
                   "provider/shaders/kernel_pins.json",
@@ -71,6 +82,8 @@ jobs:
 
               # If a PR only edits files inside specific plugin target folders, build
               # generic + those touched targets; otherwise build all discovered targets.
+              # Doc files and tests don't count as "outside targets", so a target shader
+              # change alongside docs/tests still builds only the touched target(s).
               target_dirs = {t["dir"]: t["name"] for t in all_targets if t.get("dir")}
               touched_targets = set()
               touched_outside_targets = False
@@ -81,21 +94,24 @@ jobs:
                           touched_targets.add(name)
                           matched = True
                           break
-                  if not matched and not p.startswith(("docs/", "tests/", "CONTRIBUTING.md", "README.md", ".github/pull_request_template.md")):
+                  if not matched and not is_doc_path(p) and not p.startswith("tests/"):
                       touched_outside_targets = True
               if touched_targets and not touched_outside_targets:
                   selected = ["generic"] + sorted(t for t in touched_targets if t != "generic")
 
           print(f"Selected Lite targets: {selected}")
           print(f"Run Full 4.1.1 build:  {run_full_411}")
+          print(f"Docs-only PR:          {docs_only}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as fh:
               fh.write(f"targets={json.dumps(selected)}\n")
               fh.write(f"run_full_411={'true' if run_full_411 else 'false'}\n")
+              fh.write(f"docs_only={'true' if docs_only else 'false'}\n")
           PY
 
   build-host-tools:
     name: Build Host Tools (MinGW-w64)
     needs: cpu-tests
+    if: needs.cpu-tests.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -148,6 +164,7 @@ jobs:
   build-lite-target:
     name: Build Lite (${{ matrix.target }})
     needs: cpu-tests
+    if: needs.cpu-tests.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -250,7 +267,7 @@ jobs:
   build-full-411:
     name: Build Full 4.1.1 (Windows MSVC, pinned DXC)
     needs: cpu-tests
-    if: needs.cpu-tests.outputs.run_full_411 == 'true'
+    if: needs.cpu-tests.outputs.docs_only != 'true' && needs.cpu-tests.outputs.run_full_411 == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -326,7 +343,8 @@ jobs:
 
   warp-smoke:
     name: Windows WARP End-to-End D3D12 Smoke
-    needs: [build-host-tools, build-lite-target]
+    needs: [cpu-tests, build-host-tools, build-lite-target]
+    if: needs.cpu-tests.outputs.docs_only != 'true'
     runs-on: windows-latest
     steps:
       - name: Download host tools
