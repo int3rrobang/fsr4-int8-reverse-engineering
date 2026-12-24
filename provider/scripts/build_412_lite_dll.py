@@ -286,6 +286,7 @@ def main():
     ap.add_argument("--override-shader", action="append", default=[], metavar="PIX=PATH",
                     help="Override a pass shader source path (repeatable; absolute paths allowed; for testing)")
     ap.add_argument("--list-targets", action="store_true", help="List available builtin and plugin targets and exit")
+    ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON (with --list-targets)")
     ap.add_argument("--vega-fix", action="store_true", help="Alias for --target vega-fix")
     ap.add_argument("--vega-fp16", action="store_true", help="Alias for --target vega-fp16")
     ap.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4), help="Parallel DXC compile workers")
@@ -296,15 +297,69 @@ def main():
     args = ap.parse_args()
 
     if args.list_targets:
-        print("Builtin targets: generic, vega-fix, vega-fp16 (accuracy_tier=exact)")
+        builtin_meta = [
+            {
+                "name": "generic",
+                "builtin": True,
+                "accuracy_tier": "exact",
+                "t18_layout": "std",
+                "aliases": [],
+                "dir": None,
+                "description": "Generic SM6.6 DP4a target (100% bit-exact).",
+                "release_default": True,
+            },
+            {
+                "name": "vega-fix",
+                "builtin": True,
+                "accuracy_tier": "exact",
+                "t18_layout": "std",
+                "aliases": [],
+                "dir": None,
+                "description": "Vega / RDNA 1 dot4AddPacked dynamic-XOR workaround (100% bit-exact).",
+                "release_default": True,
+            },
+            {
+                "name": "vega-fp16",
+                "builtin": True,
+                "accuracy_tier": "approximate",
+                "t18_layout": "std",
+                "aliases": [],
+                "dir": None,
+                "description": "Experimental FP16-dot4 target (approximate; rounds products > 2048).",
+                "release_default": False,
+            },
+        ]
+        plugin_meta = []
         seen = set()
         for spec in plugin_targets.values():
             if spec["name"] in seen:
                 continue
             seen.add(spec["name"])
-            aliases = f" (aliases: {', '.join(spec.get('aliases', []))})" if spec.get("aliases") else ""
-            tier = spec.get("accuracy_tier", "exact")
-            print(f"Plugin target  : {spec['name']}{aliases} [accuracy_tier={tier}] — {spec.get('description', '')}")
+            rel_dir = None
+            if spec.get("dir") is not None:
+                rel_dir = Path(spec["dir"]).resolve().relative_to(PUBLIC_ROOT).as_posix()
+            plugin_meta.append({
+                "name": spec["name"],
+                "builtin": False,
+                "accuracy_tier": spec.get("accuracy_tier", "exact"),
+                "t18_layout": spec.get("t18_layout", "std"),
+                "aliases": list(spec.get("aliases", [])),
+                "dir": rel_dir,
+                "description": spec.get("description", ""),
+                "gpus": list(spec.get("gpus", [])),
+                "has_dot4": spec.get("has_dot4", True),
+                "release_default": bool(spec.get("release_default", True)),
+            })
+        if args.json:
+            print(json.dumps({
+                "schema": "fsr4_lite_targets_v1",
+                "targets": builtin_meta + plugin_meta,
+            }, indent=2))
+            return 0
+        print("Builtin targets: generic (exact), vega-fix (exact), vega-fp16 (approximate)")
+        for item in plugin_meta:
+            aliases = f" (aliases: {', '.join(item['aliases'])})" if item["aliases"] else ""
+            print(f"Plugin target  : {item['name']}{aliases} [accuracy_tier={item['accuracy_tier']}] — {item['description']}")
         return 0
 
     if not args.dll or not args.ffx_sdk_root:

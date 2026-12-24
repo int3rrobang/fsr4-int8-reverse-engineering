@@ -377,7 +377,43 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--vega-fix", action="store_true")
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--json-out", type=Path, default=None)
+    ap.add_argument("--check-anchors", action="store_true",
+                    help="CPU-only dry-run: verify every mutant anchor patches cleanly (and compiles if --dxc is given)")
     args = ap.parse_args(argv)
+
+    if args.check_anchors:
+        check_mutants: list[Mutant] = []
+        if args.mode in ("chain", "all"):
+            check_mutants += CHAIN_MUTANTS
+        if args.mode in ("dll", "all"):
+            check_mutants += DLL_MUTANTS
+        if not BASE_TEMPLATE.is_file():
+            print(f"[FAIL] missing base template: {BASE_TEMPLATE}", file=sys.stderr)
+            return 1
+        failures = 0
+        with tempfile.TemporaryDirectory(prefix="fsr4_anchor_check_") as tmp:
+            tmp_root = Path(tmp)
+            for mutant in check_mutants:
+                src_path = SHADERS_ROOT / mutant.shader
+                if not src_path.is_file():
+                    print(f"[FAIL] {mutant.name}: missing shader {mutant.shader}", file=sys.stderr)
+                    failures += 1
+                    continue
+                try:
+                    orig = src_path.read_text(encoding="utf8")
+                    patched = mutant.mutate(orig)
+                    if patched == orig:
+                        raise RuntimeError("patch produced identical output")
+                    out_shader = _write_mirror(tmp_root / mutant.name, mutant)
+                    if not out_shader.is_file():
+                        raise RuntimeError("mirror shader not written")
+                    print(f"[OK] {mutant.kind:<5} {mutant.name:<26} ({mutant.shader})")
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[FAIL] {mutant.name}: {exc}", file=sys.stderr)
+                    failures += 1
+        print(f"anchor check: {'PASS' if failures == 0 else 'FAIL'} "
+              f"({len(check_mutants) - failures}/{len(check_mutants)} mutants)")
+        return 0 if failures == 0 else 1
 
     if args.mode in ("chain", "all"):
         if not args.fixtures_dir:

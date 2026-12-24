@@ -154,6 +154,7 @@ def run_oracle(
     adapter: str | None,
     report_diff: bool = False,
     runner: list[str] | None = None,
+    warp: bool = False,
 ) -> dict[str, Any]:
     if runner:
         oracle_s = _runner_path(oracle)
@@ -179,6 +180,8 @@ def run_oracle(
         cmd += ["--ref", ref_s]
     if adapter:
         cmd += ["--adapter", adapter]
+    if warp:
+        cmd.append("--warp")
     if report_diff:
         cmd.append("--report-diff")
     cmd += extra
@@ -447,6 +450,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ref", default=None, help="reference provider DLL for byte comparison")
     parser.add_argument("--oracle", default=None, help="path to ffx_oracle.exe (auto-located if omitted)")
     parser.add_argument("--adapter", default=None, help="adapter description substring")
+    parser.add_argument("--warp", action="store_true", help="run on Microsoft WARP software D3D12 adapter")
+    parser.add_argument("--cases", default=None, help="comma-separated subset of matrix case names to run")
     parser.add_argument(
         "--runner",
         default=None,
@@ -493,9 +498,19 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with FileLock(lock_path):
-            for name, render, output, frames, extra in CASES:
+            selected_cases = CASES
+            if args.cases:
+                wanted = [s.strip() for s in args.cases.split(",") if s.strip()]
+                known = {c[0] for c in CASES}
+                unknown = [w for w in wanted if w not in known]
+                if unknown:
+                    print(f"[fatal] unknown --cases: {', '.join(unknown)}", file=sys.stderr)
+                    return 2
+                selected_cases = [c for c in CASES if c[0] in set(wanted)]
+            for name, render, output, frames, extra in selected_cases:
                 run = run_oracle(oracle, dll, render, output, frames, extra, ref,
-                                 args.adapter, report_diff=args.tier != "exact", runner=runner)
+                                 args.adapter, report_diff=args.tier != "exact", runner=runner,
+                                 warp=args.warp)
                 case = summarize_case(name, render, output, frames, extra, run, tier=args.tier)
                 cases.append(case)
                 data = run.get("data")
@@ -515,7 +530,7 @@ def main(argv: list[str] | None = None) -> int:
                 for name, render, output, frames in TIMING_LEGS:
                     run = run_oracle(
                         oracle, dll, render, output, frames, ["--stages"], ref, args.adapter,
-                        report_diff=args.tier != "exact", runner=runner,
+                        report_diff=args.tier != "exact", runner=runner, warp=args.warp,
                     )
                     timings.append(summarize_timing(name, render, output, frames, run))
                     data = run.get("data")
@@ -530,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[fatal] {exc}", file=sys.stderr)
         return 2
 
-    matrix_ok = all(c["passed"] for c in cases) and len(cases) == len(CASES)
+    matrix_ok = all(c["passed"] for c in cases) and len(cases) == len(selected_cases)
     timings_ok = all(t["passed"] for t in timings)
     all_passed = matrix_ok and timings_ok
 
