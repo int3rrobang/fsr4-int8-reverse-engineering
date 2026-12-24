@@ -1,0 +1,116 @@
+{
+  "shader": "autoresearch\\tracks\\lite_1080_vega_fast_pre\\pre_rev_411_fast.hlsl",
+  "ref_shader": "provider\\shaders\\targets\\vega_gfx9\\pre_rev_411_vega.hlsl",
+  "defines": "",
+  "ref_defines": "",
+  "dispatch": "120,68,1",
+  "a_sha256": "756c5c493dbf354f2acce2a4b2c12658ff797e93a41aae5500f6b89b52f447b1",
+  "ref_sha256": "0b3c51d17bd8380a364dc8541cdd856f393a6bd0b29a3d3004f27bc4cb31ab58",
+  "note": "Round 2: wave-uniform stem remap + pre-expanded FP32 t18[81920] + bilinear history + no dilate + folded mu-law",
+  "stable_power": true,
+  "unlocked": false,
+  "metrics": {
+    "u11": {
+      "bytes": 8342464,
+      "mismatch_bytes": 207254,
+      "psnr_db": 55.560557345726984,
+      "rmse": 0.4251207596873431,
+      "bias": 0.0015403123106075135,
+      "mean_abs": 0.037843975113347805,
+      "max_abs": 70,
+      "nonfinite": 0
+    },
+    "u3": {
+      "samples": 6220800,
+      "mismatch_bytes": 13661782,
+      "psnr_db": 51.578179702803865,
+      "psnr_db_peak1": 49.7905660134151,
+      "peak": 1.228515625,
+      "rmse": 0.0032394531194711055,
+      "bias": 0.00018714225734584033,
+      "mean_abs": 0.00033255855669267476,
+      "max_abs": 0.509033203125,
+      "nonfinite": 0
+    }
+  },
+  "gate": {
+    "u3_psnr_ok": true,
+    "u11_psnr_ok": true,
+    "u3_finite": true,
+    "u11_finite": true,
+    "bias_ok": true,
+    "pass": true
+  },
+  "result": {
+    "schema": "pre_bench_v1",
+    "adapter": "AMD Radeon(TM) Vega 8 Graphics",
+    "timestamp_freq_hz": 25000000,
+    "stable_power_requested": true,
+    "stable_power_enabled": true,
+    "device_removed_reason": "0x0",
+    "mode": "ab",
+    "dispatch_a": [
+      120,
+      68,
+      1
+    ],
+    "dispatch_b": [
+      120,
+      68,
+      1
+    ],
+    "correctness": {
+      "u11_compare_bytes": 8342464,
+      "u11_mismatch_bytes": 207254,
+      "a_u11_fnv1a": "e6d4ce8df79e66d7",
+      "b_u11_fnv1a": "37f92e43ee3f6677",
+      "u3_compare_bytes": 16588800,
+      "u3_mismatch_bytes": 6880243,
+      "a_u3_fnv1a": "74be1303f6dc53e8",
+      "b_u3_fnv1a": "fb0b6beb6bfa589a",
+      "exact": false
+    },
+    "leg_a": {
+      "median_us": 2996,
+      "p05_us": 2854.24,
+      "p95_us": 3118.4,
+      "mean_us": 2974.6816,
+      "std_us": 99.10463834,
+      "iters": 20,
+      "pair_medians_us": [
+        3012.16,
+        2896.32,
+        2961.92,
+        2999.36,
+        2883.84
+      ]
+    },
+    "leg_b": {
+      "median_us": 5398.24,
+      "p05_us": 5147.04,
+      "p95_us": 5431.52,
+      "mean_us": 5308.9088,
+      "std_us": 121.9259125,
+      "iters": 20,
+      "pair_medians_us": [
+        5406.24,
+        5154.4,
+        5407.52,
+        5402.24,
+        5152.48
+      ]
+    },
+    "ab_summary": {
+      "delta_us": 2402.24,
+      "speedup_pct": -80.18157543,
+      "pair_deltas_us": [
+        2394.08,
+        2258.08,
+        2445.6,
+        2402.88,
+        2268.64
+      ],
+      "paired_t_stat": 61.95098742
+    }
+  }
+}
