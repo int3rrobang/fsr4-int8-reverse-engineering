@@ -19,7 +19,7 @@ REPO = PUBLIC.parent
 DXC_DEFAULT = r"C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe"
 BENCH_DEFAULT = TRACK / "pre_bench" / "build" / "Release" / "pre_bench.exe"
 PRE_DIR_DEFAULT = REPO / "bench" / "inputs" / "411_quality_p4" / "fixture"
-T18_DEFAULT = Path(r"D:\fsr_work\fixtures\lite_1080\t18_lite_std.bin")
+T18_DEFAULT = Path(r"<fixtures>\t18_lite_std.bin")
 LOCK_DEFAULT = REPO / "bench" / ".gpu-benchmark.lock"
 
 ENTRY = "fsr4_model_v07_fp8_no_scale_prepass"

@@ -24,7 +24,7 @@ adjacent output channels into one `float16_t2` packed FMA (FP16 path) or load
 activation scalar.
 
 Never commit the generated .bin: pass --out-dir pointing outside the repo
-(e.g. D:/fsr_work/fixtures/lite_1080).
+(e.g. <fixtures>).
 """
 from __future__ import annotations
 

@@ -129,8 +129,8 @@ the shader ships Variant B.
 
 ```sh
 python gen_t18_pre_f32.py \
-  --src D:/fsr_work/fixtures/lite_1080/t18_lite_std.bin \
-  --dst D:/fsr_work/scratch/t18_pre_f32.bin
+  --src <fixtures>/t18_lite_std.bin \
+  --dst <scratch>/t18_pre_f32.bin
 ```
 
 Bias remains FP32 at `t18[1024..1087)` (unchanged).
@@ -201,14 +201,14 @@ Example (stable power, 5 pairs):
 
 ```sh
 python gen_t18_pre_f32.py \
-  --src D:/fsr_work/fixtures/lite_1080/t18_lite_std.bin \
-  --dst D:/fsr_work/scratch/t18_pre_f32.bin
+  --src <fixtures>/t18_lite_std.bin \
+  --dst <scratch>/t18_pre_f32.bin
 
 python run_fast.py \
   --shader pre_rev_411_fast.hlsl \
   --ref-shader provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl \
   --dxc <dxc.exe> --bench <pre_bench.exe> \
-  --pre-dir <411_quality_p4/fixture> --t18 D:/fsr_work/scratch/t18_pre_f32.bin \
+  --pre-dir <411_quality_p4/fixture> --t18 <scratch>/t18_pre_f32.bin \
   --stable-power --warmup 10 --iters 20 --pairs 5
 ```
 
