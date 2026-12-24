@@ -248,77 +248,81 @@ jobs:
           retention-days: 1
 
   build-full-411:
-    name: Build Full 4.1.1 (MinGW-w64)
+    name: Build Full 4.1.1 (Windows MSVC, pinned DXC)
     needs: cpu-tests
     if: needs.cpu-tests.outputs.run_full_411 == 'true'
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install toolchain
+      # kernel_pins.json is pinned to DXC 1.9.2602.17 (Windows build). The Linux
+      # build of the same revision embeds a different compiler stamp, so the
+      # byte-exact pin check requires the Windows DXC binary.
+      - name: Install pinned Microsoft DXC 1.9.2602.17
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            mingw-w64 ninja-build cmake python3 jq curl
-
-      - name: Install Microsoft Linux DXC
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/dxc"
-          URL=$(curl -fsSL https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/latest \
-            | jq -r '.assets[] | select(.name | test("linux_dxc.*x86_x64\\.tar\\.gz$")) | .browser_download_url' \
-            | head -n1)
-          if [ -z "${URL:-}" ]; then
-            URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
-          fi
-          curl -fsSL "$URL" -o "$RUNNER_TEMP/dxc.tar.gz"
-          tar -xzf "$RUNNER_TEMP/dxc.tar.gz" -C "$RUNNER_TEMP/dxc"
-          echo "$RUNNER_TEMP/dxc/bin" >> "$GITHUB_PATH"
-          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "dxc"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP "dxc.zip"
+          curl.exe -fsSL "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2602/dxc_2026_02_20.zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw "dxc download failed ($LASTEXITCODE)" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $dxc = Join-Path $dir "bin/x64/dxc.exe"
+          if (-not (Test-Path $dxc)) { throw "missing $dxc" }
+          & $dxc --version
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Cache Full 4.1.1 DXBC outputs
         uses: actions/cache@v4
         with:
           path: .dxbc_cache
-          key: dxbc-full411-${{ hashFiles('provider/shaders/reimpl411/**', 'provider/shaders/candidates/ae_411_ours/**') }}
+          key: dxbc-full411-win-${{ hashFiles('provider/shaders/reimpl411/**', 'provider/shaders/candidates/ae_411_ours/**') }}
           restore-keys: |
-            dxbc-full411-
+            dxbc-full411-win-
 
       - name: Checkout FidelityFX-SDK (sparse)
+        shell: pwsh
         run: |
-          set -euo pipefail
-          SDK="$RUNNER_TEMP/ffx-sdk"
-          git clone --depth 1 --branch "$FFX_SDK_TAG" --filter=blob:none --sparse \
-            https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git "$SDK"
-          cd "$SDK"
-          git sparse-checkout set --no-cone \
-            '/Kits/FidelityFX/api/include/' \
-            '/Kits/FidelityFX/api/internal/' \
-            '/Kits/FidelityFX/upscalers/include/' \
-            '/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr1/' \
-            '/Kits/FidelityFX/upscalers/fsr3/include/gpu/spd/' \
-            '/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll'
-          echo "FFX_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "OFFICIAL_DLL=$SDK/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll" >> "$GITHUB_ENV"
+          $ErrorActionPreference = "Stop"
+          $sdk = Join-Path $env:RUNNER_TEMP "ffx-sdk"
+          git clone --depth 1 --branch $env:FFX_SDK_TAG --filter=blob:none --sparse `
+            https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $sdk
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed ($LASTEXITCODE)" }
+          Push-Location $sdk
+          try {
+            git sparse-checkout set --no-cone `
+              "/Kits/FidelityFX/api/include/" `
+              "/Kits/FidelityFX/api/internal/" `
+              "/Kits/FidelityFX/upscalers/include/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr1/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/spd/" `
+              "/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+            if ($LASTEXITCODE -ne 0) { throw "git sparse-checkout failed ($LASTEXITCODE)" }
+          } finally { Pop-Location }
+          $dll = Join-Path $sdk "Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+          if (-not (Test-Path $dll)) { throw "missing $dll" }
+          "FFX_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OFFICIAL_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Cross-compile Full 4.1.1 generic DLL
+      - name: Build Full 4.1.1 generic DLL + smoke test
+        shell: pwsh
         run: |
-          set -euo pipefail
-          python3 provider/scripts/build_411_dll.py \
-            --target generic \
-            --dll "$OFFICIAL_DLL" \
-            --ffx-sdk-root "$FFX_SDK_ROOT" \
-            --mingw \
-            --jobs 4 \
-            --build-dir "$RUNNER_TEMP/build_411" \
-            --gen-dir "$RUNNER_TEMP/build_411/gen"
-          dll="$(find "$RUNNER_TEMP/build_411" -name amd_fidelityfx_upscaler_dx12.dll | head -n1)"
-          test -f "$dll" || { echo "ERROR: missing built Full 4.1.1 DLL"; exit 1; }
-          dump="$(x86_64-w64-mingw32-objdump -p "$dll")"
-          for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery; do
-            grep -qE "[[:space:]]$sym\$" <<< "$dump" || { echo "ERROR: missing $sym"; exit 1; }
-          done
+          $ErrorActionPreference = "Stop"
+          python provider/scripts/build_411_dll.py `
+            --target generic `
+            --dll $env:OFFICIAL_DLL `
+            --ffx-sdk-root $env:FFX_SDK_ROOT `
+            --dxc $env:DXC `
+            --jobs 4 `
+            --smoke `
+            --build-dir "$env:RUNNER_TEMP/build_411" `
+            --gen-dir "$env:RUNNER_TEMP/build_411/gen"
+          if ($LASTEXITCODE -ne 0) { throw "Full 4.1.1 build/smoke failed ($LASTEXITCODE)" }
+          $dll = Get-ChildItem -Path "$env:RUNNER_TEMP/build_411" -Recurse -Filter amd_fidelityfx_upscaler_dx12.dll | Select-Object -First 1
+          if (-not $dll) { throw "missing built Full 4.1.1 DLL" }
+          Write-Host "Built Full 4.1.1 DLL: $($dll.FullName) ($($dll.Length) bytes)"
 
   warp-smoke:
     name: Windows WARP End-to-End D3D12 Smoke
@@ -341,6 +345,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export MSYS_NO_PATHCONV=1
           SDK="$RUNNER_TEMP/ffx-sdk"
           git clone --depth 1 --branch "$FFX_SDK_TAG" --filter=blob:none --sparse \
             https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git "$SDK"

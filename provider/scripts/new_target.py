@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -166,7 +165,7 @@ python3 provider/scripts/build_412_lite_dll.py \\
 
 ```bash
 python3 provider/scripts/verify_dll.py \\
-  --dll provider/build_lite_{slug}/Release/amd_fidelityfx_upscaler_dx12.dll \\
+  --dll provider/host/build_lite_{slug}/Release/amd_fidelityfx_upscaler_dx12.dll \\
   --ref /path/to/official/amd_fidelityfx_upscaler_dx12.dll \\
   --tier {tier} \\
   --json-out gpu_report_{slug}.json
