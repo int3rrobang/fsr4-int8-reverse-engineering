@@ -1,4 +1,4 @@
-name: CI Build (Linux -> Windows MinGW)
+name: CI Build & Verification
 
 on:
   push:
@@ -13,8 +13,146 @@ env:
   FFX_SDK_TAG: v2.4.0
 
 jobs:
-  cross-build:
+  cpu-tests:
+    name: CPU Tests & Target Discovery
     runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.discover.outputs.targets }}
+      run_full_411: ${{ steps.discover.outputs.run_full_411 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run CPU preflight suite (unit, contract, anchor, privacy tests)
+        run: python3 tests/preflight.py
+
+      - name: Discover Lite target matrix & Full 4.1.1 trigger
+        id: discover
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+
+          out = subprocess.check_output(
+              ["python3", "provider/scripts/build_412_lite_dll.py", "--list-targets", "--json"],
+              text=True,
+          )
+          payload = json.loads(out)
+          all_targets = [
+              t for t in payload["targets"]
+              if t.get("release_default", True) or not t.get("builtin", False)
+          ]
+          all_names = [t["name"] for t in all_targets]
+
+          event = os.environ.get("EVENT_NAME", "")
+          base_ref = os.environ.get("BASE_REF", "")
+          selected = list(all_names)
+          run_full_411 = True
+
+          if event == "pull_request" and base_ref:
+              diff = subprocess.check_output(
+                  ["git", "diff", "--name-only", f"origin/{base_ref}...HEAD"],
+                  text=True,
+              ).splitlines()
+              changed = [p.strip() for p in diff if p.strip()]
+              full_411_prefixes = (
+                  "provider/shaders/reimpl411/",
+                  "provider/shaders/kernel_pins.json",
+                  "provider/scripts/build_411_dll.py",
+                  "provider/host/",
+                  "cmake/",
+              )
+              run_full_411 = any(p.startswith(full_411_prefixes) for p in changed)
+
+              # If a PR only edits files inside specific plugin target folders, build
+              # generic + those touched targets; otherwise build all discovered targets.
+              target_dirs = {t["dir"]: t["name"] for t in all_targets if t.get("dir")}
+              touched_targets = set()
+              touched_outside_targets = False
+              for p in changed:
+                  matched = False
+                  for d, name in target_dirs.items():
+                      if p.startswith(d + "/"):
+                          touched_targets.add(name)
+                          matched = True
+                          break
+                  if not matched and not p.startswith(("docs/", "tests/", "CONTRIBUTING.md", "README.md", ".github/pull_request_template.md")):
+                      touched_outside_targets = True
+              if touched_targets and not touched_outside_targets:
+                  selected = ["generic"] + sorted(t for t in touched_targets if t != "generic")
+
+          print(f"Selected Lite targets: {selected}")
+          print(f"Run Full 4.1.1 build:  {run_full_411}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as fh:
+              fh.write(f"targets={json.dumps(selected)}\n")
+              fh.write(f"run_full_411={'true' if run_full_411 else 'false'}\n")
+          PY
+
+  build-host-tools:
+    name: Build Host Tools (MinGW-w64)
+    needs: cpu-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 + CMake + Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mingw-w64 ninja-build cmake python3
+
+      - name: Build host tools + chain_bench
+        run: |
+          set -euo pipefail
+          TC="$GITHUB_WORKSPACE/cmake/mingw-w64-x86_64.cmake"
+          cmake -S provider/host -B "$RUNNER_TEMP/host-tools" \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFSR411_BUILD_PROVIDER=OFF
+          cmake --build "$RUNNER_TEMP/host-tools" --parallel
+          cmake -S autoresearch/chain_bench -B "$RUNNER_TEMP/chain-bench" \
+            -DCMAKE_TOOLCHAIN_FILE="$TC" \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/chain-bench" --parallel
+
+      - name: Verify static runtime on host executables
+        run: |
+          set -euo pipefail
+          for exe in \
+            "$RUNNER_TEMP/host-tools/ffx_oracle.exe" \
+            "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" \
+            "$RUNNER_TEMP/chain-bench/chain_bench.exe"; do
+            test -f "$exe" || { echo "ERROR: missing built tool $exe"; exit 1; }
+            dump="$(x86_64-w64-mingw32-objdump -p "$exe")"
+            if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
+              echo "ERROR: $exe depends on a MinGW runtime DLL"
+              exit 1
+            fi
+          done
+
+      - name: Upload host tools for WARP smoke test
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-tools-win64
+          path: |
+            ${{ runner.temp }}/host-tools/ffx_oracle.exe
+            ${{ runner.temp }}/host-tools/ffx411_smoke.exe
+          retention-days: 1
+
+  build-lite-target:
+    name: Build Lite (${{ matrix.target }})
+    needs: cpu-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJson(needs.cpu-tests.outputs.targets) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,29 +173,20 @@ jobs:
           if [ -z "${URL:-}" ]; then
             URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
           fi
-          echo "DXC asset: $URL"
           curl -fsSL "$URL" -o "$RUNNER_TEMP/dxc.tar.gz"
           tar -xzf "$RUNNER_TEMP/dxc.tar.gz" -C "$RUNNER_TEMP/dxc"
           echo "$RUNNER_TEMP/dxc/bin" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/dxc/bin/dxc" --version
 
-      - name: Python syntax + privacy/binary audit
-        run: |
-          set -euo pipefail
-          python3 -m py_compile provider/scripts/*.py autoresearch/*.py
-          # Split literals keep this workflow itself free of the audited strings.
-          PRIVACY_REGEX="ko""sta|Insane""RamZes|GOG\\.""Rip|C:\\\\""Users|D:\\\\""pro""jects|amd""viz|cybo""man"
-          if grep -RniE "$PRIVACY_REGEX" \
-              provider/host provider/scripts autoresearch/chain_bench autoresearch/tracks \
-              autoresearch/eval.py cmake .github docs/LINUX.md README.md; then
-            echo "ERROR: personal path / username found in tracked sources"
-            exit 1
-          fi
-          if git ls-files | grep -Ei '\.(dll|exe|pdb|obj|lib)$'; then
-            echo "ERROR: compiled binaries are tracked in git"
-            exit 1
-          fi
+      - name: Cache DXBC shader outputs
+        uses: actions/cache@v4
+        with:
+          path: .dxbc_cache
+          key: dxbc-lite-${{ matrix.target }}-${{ hashFiles('provider/shaders/**') }}
+          restore-keys: |
+            dxbc-lite-${{ matrix.target }}-
+            dxbc-lite-
 
       - name: Checkout FidelityFX-SDK (sparse)
         run: |
@@ -77,105 +206,174 @@ jobs:
           echo "FFX_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "OFFICIAL_DLL=$SDK/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll" >> "$GITHUB_ENV"
 
-      - name: Verify signedbin DLL carries the 4.1.2 Lite t18 weights
+      - name: Cross-compile 4.1.2 Lite target (${{ matrix.target }})
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, json, os
-          from pathlib import Path
-
-          dll = Path(os.environ["OFFICIAL_DLL"])
-          manifest = json.loads(Path("provider/shaders/reimpl412_lite/manifest_412_lite_1080.json").read_text())
-          up_sha = "4c57292d9963e82dec86134060eef0c2b66214cd1a31a9e9bc73739b5fe2d1d7"
-          data = dll.read_bytes()
-          print(f"signedbin DLL: {dll.name} ({len(data)} bytes)")
-
-          def find(size: int, sha: str) -> int | None:
-              for step in (256, 16):
-                  for off in range(0, len(data) - size + 1, step):
-                      if hashlib.sha256(data[off:off + size]).hexdigest() == sha:
-                          return off
-              return None
-
-          for label, size, sha in (
-              ("t21_lite_std", manifest["t18_size"], manifest["t18_sha256"]),
-              ("t21_lite_up", 27392, up_sha),
-          ):
-              off = find(size, sha)
-              if off is None:
-                  raise SystemExit(
-                      f"ERROR: {dll.name} does not contain {label} "
-                      f"(size={size}, sha256={sha}). The pinned FidelityFX-SDK "
-                      f"tag {os.environ.get('FFX_SDK_TAG')} must ship the 4.1.2 Lite "
-                      "weights in Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll."
-                  )
-              print(f"found {label} @ 0x{off:x} sha256={sha[:16]}...")
-          PY
-
-      - name: Build host tools + chain_bench (MinGW-w64)
-        run: |
-          set -euo pipefail
-          TC="$GITHUB_WORKSPACE/cmake/mingw-w64-x86_64.cmake"
-          cmake -S provider/host -B "$RUNNER_TEMP/host-tools" \
-            -DCMAKE_TOOLCHAIN_FILE="$TC" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DFSR411_BUILD_PROVIDER=OFF
-          cmake --build "$RUNNER_TEMP/host-tools" --parallel
-          cmake -S autoresearch/chain_bench -B "$RUNNER_TEMP/chain-bench" \
-            -DCMAKE_TOOLCHAIN_FILE="$TC" \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/chain-bench" --parallel
-
-      - name: Cross-compile 4.1.2 Lite targets
-        run: |
-          set -euo pipefail
-          for target in generic vega-opt vega-fix; do
-            python3 provider/scripts/build_412_lite_dll.py \
-              --target "$target" \
-              --dll "$OFFICIAL_DLL" \
-              --ffx-sdk-root "$FFX_SDK_ROOT" \
-              --mingw \
-              --no-cache \
-              --jobs 4 \
-              --build-dir "$RUNNER_TEMP/build_lite_$target" \
-              --gen-dir "$RUNNER_TEMP/build_lite_$target/gen"
-          done
+          python3 provider/scripts/build_412_lite_dll.py \
+            --target "${{ matrix.target }}" \
+            --dll "$OFFICIAL_DLL" \
+            --ffx-sdk-root "$FFX_SDK_ROOT" \
+            --mingw \
+            --jobs 4 \
+            --build-dir "$RUNNER_TEMP/build_lite" \
+            --gen-dir "$RUNNER_TEMP/build_lite/gen"
 
       - name: Verify DLL exports and static runtime
         run: |
           set -euo pipefail
-          check_binary() {
-            local path="$1"
-            local dump
-            dump="$(x86_64-w64-mingw32-objdump -p "$path")"
-            echo "== $path"
-            echo "$dump" | grep "DLL Name:" || true
-            if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
-              echo "ERROR: $path depends on a MinGW runtime DLL"
+          dll="$RUNNER_TEMP/build_lite/amd_fidelityfx_upscaler_dx12.dll"
+          if [ ! -f "$dll" ]; then
+            dll="$(find "$RUNNER_TEMP/build_lite" -name amd_fidelityfx_upscaler_dx12.dll | head -n1)"
+          fi
+          test -f "$dll" || { echo "ERROR: missing built DLL for ${{ matrix.target }}"; exit 1; }
+          dump="$(x86_64-w64-mingw32-objdump -p "$dll")"
+          for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery; do
+            if ! grep -qE "[[:space:]]$sym\$" <<< "$dump"; then
+              echo "ERROR: ${{ matrix.target }} DLL is missing export $sym"
               exit 1
             fi
+          done
+          if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
+            echo "ERROR: ${{ matrix.target }} DLL depends on a MinGW runtime DLL"
+            exit 1
+          fi
+          echo "BUILT_DLL=$dll" >> "$GITHUB_ENV"
+
+      - name: Upload generic DLL for WARP smoke test
+        if: matrix.target == 'generic'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lite-generic-dll
+          path: ${{ env.BUILT_DLL }}
+          retention-days: 1
+
+  build-full-411:
+    name: Build Full 4.1.1 (Windows MSVC, pinned DXC)
+    needs: cpu-tests
+    if: needs.cpu-tests.outputs.run_full_411 == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # kernel_pins.json is pinned to DXC 1.9.2602.17 (Windows build). The Linux
+      # build of the same revision embeds a different compiler stamp, so the
+      # byte-exact pin check requires the Windows DXC binary.
+      - name: Install pinned Microsoft DXC 1.9.2602.17
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "dxc"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP "dxc.zip"
+          curl.exe -fsSL "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2602/dxc_2026_02_20.zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw "dxc download failed ($LASTEXITCODE)" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $dxc = Join-Path $dir "bin/x64/dxc.exe"
+          if (-not (Test-Path $dxc)) { throw "missing $dxc" }
+          & $dxc --version
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache Full 4.1.1 DXBC outputs
+        uses: actions/cache@v4
+        with:
+          path: .dxbc_cache
+          key: dxbc-full411-win-${{ hashFiles('provider/shaders/reimpl411/**', 'provider/shaders/candidates/ae_411_ours/**') }}
+          restore-keys: |
+            dxbc-full411-win-
+
+      - name: Checkout FidelityFX-SDK (sparse)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdk = Join-Path $env:RUNNER_TEMP "ffx-sdk"
+          git clone --depth 1 --branch $env:FFX_SDK_TAG --filter=blob:none --sparse `
+            https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $sdk
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed ($LASTEXITCODE)" }
+          Push-Location $sdk
+          try {
+            git sparse-checkout set --no-cone `
+              "/Kits/FidelityFX/api/include/" `
+              "/Kits/FidelityFX/api/internal/" `
+              "/Kits/FidelityFX/upscalers/include/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr1/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/spd/" `
+              "/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+            if ($LASTEXITCODE -ne 0) { throw "git sparse-checkout failed ($LASTEXITCODE)" }
+          } finally { Pop-Location }
+          $dll = Join-Path $sdk "Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+          if (-not (Test-Path $dll)) { throw "missing $dll" }
+          "FFX_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OFFICIAL_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build Full 4.1.1 generic DLL + smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python provider/scripts/build_411_dll.py `
+            --target generic `
+            --dll $env:OFFICIAL_DLL `
+            --ffx-sdk-root $env:FFX_SDK_ROOT `
+            --dxc $env:DXC `
+            --jobs 4 `
+            --smoke `
+            --build-dir "$env:RUNNER_TEMP/build_411" `
+            --gen-dir "$env:RUNNER_TEMP/build_411/gen"
+          if ($LASTEXITCODE -ne 0) { throw "Full 4.1.1 build/smoke failed ($LASTEXITCODE)" }
+          $dll = Get-ChildItem -Path "$env:RUNNER_TEMP/build_411" -Recurse -Filter amd_fidelityfx_upscaler_dx12.dll | Select-Object -First 1
+          if (-not $dll) { throw "missing built Full 4.1.1 DLL" }
+          Write-Host "Built Full 4.1.1 DLL: $($dll.FullName) ($($dll.Length) bytes)"
+
+  warp-smoke:
+    name: Windows WARP End-to-End D3D12 Smoke
+    needs: [build-host-tools, build-lite-target]
+    runs-on: windows-latest
+    steps:
+      - name: Download host tools
+        uses: actions/download-artifact@v4
+        with:
+          name: host-tools-win64
+          path: warp-bin
+
+      - name: Download built generic Lite DLL
+        uses: actions/download-artifact@v4
+        with:
+          name: lite-generic-dll
+          path: warp-bin
+
+      # The official AMD 4.1.2 signedbin DLL crashes on Microsoft WARP (access
+      # violation), so this job smoke-tests our generic DLL standalone and checks
+      # deterministic frame hashes across two runs instead of diffing against it.
+      - name: Run ffx411_smoke + tiny-res ffx_oracle on Microsoft WARP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          ./warp-bin/ffx411_smoke.exe ./warp-bin/amd_fidelityfx_upscaler_dx12.dll
+          if ($LASTEXITCODE -ne 0) { throw "ffx411_smoke failed ($LASTEXITCODE)" }
+
+          function Invoke-WarpOracle([string]$outFile) {
+            $jsonOut = ./warp-bin/ffx_oracle.exe `
+              --warp `
+              --dll ./warp-bin/amd_fidelityfx_upscaler_dx12.dll `
+              --render 320x180 --output 480x270 --frames 2 --json
+            $code = $LASTEXITCODE
+            $jsonOut | Out-File -Encoding utf8 $outFile
+            if ($code -ne 0) { throw "ffx_oracle on WARP failed ($code): $(Get-Content $outFile -Raw)" }
+            $raw = Get-Content $outFile -Raw
+            if (-not $raw) { throw "ffx_oracle produced no JSON" }
+            return ($raw | ConvertFrom-Json)
           }
-          for target in generic vega-opt vega-fix; do
-            dll="$RUNNER_TEMP/build_lite_$target/amd_fidelityfx_upscaler_dx12.dll"
-            if [ ! -f "$dll" ]; then
-              dll="$(find "$RUNNER_TEMP/build_lite_$target" -name amd_fidelityfx_upscaler_dx12.dll | head -n1)"
-            fi
-            test -f "$dll" || { echo "ERROR: missing built DLL for $target"; exit 1; }
-            dump="$(x86_64-w64-mingw32-objdump -p "$dll")"
-            for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery; do
-              if ! grep -qE "[[:space:]]$sym\$" <<< "$dump"; then
-                echo "ERROR: $target DLL is missing export $sym"
-                sed -n '/Export Address Table/,/Import Address Table/p' <<< "$dump" | head -60 || true
-                exit 1
-              fi
-            done
-            check_binary "$dll"
-          done
-          for exe in \
-            "$RUNNER_TEMP/host-tools/ffx_oracle.exe" \
-            "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" \
-            "$RUNNER_TEMP/chain-bench/chain_bench.exe"; do
-            test -f "$exe" || { echo "ERROR: missing built tool $exe"; exit 1; }
-            check_binary "$exe"
-          done
-          echo "All MinGW binaries verified."
+
+          $run1 = Invoke-WarpOracle "warp_oracle_1.json"
+          $run2 = Invoke-WarpOracle "warp_oracle_2.json"
+          Write-Host "WARP adapter: $($run1.adapter)"
+          if (-not $run1.ok) { throw "oracle not ok: $(Get-Content warp_oracle_1.json -Raw)" }
+          foreach ($f in $run1.frames) {
+            if ($f.rc -ne 0 -or $f.removed -ne 0 -or $f.badexp -ne 0 -or $f.nz_ratio -le 0) {
+              throw "bad WARP frame: $($f | ConvertTo-Json -Compress)"
+            }
+          }
+          $h1 = ($run1.frames | ForEach-Object { $_.fnv }) -join ","
+          $h2 = ($run2.frames | ForEach-Object { $_.fnv }) -join ","
+          if ($h1 -ne $h2) { throw "WARP output not deterministic across runs: $h1 vs $h2" }
+          Write-Host "WARP end-to-end D3D12 smoke + deterministic hashes: PASS ($h1)"

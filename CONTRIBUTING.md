@@ -16,16 +16,33 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
      --dll provider/host/build_lite_1080/Release/amd_fidelityfx_upscaler_dx12.dll `
      --json-out gpu_report.json
    ```
-3. Open an Issue or PR sharing `gpu_report.json` (which contains only adapter name, pass timings, hashes, and pass/fail flags — no local paths or usernames).
+3. Validate the report and generate a PR-ready Markdown table (also checks for leaked local paths and tier/speedup compliance):
+   ```powershell
+   python provider/scripts/validate_report.py gpu_report.json --target generic --markdown
+   ```
+4. Open an Issue or PR sharing `gpu_report.json` and the summary table.
 
 ## Track 2: Contribute a Kernel Optimization or New GPU Target
 
-1. **Architecture-specific optimizations** belong in a self-contained folder under `provider/shaders/targets/<arch>/`:
-   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json)). `build_412_lite_dll.py` auto-discovers it with **zero script edits** for standard or `vega_fp32` `t18` layouts. Declare `"accuracy_tier": "exact" | "inexact" | "approximate"` (defaults to `exact` if omitted); `--list-targets` prints each target's tier.
-   - Override HLSL files (must support `LITE_K=1,2,4`, `LITE_UP=0,1`, `FFX_MLSR_COLORSPACE=0..3`, odd output heights, and NativeAA `1.0×`).
-   - `README.md` recording the target GPU(s), measured speedups, and any architecture-specific notes or compiler traps.
+1. **Scaffold a new architecture-specific target in one command** (zero edits needed to build scripts or CI workflows — both `build_412_lite_dll.py` and GitHub Actions auto-discover `provider/shaders/targets/*/target.json`):
+   ```bash
+   python3 provider/scripts/new_target.py \
+     --name rdna2-opt \
+     --dir rdna2_gfx103 \
+     --gpus "AMD Radeon RX 6600 (gfx1032)" \
+     --tier exact \
+     --copy-pass FFX_FSR4_PASS_2
+   ```
+   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json)) declares `"accuracy_tier": "exact" | "inexact" | "approximate"` and `"t18_layout": "std" | "vega_fp32"`.
+   - Override HLSL files must support `LITE_K=1,2,4`, `LITE_UP=0,1`, `FFX_MLSR_COLORSPACE=0..3`, odd output heights, and NativeAA `1.0×`.
+   - `README.md` records the target GPU(s), measured speedups, and any architecture-specific notes or compiler traps.
 2. **Hardware-agnostic DP4A optimizations** that keep standard `dot4add_i8packed` and the 27 KB `t18` layout can go directly into `provider/shaders/reimpl412_lite/`.
-3. **Coding agents:** Point your agent at [`AGENTS.md`](AGENTS.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md).
+3. **Run the fast CPU preflight before pushing** (~1 second, zero GPU required):
+   ```bash
+   python3 tests/preflight.py
+   ```
+   This runs `py_compile`, unit tests for `verify_dll.py` / `eval.py` / `dxc_cache.py` / `vega_dot4_dyn_dxil.py` / `correctness_taxonomy.py`, `target.json` contract checks, `kernel_pins.json` integrity, `mutation_test.py --check-anchors`, and repo-wide privacy/binary checks.
+4. **Coding agents:** Point your agent at [`AGENTS.md`](AGENTS.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md).
 
 ## PR Requirements
 

@@ -10,7 +10,6 @@ permissions:
 
 env:
   FFX_SDK_TAG: v2.4.0
-  LITE_TARGETS: generic vega-opt vega-fix
 
 jobs:
   release:
@@ -18,6 +17,28 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Run CPU preflight suite
+        run: python3 tests/preflight.py
+
+      - name: Discover release Lite targets dynamically
+        id: targets
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          out = subprocess.check_output(
+              ["python3", "provider/scripts/build_412_lite_dll.py", "--list-targets", "--json"],
+              text=True,
+          )
+          payload = json.loads(out)
+          rel = [t for t in payload["targets"] if t.get("release_default", True)]
+          names = [t["name"] for t in rel]
+          print("Release targets:", names)
+          with open(os.environ["RUNNER_TEMP"] + "/release_targets.json", "w", encoding="utf8") as f:
+              json.dump(rel, f, indent=2)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf8") as f:
+              f.write(f"LITE_TARGETS={' '.join(names)}\n")
+          PY
 
       - name: Install toolchain
         run: |
@@ -88,9 +109,7 @@ jobs:
               if off is None:
                   raise SystemExit(
                       f"ERROR: {dll.name} does not contain {label} "
-                      f"(size={size}, sha256={sha}). The pinned FidelityFX-SDK "
-                      f"tag {os.environ.get('FFX_SDK_TAG')} must ship the 4.1.2 Lite "
-                      "weights in Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll."
+                      f"(size={size}, sha256={sha})."
                   )
               print(f"found {label} @ 0x{off:x} sha256={sha[:16]}...")
           PY
@@ -152,32 +171,56 @@ jobs:
           DIST="$RUNNER_TEMP/dist"
           STAGE="$RUNNER_TEMP/stage"
           mkdir -p "$DIST" "$STAGE"
-          for target in $LITE_TARGETS; do
-            dll="$RUNNER_TEMP/build_lite_$target/amd_fidelityfx_upscaler_dx12.dll"
-            if [ ! -f "$dll" ]; then
-              dll="$(find "$RUNNER_TEMP/build_lite_$target" -name amd_fidelityfx_upscaler_dx12.dll | head -n1)"
-            fi
-            pkg="$STAGE/lite_$target"
-            mkdir -p "$pkg"
-            cp "$dll" "$pkg/amd_fidelityfx_upscaler_dx12.dll"
-            cp LICENSE NOTICE.md "$pkg/"
-            cat > "$pkg/README_INSTALL.txt" <<EOF
-          FSR 4.1.2 Lite provider DLL — target: $target
+          python3 - <<'PY'
+          import json, os, shutil, subprocess
+          from pathlib import Path
 
-          Install:
-            * Drop amd_fidelityfx_upscaler_dx12.dll next to the game executable,
-              or point OptiScaler at it as the FSR 4 provider DLL.
-            * Linux / Steam Deck: run the game through Proton + vkd3d-proton
-              and use the same drop-in path inside the prefix (see docs/LINUX.md).
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          dist = tmp / "dist"
+          stage = tmp / "stage"
+          targets = json.loads((tmp / "release_targets.json").read_text(encoding="utf8"))
 
-          Notes:
-            * Research software. Use in single-player / offline testing only.
-            * NEVER use modified DLLs in games with anti-cheat.
-            * This build is bit-exact with the official 4.1.2 Lite weights; the
-              DLL contains only clean-room HLSL compiled with MinGW-w64.
-          EOF
-            (cd "$pkg" && zip -q -r "$DIST/fsr4-lite-$target.zip" .)
-          done
+          tier_notes = {
+              "exact": "100% bit-exact with the official 4.1.2 Lite output.",
+              "inexact": "Inexact accuracy tier (PSNR >= 48 dB, negligible rounding diff vs official 4.1.2 Lite).",
+              "approximate": "Approximate accuracy tier (PSNR >= 38 dB; faster math approximation vs official 4.1.2 Lite).",
+          }
+
+          for t in targets:
+              name = t["name"]
+              tier = t.get("accuracy_tier", "exact")
+              desc = t.get("description", "")
+              bdir = tmp / f"build_lite_{name}"
+              dll = bdir / "amd_fidelityfx_upscaler_dx12.dll"
+              if not dll.is_file():
+                  matches = list(bdir.rglob("amd_fidelityfx_upscaler_dx12.dll"))
+                  assert matches, f"missing built DLL for {name}"
+                  dll = matches[0]
+              pkg = stage / f"lite_{name}"
+              pkg.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(dll, pkg / "amd_fidelityfx_upscaler_dx12.dll")
+              shutil.copy2("LICENSE", pkg / "LICENSE")
+              shutil.copy2("NOTICE.md", pkg / "NOTICE.md")
+              (pkg / "README_INSTALL.txt").write_text(
+                  f"FSR 4.1.2 Lite provider DLL — target: {name}\n"
+                  f"Accuracy tier: {tier} — {tier_notes.get(tier, '')}\n"
+                  f"Description:   {desc}\n\n"
+                  "Install:\n"
+                  "  * Drop amd_fidelityfx_upscaler_dx12.dll next to the game executable,\n"
+                  "    or point OptiScaler at it as the FSR 4 provider DLL.\n"
+                  "  * Linux / Steam Deck: run the game through Proton + vkd3d-proton\n"
+                  "    and use the same drop-in path inside the prefix (see docs/LINUX.md).\n\n"
+                  "Notes:\n"
+                  "  * Research software. Use in single-player / offline testing only.\n"
+                  "  * NEVER use modified DLLs in games with anti-cheat.\n"
+                  "  * Contains only clean-room HLSL compiled with MinGW-w64.\n",
+                  encoding="utf8",
+              )
+              subprocess.run(
+                  ["zip", "-q", "-r", str(dist / f"fsr4-lite-{name}.zip"), "."],
+                  cwd=pkg, check=True,
+              )
+          PY
 
           tools="$STAGE/tools"
           mkdir -p "$tools"
@@ -185,6 +228,7 @@ jobs:
           cp "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" "$tools/"
           cp "$RUNNER_TEMP/chain-bench/chain_bench.exe" "$tools/"
           cp provider/scripts/verify_dll.py "$tools/"
+          cp provider/scripts/validate_report.py "$tools/"
           (cd "$tools" && zip -q "$DIST/fsr4-tools-win64.zip" *)
 
           (cd "$DIST" && sha256sum *.zip > SHA256SUMS.txt)

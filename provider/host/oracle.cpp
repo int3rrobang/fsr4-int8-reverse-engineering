@@ -146,6 +146,7 @@ struct Options {
     std::string dll;
     std::string ref;
     std::string adapter;
+    bool warp = false;
     uint32_t renderW = 1280, renderH = 720;
     uint32_t outputW = 1920, outputH = 1080;
     int frames = 2;
@@ -370,6 +371,7 @@ static void PrintUsage(FILE* f) {
         "  --sharpen <float>     enable sharpening with the given sharpness\n"
         "  --mv x,y              constant motion vector (default 0,0)\n"
         "  --adapter <substr>    case-insensitive adapter description filter\n"
+        "  --warp                use the Microsoft WARP software D3D12 adapter\n"
         "  --stages              read per-pass GPU timestamps on the last frame\n"
         "  --report-diff         report reference diffs without failing the exit code\n"
         "  --json                print a single JSON object to stdout\n");
@@ -380,9 +382,22 @@ static void PrintUsage(FILE* f) {
 // ---------------------------------------------------------------------------
 
 static bool SelectAdapter(IDXGIFactory4* factory, const std::string& filter,
+                          bool useWarp,
                           ComPtr<IDXGIAdapter1>& out, std::string& outName,
                           std::string& err) {
     const std::string want = Lower(filter);
+    if (useWarp || want == "warp") {
+        ComPtr<IDXGIAdapter1> a;
+        if (FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&a))) || !a) {
+            err = "EnumWarpAdapter failed";
+            return false;
+        }
+        DXGI_ADAPTER_DESC1 d{};
+        out = a;
+        outName = SUCCEEDED(a->GetDesc1(&d)) ? WideToUtf8(d.Description)
+                                             : "Microsoft Basic Render Driver";
+        return true;
+    }
     for (UINT i = 0;; ++i) {
         ComPtr<IDXGIAdapter1> a;
         if (factory->EnumAdapters1(i, &a) == DXGI_ERROR_NOT_FOUND) break;
@@ -488,7 +503,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
     ComPtr<IDXGIAdapter1> adapter;
     std::string adapterName;
     std::string adapterErr;
-    if (!SelectAdapter(factory.Get(), filter, adapter, adapterName, adapterErr)) {
+    if (!SelectAdapter(factory.Get(), filter, o.warp, adapter, adapterName, adapterErr)) {
         r.setup_error = true;
         r.error = adapterErr;
         FreeLibrary(h);
@@ -1004,6 +1019,8 @@ int main(int argc, char** argv) {
             }
         } else if (a == "--adapter") {
             o.adapter = need("--adapter");
+        } else if (a == "--warp") {
+            o.warp = true;
         } else if (a == "--stages") {
             o.stages = true;
         } else if (a == "--report-diff") {

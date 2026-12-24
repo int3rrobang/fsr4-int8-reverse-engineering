@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Contract tests for plug-and-play GPU targets, scaffolder, and PR report validator."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = REPO_ROOT / "provider" / "scripts"
+TARGETS_DIR = REPO_ROOT / "provider" / "shaders" / "targets"
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import new_target as nt  # noqa: E402
+import validate_report as vr  # noqa: E402
+
+REQUIRED_TARGET_KEYS = (
+    "schema",
+    "name",
+    "description",
+    "accuracy_tier",
+    "gpus",
+    "t18_layout",
+    "overrides",
+)
+
+
+def _make_valid_report(tier: str = "exact", total_1080: float = 10.0,
+                       total_720: float = 5.0, include_ref: bool = True) -> dict:
+    cases = [
+        {
+            "name": c,
+            "passed": True,
+            "exact": (tier == "exact"),
+            "psnr_db": [999.0 if tier == "exact" else 44.0],
+            "max_abs_diff": [0.0 if tier == "exact" else 0.005],
+        }
+        for c in vr.EXPECTED_CASES
+    ]
+    return {
+        "schema": vr.EXPECTED_SCHEMA,
+        "generated_utc": "2026-12-24T00:00:00Z",
+        "adapter": "AMD Radeon RX 6600",
+        "provider": {"dll": "amd_fidelityfx_upscaler_dx12.dll", "version": "4.1.2-lite", "version_id": 1},
+        "ref": {"dll": "official.dll", "version": "4.1.2"} if include_ref else None,
+        "tier": tier,
+        "all_passed": True,
+        "matrix_passed": True,
+        "timings_passed": True,
+        "summary": {"min_psnr_db": 999.0 if tier == "exact" else 44.0, "max_abs_diff": 0.0},
+        "cases": cases,
+        "timings": {
+            "1080p_q": {"passed": True, "total_ms": total_1080},
+            "720p_q": {"passed": True, "total_ms": total_720},
+        },
+    }
+
+
+class TestTargetsContract(unittest.TestCase):
+    def test_all_registered_targets_conform_to_schema(self):
+        self.assertTrue(TARGETS_DIR.is_dir(), "provider/shaders/targets/ must exist")
+        seen_names = set(nt.BUILTIN_TARGETS)
+        cfgs = sorted(TARGETS_DIR.glob("*/target.json"))
+        self.assertGreaterEqual(len(cfgs), 1, "expected at least one plugin target")
+
+        for cfg_path in cfgs:
+            tdir = cfg_path.parent
+            data = json.loads(cfg_path.read_text(encoding="utf8"))
+            for key in REQUIRED_TARGET_KEYS:
+                self.assertIn(key, data, f"{cfg_path} missing key {key!r}")
+            self.assertEqual(data["schema"], "fsr4_lite_target_v1")
+            self.assertIn(data["accuracy_tier"], nt.VALID_TIERS)
+            self.assertIn(data["t18_layout"], nt.VALID_T18_LAYOUTS)
+            self.assertIsInstance(data["gpus"], list)
+            self.assertGreater(len(data["gpus"]), 0)
+            self.assertTrue((tdir / "README.md").is_file(), f"{tdir.name} missing README.md")
+
+            for alias in [data["name"], *data.get("aliases", [])]:
+                self.assertNotIn(alias, seen_names, f"duplicate target name/alias {alias!r}")
+                seen_names.add(alias)
+
+            self.assertIsInstance(data["overrides"], dict)
+            for pix, rel in data["overrides"].items():
+                self.assertTrue(pix.startswith("FFX_FSR4_PASS_"), f"unexpected pass key {pix!r}")
+                shader_path = (tdir / rel).resolve()
+                self.assertTrue(shader_path.is_file(), f"{cfg_path} override missing: {rel}")
+                self.assertTrue(
+                    shader_path.is_relative_to(tdir.resolve()),
+                    f"{cfg_path} override escapes target directory: {rel}",
+                )
+
+    def test_build_script_list_targets_json(self):
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "build_412_lite_dll.py"), "--list-targets", "--json"],
+            capture_output=True, text=True, check=True,
+        )
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["schema"], "fsr4_lite_targets_v1")
+        names = {t["name"] for t in payload["targets"]}
+        self.assertTrue({"generic", "vega-fix", "vega-fp16", "vega-opt"}.issubset(names))
+        by_name = {t["name"]: t for t in payload["targets"]}
+        self.assertEqual(by_name["vega-opt"]["accuracy_tier"], "exact")
+        self.assertEqual(by_name["vega-fp16"]["accuracy_tier"], "approximate")
+
+    def test_new_target_scaffolder_and_collision_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp_targets = Path(td)
+            tdir = nt.scaffold_target(
+                name="rdna2-test",
+                dir_name="rdna2_test",
+                gpus=["AMD RX 6600"],
+                tier="inexact",
+                copy_passes=["FFX_FSR4_PASS_2"],
+                targets_root=tmp_targets,
+                shaders_root=REPO_ROOT / "provider" / "shaders",
+            )
+            cfg = json.loads((tdir / "target.json").read_text(encoding="utf8"))
+            self.assertEqual(cfg["schema"], "fsr4_lite_target_v1")
+            self.assertEqual(cfg["accuracy_tier"], "inexact")
+            self.assertTrue((tdir / "README.md").is_file())
+            self.assertTrue((tdir / cfg["overrides"]["FFX_FSR4_PASS_2"]).is_file())
+
+            # Collision with existing plugin or builtin must raise
+            with self.assertRaises(ValueError):
+                nt.scaffold_target(
+                    name="rdna2-test", dir_name="rdna2_other", gpus=["X"],
+                    targets_root=tmp_targets, shaders_root=REPO_ROOT / "provider" / "shaders",
+                )
+            with self.assertRaises(ValueError):
+                nt.scaffold_target(
+                    name="generic", dir_name="gen_dup", gpus=["X"],
+                    targets_root=tmp_targets, shaders_root=REPO_ROOT / "provider" / "shaders",
+                )
+
+    def test_validate_report_checks_tier_privacy_and_speedup(self):
+        ok, errs, _ = vr.validate_report(_make_valid_report("exact"), expected_tier="exact")
+        self.assertTrue(ok, errs)
+
+        # Looser report cannot satisfy stricter target
+        ok, errs, _ = vr.validate_report(_make_valid_report("approximate"), expected_tier="exact")
+        self.assertFalse(ok)
+        self.assertTrue(any("looser" in e for e in errs))
+
+        # Stricter report satisfies looser target
+        ok, errs, _ = vr.validate_report(_make_valid_report("exact"), expected_tier="inexact")
+        self.assertTrue(ok, errs)
+
+        # Path leak rejected
+        leaked = _make_valid_report("exact")
+        leaked["provider"]["dll"] = "C:\\Users\\alice\\amd_fidelityfx_upscaler_dx12.dll"
+        ok, errs, _ = vr.validate_report(leaked)
+        self.assertFalse(ok)
+        self.assertTrue(any("local path" in e for e in errs))
+
+        # Approximate tier speedup >= 5% enforced when baseline given
+        base = _make_valid_report("exact", total_1080=10.0, total_720=5.0)
+        too_slow = _make_valid_report("approximate", total_1080=9.7, total_720=4.9)  # 3.0% / 2.0%
+        ok, errs, _ = vr.validate_report(too_slow, expected_tier="approximate", baseline=base)
+        self.assertFalse(ok)
+        self.assertTrue(any(">= 5.0%" in e for e in errs))
+
+        fast_enough = _make_valid_report("approximate", total_1080=9.2, total_720=4.5)  # 8% / 10%
+        ok, errs, speedups = vr.validate_report(fast_enough, expected_tier="approximate", baseline=base)
+        self.assertTrue(ok, errs)
+        self.assertAlmostEqual(speedups["1080p_q"], 8.0, places=3)
+        md = vr.format_markdown(fast_enough, speedups)
+        self.assertIn("+8.0%", md)
+        self.assertIn("14/14 PASS", md)
+
+
+if __name__ == "__main__":
+    unittest.main()
