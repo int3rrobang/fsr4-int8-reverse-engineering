@@ -1005,6 +1005,9 @@ bool Provider::RecordOneMiddlePass(ID3D12GraphicsCommandList* cl, int passNum,
         rep.dispatched = true;
         if (reports) reports->push_back(rep);
         UAVBarrier(cl, scratch_);
+        if (dbgStages_ && passNum >= 1 && passNum <= 8) {
+            if (!RecordStageCopy(cl, passNum, err)) return false;
+        }
         return true;
     }
     FSR411_THROW(err, "pass not in table");

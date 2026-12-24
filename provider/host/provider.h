@@ -525,11 +525,12 @@ private:
     D3D12_RESOURCE_STATES initializerState_ = D3D12_RESOURCE_STATE_COMMON;
     ID3D12Fence* fence_ = nullptr;
     void* fenceEvent_ = nullptr;
-    // ORACLE_STAGES debug: per-frame scratch snapshots (post-PRE/MID/POST),
-    // recorded inline on the caller list, hashed by the caller after its fence.
+    // ORACLE_STAGES debug: per-frame scratch snapshots (0=post-PRE,
+    // 1..8=after middle pass N, 9=post-POST_A, 10=post-POST_B), recorded
+    // inline on the caller list, hashed/read by the caller after its fence.
     bool dbgStages_ = false;
     uint32_t skipCount_ = 0;  // V3 experiment: frame-skip parity counter
-    ID3D12Resource* dbgRb_[3] = {};
+    ID3D12Resource* dbgRb_[16] = {};
     bool RecordStageCopy(ID3D12GraphicsCommandList* cl, int idx, std::string* err);
     // ORACLE_STAGES: GPU timestamp pairs around every pass (prove execution).
     ID3D12QueryHeap* tsHeap_ = nullptr;

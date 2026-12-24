@@ -1026,6 +1026,10 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
 
     // Optional per-pass timestamp export.
     auto PTs = (int(*)(uint64_t*))GetProcAddress(h, "fsr411_debug_ts");
+    auto PSaveStage = (int(*)(int, const char*))GetProcAddress(h, "fsr411_debug_save_stage");
+    auto PSavePlane = (int(*)(int, const char*))GetProcAddress(h, "fsr411_debug_save_plane");
+    const char* dumpStageDir = getenv("ORACLE_DUMPSTAGE");
+    const char* dumpPlaneDir = getenv("ORACLE_DUMPPLANE");
     if (o.stages && PTs)
         _putenv("ORACLE_STAGES=1");
     else
@@ -1194,6 +1198,21 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
                 }
                 fr.nz_ratio = (double)nzc / (double)npix;
                 fr.badexp = badc;
+            }
+        }
+
+        if (dumpStageDir && *dumpStageDir && PSaveStage && fr.removed == 0) {
+            for (int st = 0; st <= 10; ++st) {
+                char sname[160];
+                snprintf(sname, sizeof sname, "%s/stage%d_f%02d.bin", dumpStageDir, st, f);
+                PSaveStage(st, sname);
+            }
+        }
+        if (dumpPlaneDir && *dumpPlaneDir && PSavePlane && fr.removed == 0) {
+            for (int w = 0; w < 3; ++w) {
+                char pname[160];
+                snprintf(pname, sizeof pname, "%s/plane%d_f%02d.bin", dumpPlaneDir, w, f);
+                PSavePlane(w, pname);
             }
         }
 

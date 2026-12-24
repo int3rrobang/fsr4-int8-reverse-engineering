@@ -405,7 +405,7 @@ bool Provider::PatchFrameCbvs(int ring, float jx, float jy, float mvx, float mvy
 }
 
 bool Provider::RecordStageCopy(ID3D12GraphicsCommandList* cl, int idx, std::string* err) {
-    if (idx < 0 || idx > 2) FSR411_THROW(err, "stage idx");
+    if (idx < 0 || idx > 15) FSR411_THROW(err, "stage idx");
     if (!scratch_) FSR411_THROW(err, "no scratch for stage copy");
     if (!dbgRb_[idx]) {
         D3D12_HEAP_PROPERTIES rp = {}; rp.Type = D3D12_HEAP_TYPE_READBACK;
@@ -466,7 +466,7 @@ bool Provider::TsRead(uint64_t* out64, std::string* err) {
 }
 
 bool Provider::ReadbackStage(int idx, std::vector<uint8_t>* out, std::string* err) {
-    if (idx < 0 || idx > 2 || !dbgRb_[idx] || !out)
+    if (idx < 0 || idx > 15 || !dbgRb_[idx] || !out)
         FSR411_THROW(err, "stage readback precond");
     out->resize((size_t)scratchSize_);
     void* p = nullptr;
@@ -480,7 +480,7 @@ bool Provider::ReadbackStage(int idx, std::vector<uint8_t>* out, std::string* er
 }
 
 bool Provider::StageHash(int idx, uint64_t* out, std::string* err) {
-    if (idx < 0 || idx > 2 || !dbgRb_[idx] || !out) FSR411_THROW(err, "stage hash precond");
+    if (idx < 0 || idx > 15 || !dbgRb_[idx] || !out) FSR411_THROW(err, "stage hash precond");
     void* p = nullptr; D3D12_RANGE r{0, (SIZE_T)scratchSize_};
     if (FAILED(dbgRb_[idx]->Map(0, &r, &p))) FSR411_THROW(err, "map stage readback");
     const uint8_t* b = (const uint8_t*)p;
@@ -962,7 +962,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     UAVBarrier(cl, b.histTex);
     UAVBarrier(cl, b.recTex);
     if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
-    if (dbgStages_ && !RecordStageCopy(cl, 2, err)) return false;
+    if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
     // P4.9: stock-order RCAS after POST (provider :2502-2517). POST wrote the
     // internal temp (u2 redirect); CAS sharpens temp -> caller output. The
     // AE-target restore below still runs after CAS, so an AE-fed exposure

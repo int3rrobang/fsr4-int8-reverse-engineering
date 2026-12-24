@@ -490,6 +490,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         ub.UAV.pResource = scratch_;
         cl->ResourceBarrier(1, &ub);
     }
+    if (dbgStages_ && !RecordStageCopy(cl, 9, err)) return false;
 #endif
     cl->SetPipelineState(psos_[psoIdx]);
     TsMark(cl);
