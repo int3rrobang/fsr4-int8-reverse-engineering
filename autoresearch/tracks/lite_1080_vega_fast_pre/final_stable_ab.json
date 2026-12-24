@@ -1,0 +1,116 @@
+{
+  "shader": "autoresearch\\tracks\\lite_1080_vega_fast_pre\\pre_rev_411_fast.hlsl",
+  "ref_shader": "provider\\shaders\\targets\\vega_gfx9\\pre_rev_411_vega.hlsl",
+  "defines": "",
+  "ref_defines": "",
+  "dispatch": "120,68,1",
+  "a_sha256": "59a77813eb7726e9db3b65d338faa6d4ffb321fdf3e0c3996beee483547b24a1",
+  "ref_sha256": "0b3c51d17bd8380a364dc8541cdd856f393a6bd0b29a3d3004f27bc4cb31ab58",
+  "note": "",
+  "stable_power": true,
+  "unlocked": false,
+  "metrics": {
+    "u11": {
+      "bytes": 8342464,
+      "mismatch_bytes": 13748,
+      "psnr_db": 75.96135178634847,
+      "rmse": 0.040595004241366736,
+      "bias": 0.0002934384853204041,
+      "mean_abs": 0.0016479543693565834,
+      "max_abs": 1,
+      "nonfinite": 0
+    },
+    "u3": {
+      "samples": 6220800,
+      "mismatch_bytes": 1488838,
+      "psnr_db": 84.48019651466284,
+      "psnr_db_peak1": 82.69258282527406,
+      "peak": 1.228515625,
+      "rmse": 7.334505840405795e-05,
+      "bias": 1.880429044831544e-05,
+      "mean_abs": 1.9557870473363437e-05,
+      "max_abs": 0.0048828125,
+      "nonfinite": 0
+    }
+  },
+  "gate": {
+    "u3_psnr_ok": true,
+    "u11_psnr_ok": true,
+    "u3_finite": true,
+    "u11_finite": true,
+    "bias_ok": true,
+    "pass": true
+  },
+  "result": {
+    "schema": "pre_bench_v1",
+    "adapter": "AMD Radeon(TM) Vega 8 Graphics",
+    "timestamp_freq_hz": 25000000,
+    "stable_power_requested": true,
+    "stable_power_enabled": true,
+    "device_removed_reason": "0x0",
+    "mode": "ab",
+    "dispatch_a": [
+      120,
+      68,
+      1
+    ],
+    "dispatch_b": [
+      120,
+      68,
+      1
+    ],
+    "correctness": {
+      "u11_compare_bytes": 8342464,
+      "u11_mismatch_bytes": 13748,
+      "a_u11_fnv1a": "c8b2ab1f0b2934ed",
+      "b_u11_fnv1a": "37f92e43ee3f6677",
+      "u3_compare_bytes": 16588800,
+      "u3_mismatch_bytes": 747579,
+      "a_u3_fnv1a": "702d7b61fed17629",
+      "b_u3_fnv1a": "fb0b6beb6bfa589a",
+      "exact": false
+    },
+    "leg_a": {
+      "median_us": 4876,
+      "p05_us": 4869.12,
+      "p95_us": 5118.4,
+      "mean_us": 4922.768,
+      "std_us": 89.87333024,
+      "iters": 20,
+      "pair_medians_us": [
+        5063.2,
+        4880.16,
+        4873.44,
+        4870.08,
+        4875.2
+      ]
+    },
+    "leg_b": {
+      "median_us": 5177.92,
+      "p05_us": 5139.84,
+      "p95_us": 5404.16,
+      "mean_us": 5239.3104,
+      "std_us": 102.934942,
+      "iters": 20,
+      "pair_medians_us": [
+        5347.04,
+        5390.88,
+        5170.88,
+        5163.84,
+        5143.52
+      ]
+    },
+    "ab_summary": {
+      "delta_us": 301.92,
+      "speedup_pct": -6.191960623,
+      "pair_deltas_us": [
+        283.84,
+        510.72,
+        297.44,
+        293.76,
+        268.32
+      ],
+      "paired_t_stat": 7.309619462
+    }
+  }
+}
