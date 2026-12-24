@@ -18,7 +18,11 @@
 // Stem uses packed FP16 Rapid Packed Math (v_pk_fma_f16): 7 input features
 // staged as 4 packed half2 words in LDS (4,096 B vs 7,168 B = -43% LDS),
 // weights pre-scaled by 64.0 packed as (w_{2c}, w_{2c+1}) at t18[28672..29696)
-// and biases at t18[29696..29728) -> 56 v_pk_fma_f16 vs 112 FP32 FMAs
+// and biases at t18[29696..29728). The 1 KB weight table + biases are staged
+// into LDS (sW, 1 dword/thread, same barrier as the features) and read from
+// LDS into VGPRs: DXC cannot keep a non-splat f16x2 weight pair in an SGPR and
+// scalarizes the mad to 2x v_fma_legacy_f16 + s_bfe_u32 (112+58 ops); from
+// LDS/VGPR it emits 56 v_pk_fma_f16 with the same FP16 result order (bit-exact).
 // (63.48 dB int8 PSNR, max_abs_i8 = 1 vs FP32 exact).
 
 #ifndef VEGA_FAST_DILATE_MODE
@@ -83,6 +87,10 @@ bool local_disocclusion_user(uint2 tid, inout float2 velocity)
 
 // 4 packed half2 words per thread x 256 threads = 4,096 B (was 7,168 B FP32)
 groupshared uint sInH[4 * 256];
+// Stem weight/bias staging: 256 weight dwords (1 KB t18 table) + 8 bias dwords.
+// Reading weights from LDS into VGPRs lets DXC emit packed v_pk_fma_f16 (a
+// non-splat SGPR weight pair is scalarized to 2x v_fma_legacy_f16 + s_bfe).
+groupshared uint sW[264];
 #if VEGA_FAST_DILATE_MODE < 2
 groupshared float sDepth[18 * 18];
 #endif
@@ -407,6 +415,9 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
             sInH[2 * 256 + perm] = pre_pack2h(f4, f5);
             sInH[3 * 256 + perm] = pre_pack2h(f6, (float16_t)0.0h);
         }
+        // Stage the 1 KB t18 weight table + 8 bias dwords into LDS (1 dword/thread).
+        sW[tid] = InitializerBuffer.Load(T18_PRE_W_F16 + tid * 4u);
+        if (tid < 8u) sW[256u + tid] = InitializerBuffer.Load(T18_PRE_B_F16 + tid * 4u);
         GroupMemoryBarrierWithGroupSync();
 
         // Wave-uniform stem remap: wave g owns output channels 4g..4g+3 (packed
@@ -415,7 +426,7 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
         const uint g = WaveReadLaneFirst(tid >> 6);
         const uint qn = tid & 63u;
 
-        uint2 bu = InitializerBuffer.Load2(T18_PRE_B_F16 + g * 8u);
+        const uint2 bu = uint2(sW[256u + g * 2u], sW[257u + g * 2u]);
         float16_t2 acc01 = pre_u2h2(bu.x);
         float16_t2 acc23 = pre_u2h2(bu.y);
 
@@ -432,12 +443,12 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
             const float16_t x4 = pre_hlo(p45), x5 = pre_hhi(p45);
             const float16_t x6 = pre_hlo(p67);
 
-            // Layout at T18_PRE_W_F16: [t][g][pair(0=01, 1=23)][j(0..7)] -> 64 B per (t,g)
-            const uint wbase = T18_PRE_W_F16 + (t * 4u + g) * 64u;
-            const uint4 w01_a = InitializerBuffer.Load4(wbase + 0u);
-            const uint4 w01_b = InitializerBuffer.Load4(wbase + 16u);
-            const uint4 w23_a = InitializerBuffer.Load4(wbase + 32u);
-            const uint4 w23_b = InitializerBuffer.Load4(wbase + 48u);
+            // Layout at sW: [t][g][pair(0=01, 1=23)][j(0..7)] -> 16 dwords per (t,g)
+            const uint wbase = (t * 4u + g) * 16u;
+            const uint4 w01_a = uint4(sW[wbase + 0u], sW[wbase + 1u], sW[wbase + 2u], sW[wbase + 3u]);
+            const uint4 w01_b = uint4(sW[wbase + 4u], sW[wbase + 5u], sW[wbase + 6u], sW[wbase + 7u]);
+            const uint4 w23_a = uint4(sW[wbase + 8u], sW[wbase + 9u], sW[wbase + 10u], sW[wbase + 11u]);
+            const uint4 w23_b = uint4(sW[wbase + 12u], sW[wbase + 13u], sW[wbase + 14u], sW[wbase + 15u]);
 
             acc01 = mad((float16_t2)x0, pre_u2h2(w01_a.x), acc01);
             acc01 = mad((float16_t2)x1, pre_u2h2(w01_a.y), acc01);
