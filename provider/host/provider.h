@@ -179,7 +179,7 @@ public:
                          bool isUav, std::string* err);
     bool ExecuteAndWait(std::string* err);
     // PRE (26176) typed set: t0 history/t1 velocity/t2 depth/t3 input/t4
-    // recurrent/t17 exposure + u3 RGBA16F typed UAV + cbv1 (35584 B export).
+    // recurrent/t17 exposure + u3 R11G11B10F typed UAV + cbv1 (35584 B export).
     bool CreatePreResources(const std::string& inputsDir, std::string* err);
     // POST (26065) typed set: t3/t9/t17 SRVs + u1/u2/u6 typed UAVs + cbv1
     // (24576 B export).
@@ -260,7 +260,7 @@ public:
 
     // ---- P4: game-driven frame path (FFX-compatible DLL) ----
     // Caller + internal bindings for one frame. All textures must match the
-    // measured Quality contract (history/reproj 1920x1080 RGBA16F, recurrent
+    // measured Quality contract (history 1920x1080 RGBA16F, reproj 1920x1080 R11G11B10F, recurrent
     // 1920x1080 RGBA8, color 1280x720 R11G11B10F, velocity 1280x720 RG16F,
     // depth 1280x720 R32F, exposure 2x1 R32F, output 1920x1080 UAV).
     struct FrameBindings {
@@ -448,7 +448,7 @@ private:
 
     // P3: typed PRE/POST sets (raw pointers; created in Create*Resources)
     ID3D12Resource* preSrv_[19] = {};   // t0,t1,t2,t3,t4,t17 typed; others alias initializer_
-    ID3D12Resource* preUav_[12] = {};   // u3 typed RGBA16F; others alias scratch_
+    ID3D12Resource* preUav_[12] = {};   // u3 typed R11G11B10F; others alias scratch_
     ID3D12DescriptorHeap* preHeap_ = nullptr;   // 31
     ID3D12Resource* preCbv1_ = nullptr;         // 35584 B export, bound whole
     ID3D12Resource* postSrv_[18] = {};  // t3,t9,t17 typed; others alias initializer_
@@ -458,7 +458,7 @@ private:
     // P4 frame path: internal persistent textures + ring heaps + active select
     ID3D12Resource* histTex_ = nullptr;    // 1920x1080 RGBA16F history (t0/u1)
     ID3D12Resource* recTex_ = nullptr;     // 1920x1080 RGBA8 recurrent (t4/u6)
-    ID3D12Resource* reprojTex_ = nullptr;  // 1920x1080 RGBA16F reproj (u3/t9)
+    ID3D12Resource* reprojTex_ = nullptr;  // 1920x1080 R11G11B10F reproj (u3/t9)
     ID3D12Resource* expoOnesTex_ = nullptr;// 2x1 R32F exposure=1.0 fallback
     ID3D12DescriptorHeap* framePreHeap_[3] = {};
     ID3D12DescriptorHeap* framePostHeap_[3] = {};
