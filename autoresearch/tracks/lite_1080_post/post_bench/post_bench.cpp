@@ -603,12 +603,14 @@ PSNRInfo computeR11G11B10PSNR(const std::vector<uint8_t>& a, const std::vector<u
 }
 
 struct Options {
-    std::string dxbcA, dxbcB, t18A, t18B, postDir, u11Path, cbvPath;
+    std::string dxbcA, dxbcB, dxbcA2, dxbcB2, t18A, t18B, postDir, u11Path, cbvPath;
     std::string t3Path, t9Path, t17Path, u1Path, u2Path, u6Path;
-    std::string jsonOut, dumpPrefix, adapter;
+    std::string jsonOut, dumpPrefix, dumpU11, adapter;
     UINT dAx = 60, dAy = 34, dAz = 1;
     UINT dBx = 60, dBy = 34, dBz = 1;
-    bool hasB = false;
+    UINT dA2x = 60, dA2y = 34, dA2z = 1;
+    UINT dB2x = 60, dB2y = 34, dB2z = 1;
+    bool hasB = false, hasA2 = false, hasB2 = false;
     int warmup = 10, iters = 20, pairs = 5;
     bool stablePower = false, correctnessOnly = false, synthetic = false;
 };
@@ -635,8 +637,12 @@ Options parseArgs(int argc, char** argv) {
         };
         if (k == "--dxbc-a") o.dxbcA = nextVal();
         else if (k == "--dxbc-b") { o.dxbcB = nextVal(); o.hasB = true; }
+        else if (k == "--dxbc-a2") { o.dxbcA2 = nextVal(); o.hasA2 = true; }
+        else if (k == "--dxbc-b2") { o.dxbcB2 = nextVal(); o.hasB2 = true; }
         else if (k == "--dispatch-a") parseDispatch(nextVal(), o.dAx, o.dAy, o.dAz);
         else if (k == "--dispatch-b") parseDispatch(nextVal(), o.dBx, o.dBy, o.dBz);
+        else if (k == "--dispatch-a2") parseDispatch(nextVal(), o.dA2x, o.dA2y, o.dA2z);
+        else if (k == "--dispatch-b2") parseDispatch(nextVal(), o.dB2x, o.dB2y, o.dB2z);
         else if (k == "--t18-a") o.t18A = nextVal();
         else if (k == "--t18-b") o.t18B = nextVal();
         else if (k == "--post-dir") o.postDir = nextVal();
@@ -650,6 +656,7 @@ Options parseArgs(int argc, char** argv) {
         else if (k == "--u6-before") o.u6Path = nextVal();
         else if (k == "--json-out") o.jsonOut = nextVal();
         else if (k == "--dump-prefix") o.dumpPrefix = nextVal();
+        else if (k == "--dump-u11") o.dumpU11 = nextVal();
         else if (k == "--adapter") o.adapter = nextVal();
         else if (k == "--synthetic") o.synthetic = true;
         else if (k == "--warmup") o.warmup = std::stoi(nextVal());
@@ -695,11 +702,15 @@ Stats computeStats(const std::vector<double>& v) {
 
 struct Runner {
     Gpu& g;
-    ComPtr<ID3D12PipelineState> psoA, psoB;
-    bool hasB = false;
+    ComPtr<ID3D12PipelineState> psoA, psoB, psoA2, psoB2;
+    bool hasB = false, hasA2 = false, hasB2 = false;
 
-    void recordDispatch(const ComPtr<ID3D12PipelineState>& pso, UINT srvSlot,
-                        UINT dx, UINT dy, UINT dz, bool timestamps,
+    void recordDispatch(const ComPtr<ID3D12PipelineState>& pso,
+                        const ComPtr<ID3D12PipelineState>& pso2,
+                        UINT srvSlot,
+                        UINT dx, UINT dy, UINT dz,
+                        UINT dx2, UINT dy2, UINT dz2,
+                        bool timestamps,
                         ID3D12QueryHeap* q, UINT qbase) {
         D3D12_GPU_DESCRIPTOR_HANDLE uavBase = g.desc->GetGPUDescriptorHandleForHeapStart();
         D3D12_GPU_DESCRIPTOR_HANDLE srvBase = uavBase;
@@ -711,22 +722,30 @@ struct Runner {
         g.list->SetPipelineState(pso.Get());
         if (timestamps) g.list->EndQuery(q, D3D12_QUERY_TYPE_TIMESTAMP, qbase);
         g.list->Dispatch(dx, dy, dz);
-        if (timestamps) g.list->EndQuery(q, D3D12_QUERY_TYPE_TIMESTAMP, qbase + 1);
         g.uavBarrier(g.u11.Get());
+        if (pso2) {
+            g.list->SetPipelineState(pso2.Get());
+            g.list->Dispatch(dx2, dy2, dz2);
+            g.uavBarrier(g.u11.Get());
+        }
+        if (timestamps) g.list->EndQuery(q, D3D12_QUERY_TYPE_TIMESTAMP, qbase + 1);
     }
 
     struct Outputs {
         std::vector<uint8_t> u1, u2, u6;
     };
 
-    Outputs runOnce(const ComPtr<ID3D12PipelineState>& pso, UINT srvSlot,
-                    UINT dx, UINT dy, UINT dz) {
+    Outputs runOnce(const ComPtr<ID3D12PipelineState>& pso,
+                    const ComPtr<ID3D12PipelineState>& pso2,
+                    UINT srvSlot,
+                    UINT dx, UINT dy, UINT dz,
+                    UINT dx2, UINT dy2, UINT dz2) {
         g.resetUav(g.u1);
         g.resetUav(g.u2);
         g.resetUav(g.u6);
         g.resetList();
         g.list->SetDescriptorHeaps(1, g.desc.GetAddressOf());
-        recordDispatch(pso, srvSlot, dx, dy, dz, false, nullptr, 0);
+        recordDispatch(pso, pso2, srvSlot, dx, dy, dz, dx2, dy2, dz2, false, nullptr, 0);
         g.submit();
         Outputs o;
         o.u1 = g.readTex(g.u1);
@@ -735,8 +754,12 @@ struct Runner {
         return o;
     }
 
-    std::vector<double> timeLeg(const ComPtr<ID3D12PipelineState>& pso, UINT srvSlot,
-                                UINT dx, UINT dy, UINT dz, int iters) {
+    std::vector<double> timeLeg(const ComPtr<ID3D12PipelineState>& pso,
+                                const ComPtr<ID3D12PipelineState>& pso2,
+                                UINT srvSlot,
+                                UINT dx, UINT dy, UINT dz,
+                                UINT dx2, UINT dy2, UINT dz2,
+                                int iters) {
         D3D12_QUERY_HEAP_DESC qd{};
         qd.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
         qd.Count = static_cast<UINT>(iters) * 2;
@@ -747,7 +770,8 @@ struct Runner {
         g.resetList();
         g.list->SetDescriptorHeaps(1, g.desc.GetAddressOf());
         for (int i = 0; i < iters; ++i) {
-            recordDispatch(pso, srvSlot, dx, dy, dz, true, qh.Get(), static_cast<UINT>(i) * 2);
+            recordDispatch(pso, pso2, srvSlot, dx, dy, dz, dx2, dy2, dz2,
+                           true, qh.Get(), static_cast<UINT>(i) * 2);
         }
         g.list->ResolveQueryData(qh.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0,
                                  static_cast<UINT>(iters) * 2, rb.Get(), 0);
@@ -812,9 +836,13 @@ int main(int argc, char** argv) {
 
         // ---- Load DXBC ----
         const auto dxA = readBytes(o.dxbcA);
-        std::vector<uint8_t> dxB;
+        std::vector<uint8_t> dxB, dxA2, dxB2;
         if (o.hasB) dxB = readBytes(o.dxbcB);
-        if (dxA.empty() || (o.hasB && dxB.empty())) throw std::runtime_error("empty DXBC");
+        if (o.hasA2) dxA2 = readBytes(o.dxbcA2);
+        if (o.hasB2) dxB2 = readBytes(o.dxbcB2);
+        if (dxA.empty() || (o.hasB && dxB.empty()) ||
+            (o.hasA2 && dxA2.empty()) || (o.hasB2 && dxB2.empty()))
+            throw std::runtime_error("empty DXBC");
 
         Runner run{g};
         {
@@ -828,7 +856,17 @@ int main(int argc, char** argv) {
                 checkHr(g.dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&run.psoB)),
                         "CreateComputePipelineState(B)");
             }
-            run.hasB = o.hasB;
+            if (o.hasA2) {
+                pd.CS = {dxA2.data(), dxA2.size()};
+                checkHr(g.dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&run.psoA2)),
+                        "CreateComputePipelineState(A2)");
+            }
+            if (o.hasB2) {
+                pd.CS = {dxB2.data(), dxB2.size()};
+                checkHr(g.dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&run.psoB2)),
+                        "CreateComputePipelineState(B2)");
+            }
+            run.hasB = o.hasB; run.hasA2 = o.hasA2; run.hasB2 = o.hasB2;
         }
 
         // ---- Load fixtures & create resources ----
@@ -1005,9 +1043,12 @@ int main(int argc, char** argv) {
         bool stableOk = o.stablePower && SUCCEEDED(g.dev->SetStablePowerState(TRUE));
 
         // ---- Correctness: A vs B across u1, u2, u6 ----
-        auto outA = run.runOnce(run.psoA, 12, o.dAx, o.dAy, o.dAz);
+        auto outA = run.runOnce(run.psoA, run.hasA2 ? run.psoA2 : nullptr, 12,
+                                o.dAx, o.dAy, o.dAz, o.dA2x, o.dA2y, o.dA2z);
         Runner::Outputs outB;
-        if (o.hasB) outB = run.runOnce(run.psoB, 31, o.dBx, o.dBy, o.dBz);
+        if (o.hasB)
+            outB = run.runOnce(run.psoB, run.hasB2 ? run.psoB2 : nullptr, 31,
+                               o.dBx, o.dBy, o.dBz, o.dB2x, o.dB2y, o.dB2z);
 
         if (!o.dumpPrefix.empty()) {
             auto dump = [&](const std::string& name, const std::vector<uint8_t>& v) {
@@ -1017,6 +1058,22 @@ int main(int argc, char** argv) {
             };
             dump("a_u1.bin", outA.u1); dump("a_u2.bin", outA.u2); dump("a_u6.bin", outA.u6);
             if (o.hasB) { dump("b_u1.bin", outB.u1); dump("b_u2.bin", outB.u2); dump("b_u6.bin", outB.u6); }
+        }
+        if (!o.dumpU11.empty()) {
+            auto rb = g.makeBuf(kU11Size, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+            g.resetList();
+            g.barrier(g.u11.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            g.list->CopyBufferRegion(rb.Get(), 0, g.u11.Get(), 0, kU11Size);
+            g.barrier(g.u11.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            g.submit();
+            void* p = nullptr;
+            D3D12_RANGE r{0, static_cast<SIZE_T>(kU11Size)};
+            checkHr(rb->Map(0, &r, &p), "map u11 readback");
+            std::ofstream f(o.dumpU11, std::ios::binary);
+            f.write(static_cast<const char*>(p), kU11Size);
+            if (!f) throw std::runtime_error("failed writing dump-u11");
+            D3D12_RANGE z{0, 0};
+            rb->Unmap(0, &z);
         }
         uint64_t u1Mism = 0, u2Mism = 0, u6Mism = 0;
         PSNRInfo psnr;
@@ -1034,17 +1091,26 @@ int main(int argc, char** argv) {
         std::vector<double> allA, allB;
         if (!o.correctnessOnly) {
             for (int i = 0; i < o.warmup; ++i) {
-                run.timeLeg(run.psoA, 12, o.dAx, o.dAy, o.dAz, 1);
-                if (o.hasB) run.timeLeg(run.psoB, 31, o.dBx, o.dBy, o.dBz, 1);
+                run.timeLeg(run.psoA, run.hasA2 ? run.psoA2 : nullptr, 12,
+                            o.dAx, o.dAy, o.dAz, o.dA2x, o.dA2y, o.dA2z, 1);
+                if (o.hasB)
+                    run.timeLeg(run.psoB, run.hasB2 ? run.psoB2 : nullptr, 31,
+                                o.dBx, o.dBy, o.dBz, o.dB2x, o.dB2y, o.dB2z, 1);
             }
             for (int p = 0; p < o.pairs; ++p) {
                 std::vector<double> a, b;
                 if ((p & 1) == 0) {
-                    a = run.timeLeg(run.psoA, 12, o.dAx, o.dAy, o.dAz, o.iters);
-                    if (o.hasB) b = run.timeLeg(run.psoB, 31, o.dBx, o.dBy, o.dBz, o.iters);
+                    a = run.timeLeg(run.psoA, run.hasA2 ? run.psoA2 : nullptr, 12,
+                                    o.dAx, o.dAy, o.dAz, o.dA2x, o.dA2y, o.dA2z, o.iters);
+                    if (o.hasB)
+                        b = run.timeLeg(run.psoB, run.hasB2 ? run.psoB2 : nullptr, 31,
+                                        o.dBx, o.dBy, o.dBz, o.dB2x, o.dB2y, o.dB2z, o.iters);
                 } else {
-                    if (o.hasB) b = run.timeLeg(run.psoB, 31, o.dBx, o.dBy, o.dBz, o.iters);
-                    a = run.timeLeg(run.psoA, 12, o.dAx, o.dAy, o.dAz, o.iters);
+                    if (o.hasB)
+                        b = run.timeLeg(run.psoB, run.hasB2 ? run.psoB2 : nullptr, 31,
+                                        o.dBx, o.dBy, o.dBz, o.dB2x, o.dB2y, o.dB2z, o.iters);
+                    a = run.timeLeg(run.psoA, run.hasA2 ? run.psoA2 : nullptr, 12,
+                                    o.dAx, o.dAy, o.dAz, o.dA2x, o.dA2y, o.dA2z, o.iters);
                 }
                 pairA.push_back(quantile(a, 0.5));
                 allA.insert(allA.end(), a.begin(), a.end());
@@ -1083,6 +1149,10 @@ int main(int argc, char** argv) {
             << static_cast<uint32_t>(g.dev->GetDeviceRemovedReason()) << std::dec << "\""
             << ",\"dispatch_a\":[" << o.dAx << "," << o.dAy << "," << o.dAz << "]"
             << ",\"dispatch_b\":[" << o.dBx << "," << o.dBy << "," << o.dBz << "]"
+            << ",\"has_a2\":" << (o.hasA2 ? "true" : "false")
+            << ",\"has_b2\":" << (o.hasB2 ? "true" : "false")
+            << ",\"dispatch_a2\":[" << o.dA2x << "," << o.dA2y << "," << o.dA2z << "]"
+            << ",\"dispatch_b2\":[" << o.dB2x << "," << o.dB2y << "," << o.dB2z << "]"
             << ",\"u1_mism\":" << (haveCmp ? u1Mism : 0)
             << ",\"u2_mism\":" << (haveCmp ? u2Mism : 0)
             << ",\"u6_mism\":" << (haveCmp ? u6Mism : 0)
