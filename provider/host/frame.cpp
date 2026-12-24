@@ -8,6 +8,7 @@
 #include "pass_table.h"
 #include "ae_blob.inc"
 #include "cas_blob.inc"
+#include "reuse_blobs.h"
 
 #include <d3d12.h>
 #include "com_ptr.h"
@@ -271,6 +272,33 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     }
     // CAS PSO for the selected colour space / AE axis (see RecreateCasPso).
     if (!RecreateCasPso(err)) return false;
+    // V4 temporal-reuse shells (FSR411_REUSE_MODE=1, opt-in, default off):
+    // per-colourspace PSOs on the POST root (rootPost_: UAV12 + SRV19 + root
+    // CBV b1), a 31-desc heap, and a second RGBA16F history for the ping-pong.
+    {
+        const char* env = getenv("FSR411_REUSE_MODE");
+        reuseMode_ = env && atoi(env) != 0;
+    }
+    if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &hist2Tex_, err)) return false;
+    {
+        D3D12_DESCRIPTOR_HEAP_DESC hd = {};
+        hd.NumDescriptors = 31; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&reuseHeap_))))
+            FSR411_THROW(err, "create reuse heap");
+    }
+    for (int cs = 0; cs < 4; ++cs) {
+        const struct fsr411_reuse_blob& bl = fsr411_reuse_blobs[cs];
+        if (!bl.dxbc || bl.size <= 4) FSR411_THROW(err, "empty reuse blob");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
+        psd.pRootSignature = rootPost_;
+        psd.CS.pShaderBytecode = bl.dxbc;
+        psd.CS.BytecodeLength = bl.size;
+        psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+        if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(&reusePSO_[cs]))))
+            FSR411_THROW(err, "create reuse PSO");
+    }
     return true;
 }
 
@@ -347,6 +375,7 @@ bool Provider::PatchFrameCbvs(int ring, float jx, float jy, float mvx, float mvy
                               uint32_t uw, uint32_t uh) {
     if (ring < 0 || ring > 2) FSR411_THROW(err, "ring out of range");
     if (rw == 0 || rh == 0 || uw == 0 || uh == 0) FSR411_THROW(err, "zero render/upscale dims");
+    lastReset_ = (reset != 0);
     // preExposure is written through unchanged: it is the app's value, and the
     // containers that consume it are the ones that declare it (see the exposure
     // rule in BuildFrameHeaps). No colours-space special case - that was the
@@ -859,6 +888,68 @@ bool Provider::RecordCasSharpen(ID3D12GraphicsCommandList* cl, const FrameBindin
     return true;
 }
 
+bool Provider::RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                           int ring, bool toCasTemp, std::string* err) {
+    if (!reuseHeap_ || !reusePSO_[0] || !hist2Tex_ || !b.histTex || !b.velTex ||
+        !b.depthTex || !b.colorTex || !b.expoTex || !b.outTex)
+        FSR411_THROW(err, "reuse shells/bindings missing");
+    const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
+    ID3D12PipelineState* pso = reusePSO_[cs] ? reusePSO_[cs] : reusePSO_[0];
+    ID3D12Resource* outRes = toCasTemp ? casTemp_ : b.outTex;
+    const DXGI_FORMAT outFmt = toCasTemp ? DXGI_FORMAT_R16G16B16A16_FLOAT
+                                         : DXGI_FORMAT_R11G11B10_FLOAT;
+    // Views: u0 = output (or CAS temp), u1 = new history (hist2Tex_), t0 = old
+    // history, t1 = velocity, t2 = depth, t3 = colour, t17 = exposure.
+    D3D12_CPU_DESCRIPTOR_HANDLE h = reuseHeap_->GetCPUDescriptorHandleForHeapStart();
+    for (int i = 0; i < 12; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
+        if (i == 0) WriteTexUAV(device_, hi, outRes, outFmt);
+        else if (i == 1) WriteTexUAV(device_, hi, hist2Tex_, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        else WriteRawUAV(device_, hi, scratch_);
+    }
+    for (int i = 0; i < 19; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
+        switch (i) {
+            case 0: WriteTexSRV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
+            case 1: WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT); break;
+            case 2: {
+                DXGI_FORMAT vf = DXGI_FORMAT_UNKNOWN;
+                if (!DepthSrvViewFormat(b.depthTex->GetDesc().Format, &vf))
+                    FSR411_THROW(err, "unsupported real depth format for SRV view");
+                WriteTexSRV(device_, hi, b.depthTex, vf);
+            } break;
+            case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
+            case 17: WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT); break;
+            default: WriteRawSRV(device_, hi, initializer_); break;
+        }
+    }
+    // histTex (old history) -> SRV for the read; hist2Tex_ is the spare UAV.
+    Transition(cl, b.histTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    ID3D12DescriptorHeap* heaps[] = {reuseHeap_};
+    cl->SetDescriptorHeaps(1, heaps);
+    D3D12_GPU_DESCRIPTOR_HANDLE hGpu = reuseHeap_->GetGPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE hSrv = hGpu; hSrv.ptr += (SIZE_T)descriptorSize_ * 12;
+    cl->SetComputeRootSignature(rootPost_);
+    cl->SetComputeRootDescriptorTable(0, hGpu);
+    cl->SetComputeRootDescriptorTable(1, hSrv);
+    ID3D12Resource* cbv = framePostCbv_[ring] ? framePostCbv_[ring] : postCbv1_;
+    cl->SetComputeRootConstantBufferView(2, cbv->GetGPUVirtualAddress());
+    cl->SetPipelineState(pso);
+    const UINT uw = (UINT)outRes->GetDesc().Width;
+    const UINT uh = (UINT)outRes->GetDesc().Height;
+    TsMark(cl);
+    cl->Dispatch((uw + 7) / 8, (uh + 7) / 8, 1);
+    TsMark(cl);
+    UAVBarrier(cl, outRes);
+    UAVBarrier(cl, hist2Tex_);
+    Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    // Ping-pong: the new history becomes the active one for the next frame.
+    if (histTex_ == b.histTex) { histTex_ = hist2Tex_; hist2Tex_ = b.histTex; }
+    return true;
+}
+
 bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                                    int ring, std::vector<PassReport>* reports, std::string* err,
                                    bool autoExposure,
@@ -888,6 +979,24 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
             ++skipCount_;
         }
     }
+    // V4 temporal reuse (FSR411_REUSE_MODE=1, opt-in): odd frames (never the
+    // reset frame) replace the whole chain with the single reuse pass; a
+    // sharpened frame routes the result through the CAS temp like POST does.
+    if (reuseMode_ && !lastReset_ && (reuseCount_ & 1u)) {
+        if (dbgStages_) { if (!TsEnsure(err)) return false; tsSlot_ = 0; }
+        const bool runCasR = sharpen && (sharpness > 0.0f);
+        if (!RecordReuse(cl, b, ring, runCasR, err)) return false;
+        if (runCasR) {
+            if (!RecordCasSharpen(cl, b, sharpness, sharpenPreExposure, err)) return false;
+        }
+        UAVBarrier(cl, b.outTex);
+        UAVBarrier(cl, b.histTex);
+        if (dbgStages_ && !ResolveTimestamps(cl, err)) return false;
+        ++reuseCount_;
+        if (reports) reports->clear();
+        return true;
+    }
+    ++reuseCount_;
     if (isDrs_) {
         // DRS dispatch guard (selection-only tables): every UNVALIDATED entry
         // refuses except auto-exposure, which is never table-dispatched (the

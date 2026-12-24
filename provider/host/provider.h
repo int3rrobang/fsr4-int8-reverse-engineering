@@ -343,6 +343,13 @@ public:
     // When never called, the frame path is bit-identical to the no-CAS build.
     bool RecordCasSharpen(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                           float sharpness, float preExposure, std::string* err);
+    // V4 temporal reuse (FSR411_REUSE_MODE=1, opt-in, default off): on odd
+    // frames (never the reset frame) the chain is replaced by one lightweight
+    // pass that warps the previous history with the depth-dilated motion
+    // vector, clamps it to the local 3x3 low-res neighbourhood and falls back
+    // to a 4-tap Gaussian upscale of the current colour off-screen.
+    bool RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                     int ring, bool toCasTemp, std::string* err);
     // CPU mirror of stock FsrRcasCon (+preExposure row): fills the 32-B
     // RcasConstants block. Bit-exact vs stock: con[0] is exp2f of the
     // remapped stops (same CRT), con[1] RNE half-pack (shader-dead: the
@@ -514,6 +521,14 @@ private:
     ID3D12Resource* casCbv_ = nullptr;
     bool BuildCasHeap(const FrameBindings& b, std::string* err);
     bool StageCasCb(float sharpness, float preExposure, std::string* err);
+    // V4 temporal reuse: PSO per colourspace, 31-desc heap, ping-pong history
+    // (histTex_ <-> hist2Tex_ after a reuse frame), env-gated parity counter.
+    ID3D12PipelineState* reusePSO_[4] = {};
+    ID3D12DescriptorHeap* reuseHeap_ = nullptr;
+    ID3D12Resource* hist2Tex_ = nullptr;
+    uint32_t reuseCount_ = 0;
+    bool reuseMode_ = false;
+    bool lastReset_ = false;
     // immediate-execution support
     ID3D12CommandQueue* queue_ = nullptr;
     ID3D12CommandAllocator* alloc_ = nullptr;

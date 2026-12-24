@@ -46,6 +46,7 @@ if(FSR411_BUILD_PROVIDER)
       "${FSR411_GEN_DIR}/shader_blobs.cpp"
       "${FSR411_GEN_DIR}/cas_variants.cpp"
       "${FSR411_GEN_DIR}/prepost_colorspace_blobs.cpp"
+      "${FSR411_GEN_DIR}/reuse_blobs.cpp"
   )
   target_include_directories(fsr411_ffx PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}
