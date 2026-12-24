@@ -475,6 +475,22 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
     cl->SetComputeRootDescriptorTable(0, hGpu);
     cl->SetComputeRootDescriptorTable(1, hSrv);
     cl->SetComputeRootConstantBufferView(2, (activePostCbv_ ? activePostCbv_ : postCbv1_)->GetGPUVirtualAddress());
+#if FSR411_VEGA_FAST
+    const int psoA = FindPassIndex("FFX_FSR4_PASS_25");
+    if (psoA < 0 || !psos_[psoA]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_25");
+    const uint32_t dxA = liteOutW_ ? (((liteOutW_ / 2u) + 31u) / 32u) : ((dx + 1u) / 2u);
+    const uint32_t dyA = liteOutH_ ? (((liteOutH_ / 2u) + 7u) / 8u) : (dy * 2u);
+    cl->SetPipelineState(psos_[psoA]);
+    TsMark(cl);
+    cl->Dispatch(dxA, dyA, dz);
+    TsMark(cl);
+    {
+        D3D12_RESOURCE_BARRIER ub = {};
+        ub.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        ub.UAV.pResource = scratch_;
+        cl->ResourceBarrier(1, &ub);
+    }
+#endif
     cl->SetPipelineState(psos_[psoIdx]);
     TsMark(cl);
     cl->Dispatch(dx, dy, dz);

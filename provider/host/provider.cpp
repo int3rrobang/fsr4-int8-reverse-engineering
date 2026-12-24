@@ -777,6 +777,41 @@ bool Provider::ResolveDispatch(int passNum, const struct fsr411_pass_entry& e,
             const uint32_t k = f + ty + ty * c + f * d + extra;
             return (k + 31u) / 32u;
         };
+#if FSR411_VEGA_FAST
+        switch (passNum) {
+            case 0:
+                dx[0] = (outW + 15u) / 16u; dx[1] = (outH + 15u) / 16u; dx[2] = 1u;
+                return true;
+            case 1:
+                dx[0] = epiGroups(960u * scale, 540u * scale, workW, workH, 1u); dx[1] = 1u; dx[2] = 1u;
+                return true;
+            case 2:
+                dx[0] = (workW + 63u) / 64u; dx[1] = (workH + 7u) / 8u; dx[2] = 1u;
+                return true;
+            case 3:
+            case 5:
+                dx[0] = epiGroups(480u * scale, 270u * scale, halfW, halfH, 0u); dx[1] = 1u; dx[2] = 1u;
+                return true;
+            case 4:
+            case 6:
+                dx[0] = (halfW + 15u) / 16u; dx[1] = (halfH + 7u) / 8u; dx[2] = 1u;
+                return true;
+            case 7:
+                dx[0] = (halfW + 31u) / 32u; dx[1] = (halfH + 3u) / 4u; dx[2] = 1u;
+                return true;
+            case 8:
+                dx[0] = epiGroups(960u * scale, 540u * scale, workW, workH, 0u); dx[1] = 1u; dx[2] = 1u;
+                return true;
+            case 25:
+                dx[0] = ((outW / 2u) + 31u) / 32u; dx[1] = ((outH / 2u) + 7u) / 8u; dx[2] = 1u;
+                return true;
+            case 26:
+                dx[0] = (outW + 31u) / 32u; dx[1] = (outH + 31u) / 32u; dx[2] = 1u;
+                return true;
+            default:
+                break;
+        }
+#else
         switch (passNum) {
             case 0:
                 dx[0] = (outW + 15u) / 16u; dx[1] = (outH + 15u) / 16u; dx[2] = 1u;
@@ -804,6 +839,7 @@ bool Provider::ResolveDispatch(int passNum, const struct fsr411_pass_entry& e,
             default:
                 break;
         }
+#endif
     }
     dx[0] = e.dispatch[0]; dx[1] = e.dispatch[1]; dx[2] = e.dispatch[2];
     return true;
@@ -984,7 +1020,11 @@ bool Provider::RecordMiddlePasses(ID3D12GraphicsCommandList* cl, std::vector<Pas
 #endif
     // Numeric middle passes in dispatch order (common raw heap).
 #if FSR411_LITE_1080
+#if FSR411_VEGA_FAST
+    for (int num = 1; num <= 8; ++num) {
+#else
     for (int num = 1; num <= 7; ++num) {
+#endif
         if (!RecordOneMiddlePass(cl, num, reports, err)) return false;
     }
 #else

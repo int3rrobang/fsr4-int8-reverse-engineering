@@ -33,6 +33,9 @@
 #ifndef FSR411_VEGA_OPT
 #define FSR411_VEGA_OPT 0
 #endif
+#ifndef FSR411_VEGA_FAST
+#define FSR411_VEGA_FAST 0
+#endif
 
 struct ID3D12Device;
 struct ID3D12RootSignature;
@@ -81,7 +84,11 @@ constexpr uint32_t kUltraPerformance2160W = 2560, kUltraPerformance2160H = 1440;
 constexpr uint32_t kUltraPerformance4kW = 3840, kUltraPerformance4kH = 2160;
 constexpr uint32_t kMaxUpscale2160W = 3840, kMaxUpscale2160H = 2160;
 constexpr uint32_t kMaxUpscale4320W = 7680, kMaxUpscale4320H = 4320;
+#if FSR411_VEGA_FAST
+constexpr int kPassCountLite = 12;      // AE + PRE + middle passes 1..8 (pass3a+3b) + POST a/b
+#else
 constexpr int kPassCountLite = 10;      // AE + PRE + numeric middle passes 1..7 + POST
+#endif
 constexpr int kPassCount2160Full = 27;  // PRE + 12 neurals + 13 epis + POST
 constexpr int kPassCount4320Full = 27;  // PRE + 12 neurals + 13 epis + POST
 

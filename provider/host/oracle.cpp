@@ -497,7 +497,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
     r.adapter = adapterName;
 
     ComPtr<ID3D12Device> device;
-    const D3D_FEATURE_LEVEL fls[3] = {D3D_FEATURE_LEVEL_12_2, D3D_FEATURE_LEVEL_12_1,
+    const D3D_FEATURE_LEVEL fls[3] = {static_cast<D3D_FEATURE_LEVEL>(0xc200), D3D_FEATURE_LEVEL_12_1,
                                       D3D_FEATURE_LEVEL_12_0};
     HRESULT dhr = E_FAIL;
     for (int i = 0; i < 3 && FAILED(dhr); ++i)
