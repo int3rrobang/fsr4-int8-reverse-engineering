@@ -131,6 +131,83 @@ the same `t18_vega_fast.bin` tables with the documented shifts.
 | 7 | `pass1b` VGPR/occupancy ablations (raw-int8 act, 4-ch hidden chunks, `[loop]` on chunk) | 2,016 / 2,020 / 3,407 µs vs 2,020 baseline | no gain |
 | 8 | Round 1 experiments (unified `t18_vega_fast.bin`, fold, RNE requant, group shape) | see Round 1 table (kept in git history) | — |
 
+## Round 3: RGA-guided polish (baseline kept)
+
+`rga.exe` (`gfx902`, DXBC→ISA, no GPU lock) was used to profile the committed
+`lite_pass1_fast.hlsl` and screen every Round 3 candidate **before** timing it
+on the GPU:
+
+```powershell
+dxc -T cs_6_6 -E fsr4_model_v07_fp8_no_scale_pass1 -O3 -DLITE_K=1 -DLITE_UP=0 `
+    -enable-16bit-types -Fo sh.dxbc lite_pass1_fast.hlsl
+rga.exe -s dx12 -c gfx902 --cs-blob sh.dxbc --isa sh.isa -a sh.csv
+```
+
+### Baseline RGA profile (committed `lite_pass1_fast.hlsl`)
+
+* `USED_VGPRs = 49` (allocation granularity 4 → 52 → **4 waves/SIMD**;
+  `<= 48` = 5 waves, `<= 40` = 6 waves), `USED_SGPRs = 86`, `SGPR_SPILLS = 0`,
+  `VGPR_SPILLS = 0`, `USED_LDS_BYTES = 8192`, `ISA_SIZE = 60,964 B`
+  (≈1.9× Vega 8's 32 KB L1 I-cache).
+* Instruction mix: `v_pk_fma_f16` 3,836 (99.9% true 2× RPM), `s_bfe_u32` 1,956
+  (extracting the high fp16 half of each scalar weight dword), `v_cvt_f32_i32_sdwa`
+  352 + `v_cvt_pkrtz_f16_f32` 176 (int8→fp16 unpack), `v_rndne_f16` 144 +
+  `v_med3_f16` 144 (requant), 32 `ds_read_b32` + 8 `ds_write_b32`.
+* Live-register analysis peaks at 46 live VGPRs in Stage 2–3 (`act[16]` +
+  `pw2[16]` + `h_acc[8]` + temps).
+
+### Round 3 RGA screening table (`LITE_K=1`, `LITE_UP=0`)
+
+| Variant | VGPR | SGPR | Spills | LDS B | ISA B | `v_pk_fma_f16` | `s_bfe_u32` | Measured (locked) | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| **`lite_pass1_fast.hlsl` (committed)** | **49** | **86** | **0** | **8192** | **60,964** | **3,836** | **1,956** | **4,204.8 µs / 2,676.0 boost** | **KEEP** |
+| Stage-1 4-channel unpack (`chunk4`) | 47 | 90 | 0 | 8192 | 61,308 | 3,837 | 1,956 | paired A/B 4,208.5 vs 4,244.2 (−0.84%, t = −0.94) | REJECT_NOISE (5 waves/SIMD but +48 pack ops) |
+| `chunk4` + Stage-1 `[loop]` over 9 taps | 47 | 90 | 0 | 8192 | 33,004 | 1,806 | 932 | paired A/B +3.1% slower | REJECT (loop scheduling / ILP loss) |
+| `chunk4` + 4-hidden PW1 chunks + tap loop | 47 | 82 | 0 | 8192 | 33,588 | 1,806 | 932 | paired A/B +3.6% slower | REJECT (extra Load2 loads) |
+| Above + `[loop]` Stage-4 tap loop | 46 | 82 | 0 | 8192 | 29,412 | 1,552 | 932 | 4,488 vs 4,243 (+5.8%) | REJECT |
+| `[loop]` on Stage-1 `ky` | 64 | 90 | 0 | 8192 | 43,100 | 2,062 | 1,188 | — | REJECT (VGPR blowup) |
+| `[loop]` on Stage-2-3 hidden chunk | 113 | 102 | 0 | 8192 | 56,300 | 3,313 | 1,692 | — | REJECT (VGPR blowup) |
+| Stage-1 4-pixel / per-channel restructure | 75 | 82 | 0 | 8192 | 76,096 | 3,837 | — | — | REJECT (compiler hoists all conversions) |
+| Same with runtime-bound `kk` loop | 53 | 94 | 0 | 8192 | 38,652 | 2,126 | — | — | REJECT |
+| LDS-cached Stage 1–3 weights (`ds_read_b128` + `op_sel`) | 78 | 54 | 0 | 16384 | 50,548 | 3,835 | 292 | 5,523 vs 4,043 (+36.6%) | REJECT (LDS loads hoisted → 78 VGPR, 3 waves/SIMD) |
+| Pre-spread `s_bfe` destinations (precompute weights) | 49 | 86 | 0 | 8192 | 61,124 | 3,835 | 1,956 | 4,290 vs 4,045 (+6.1%) | REJECT |
+| Stage-1 2-`k` load grouping | 49 | 86 | 0 | 8192 | 60,948 | 3,838 | 1,956 | 4,238 vs 4,042 (+4.8%) | REJECT |
+| `numthreads(128,1,1)` (4-row group, 4 KB LDS) | 256 | 91 | 0 | 4096 | 59,616 | 3,838 | — | — | REJECT (`h` non-uniform per wave → vector weight loads) |
+| Stage-1 act int8 in LDS + barriers | 47 | 86 | 0 | 8192 | 36,740 | 1,806 | 932 | — | REJECT (no VGPR gain, +382 instr) |
+
+### Round 3 findings
+
+* **Occupancy cliff:** `chunk4` crosses 49→47 VGPR (4→5 waves/SIMD, +25% wave
+  slots) but the paired A/B gain is only −0.84% (t = −0.94), i.e. the kernel is
+  not occupancy-bound; it is limited by scalar weight-load latency and the
+  `s_bfe_u32` dependency chain feeding every second FMA. Getting to 6 waves
+  (≤40 VGPR) would require dropping `act[16]`/`pw2[16]` overlap, which the
+  compiler defeats by CSE-hoisting LDS/register unpacks or by increasing VGPRs.
+* **Instruction-cache size:** `[loop]` shrinks ISA 61 KB → 29–33 KB (fits the
+  32 KB L1 I-cache) but costs 3–6% in scheduling/ILP, so straight-line code
+  stays.
+* **`v_rndne_f16_sdwa` is full-rate on this Vega 8**, not quarter-rate: a
+  microbenchmark measures ≈0.43 µs per instruction-per-wave vs 0.40 µs for
+  `v_pk_fma_f16` (and 1.50 µs per 4-instruction requant). The fp16 magic-add
+  round `(x + 1152) - 1152` therefore saves no instructions, and AMD's DXBC
+  backend folds it away (even with `precise`, including through
+  `clamp(x + 1152, 1024, 1279) - 1152`), which drops PSNR to 38.97 dB — rejected.
+* **LDS weight caching** removes 1,664 of 1,956 `s_bfe_u32` and 189 scalar
+  weight loads (`ISA 60.9 KB → 50.5 KB`, `SGPR 86 → 54`), but the compiler
+  hoists the `ds_read_b128` loads into 78 VGPRs (3 waves/SIMD) and the kernel
+  loses 37%.
+
+### Round 3 final verification (committed kernel unchanged)
+
+* `--all-fixtures --track APPROXIMATE --min-psnr-db 40.0` vs the bit-exact
+  `lite_1080_exact_w2` oracle: all 4 fixtures pass; PSNR `real` 43.752 dB,
+  `synth_structured` 44.566 dB, `synth_seed42` 44.300 dB, `synth_zero` bit-exact
+  (0 mismatched bytes), zero NaN/Inf.
+* 5-pair A/B (`real` fixture, warmup 10, iters 25): **4,204.8 µs locked**
+  (1.82× vs 7,651.5 µs baseline) and **2,676.0 µs boost** (1.77× vs 4,744.6 µs).
+* All 6 `(LITE_K, LITE_UP)` combinations compile cleanly for
+  `lite_pass1_fast.hlsl` (6/6 DXC compiles).
+
 ### Why Winograd Stage 1 lost
 
 The 4-wave Winograd split reduces Stage-1 FMAs 2.25× (1024 vs 2304
