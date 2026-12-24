@@ -867,6 +867,27 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
                                    float aePreExposure,
                                    uint32_t renderW, uint32_t renderH) {
     if (ring < 0 || ring > 2) FSR411_THROW(err, "ring out of range");
+    // V3 experiment (temporal frame skip, cf. zgauthier lossy / HelixSR
+    // DeepReuse): env FSR411_FRAME_SKIP=N skips the whole frame on every
+    // (N+1)-th dispatch, leaving the caller's output texture holding the
+    // previous frame's result (the oracle reuses one output texture).
+    {
+        static int skipN = -1;
+        if (skipN < 0) {
+            const char* e = getenv("FSR411_FRAME_SKIP");
+            skipN = e ? atoi(e) : 0;
+        }
+        if (skipN > 0) {
+            const bool skip = (skipCount_ % (uint32_t)(skipN + 1)) != 0;
+            ++skipCount_;
+            if (skip) {
+                if (reports) reports->clear();
+                return true;
+            }
+        } else {
+            ++skipCount_;
+        }
+    }
     if (isDrs_) {
         // DRS dispatch guard (selection-only tables): every UNVALIDATED entry
         // refuses except auto-exposure, which is never table-dispatched (the

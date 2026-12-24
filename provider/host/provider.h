@@ -528,6 +528,7 @@ private:
     // ORACLE_STAGES debug: per-frame scratch snapshots (post-PRE/MID/POST),
     // recorded inline on the caller list, hashed by the caller after its fence.
     bool dbgStages_ = false;
+    uint32_t skipCount_ = 0;  // V3 experiment: frame-skip parity counter
     ID3D12Resource* dbgRb_[3] = {};
     bool RecordStageCopy(ID3D12GraphicsCommandList* cl, int idx, std::string* err);
     // ORACLE_STAGES: GPU timestamp pairs around every pass (prove execution).
