@@ -218,14 +218,14 @@ def expand_t18_vega_fast(raw: bytes, p2_hidden: int = 64, p3_hidden: int = 64,
                          is_up: bool = False) -> bytes:
     """Expand 27,392 B Lite t18 into the unified 131,072 B vega-fast layout.
 
-    Non-overlapping layout (128,288 B used, fits stock 131,072 B kInitializerSize):
+    Non-overlapping layout (118,032 B used, fits stock 131,072 B kInitializerSize):
       [0,       27392) original carved int8/fp16/int32 initializer verbatim
       [28672,   29728) PRE packed FP16 stem weights (x64) + biases (x64) -> 1,056 B
       [30720,   31760) POST_B packed FP16 CT2D weights (/64) + biases (/64) -> 1,040 B
       [32768,   43712) pass1 packed FP16 weights [tap][k][oc] + biases
       [44032,  104384) pass2/3a/3b duplicated (w, w) f16x2 weights + biases (rdrop-compacted)
       [104448, 118032) POST pass A duplicated (w, w) f16x2 weights + biases + shared consts
-      [120096, 128288) pass1 Winograd F(2x2,3x3) U4 = G2*w*G2^T / 64 f16 [u][v][k][oc]
+      [120096, 129312) pass1 3x3 duplicated (w, w) f16x2 weights [tap][k][oc]
     """
     if len(raw) < 27392:
         raise ValueError(f"t18 source too small: {len(raw)} < 27392")
@@ -287,28 +287,15 @@ def expand_t18_vega_fast(raw: bytes, p2_hidden: int = 64, p3_hidden: int = 64,
                     out[pos:pos + 2] = _pack_f16_le(val)
                     pos += 2
 
-    # 3b. pass1 3x3 Winograd F(2x2,3x3) U4 = G2*w*G2^T / 64 at 120096:
-    #     packed f16 [u][v][k][oc] (16*16*16*2 = 8192 B). |U4| <= 1143 < 2048,
-    #     so U4/64 is exact in FP16.
+    # 3b. pass1 3x3 duplicated (w, w) f16x2 weights [tap][k][oc] at 120096 (scale 1/64)
     dw = struct.unpack_from("<2304b", raw, 1152)
-    g2 = ((2, 0, 0), (1, 1, 1), (1, -1, 1), (0, 0, 2))
-    pos = 120096
-    for u in range(4):
-        for v in range(4):
-            for k in range(16):
-                for oc in range(16):
-                    acc = 0
-                    for ky in range(3):
-                        gu = g2[u][ky]
-                        if gu == 0:
-                            continue
-                        for kx in range(3):
-                            gv = g2[v][kx]
-                            if gv == 0:
-                                continue
-                            acc += gu * gv * dw[(ky * 3 + kx) * 256 + oc * 16 + k]
-                    out[pos:pos + 2] = _pack_f16_le(acc / 64.0)
-                    pos += 2
+    for tap in range(9):
+        base_tap = tap * 16 * 16
+        for k in range(16):
+            for oc in range(16):
+                val = float(dw[base_tap + oc * 16 + k]) / 64.0
+                pos = 120096 + ((tap * 16 + k) * 16 + oc) * 4
+                out[pos:pos + 4] = _pack_dup_f16_le(val)
 
     p1_b_specs = (
         (3456, 16, 43520, 1.0 / 64.0),
