@@ -350,6 +350,17 @@ public:
     // to a 4-tap Gaussian upscale of the current colour off-screen.
     bool RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                      int ring, bool toCasTemp, std::string* err);
+    // V5 checkerboard mode 3 (FSR411_REUSE_MODE=3, opt-in, default off): every
+    // frame refreshes the active 50% 16x16-cell (half-res) checkerboard tiles
+    // through the tiled chain and fills the inactive tiles with an MV-warped
+    // previous history/recurrent (RGB + recurrent warp, same math as mode 1).
+    bool RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                           int ring, bool toCasTemp, std::string* err);
+    // Active-tile dispatch geometry for the tiled passes (pass 2/4/6/7 = pass1,
+    // pass2, pass3a, pass3b; 25 = POST_A; 26 = POST_B). False if the output
+    // width does not give an even tile-column count (mode 3 falls back).
+    bool CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
+                             uint32_t dx[3]) const;
     // CPU mirror of stock FsrRcasCon (+preExposure row): fills the 32-B
     // RcasConstants block. Bit-exact vs stock: con[0] is exp2f of the
     // remapped stops (same CRT), con[1] RNE half-pack (shader-dead: the
@@ -529,6 +540,18 @@ private:
     uint32_t reuseCount_ = 0;
     bool reuseMode_ = false;
     bool lastReset_ = false;
+    // V5 checkerboard mode 3 (env FSR411_REUSE_MODE=3): PSOs for the tiled
+    // neural passes (index 0..4 = pass1, pass2, pass3a, pass3b, POST_A) and
+    // POST_B / warp per coloursource, each x2 parity; rec2Tex_ is the
+    // RGBA8 recurrent ping-pong spare (mode 1 never touches it).
+    bool checkerMode_ = false;
+    bool checkerActive_ = false;
+    uint32_t checkerParity_ = 0;
+    uint32_t checkerFrame_ = 0;
+    ID3D12Resource* rec2Tex_ = nullptr;
+    ID3D12PipelineState* checkerPSO_[5][2] = {};
+    ID3D12PipelineState* checkerPostPSO_[4][2] = {};
+    ID3D12PipelineState* checkerWarpPSO_[4][2] = {};
     // immediate-execution support
     ID3D12CommandQueue* queue_ = nullptr;
     ID3D12CommandAllocator* alloc_ = nullptr;

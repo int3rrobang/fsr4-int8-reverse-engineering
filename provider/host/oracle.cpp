@@ -174,6 +174,7 @@ struct FrameResult {
     double nz_ratio = 0.0;
     uint64_t badexp = 0;
     double d_temp = 0.0;
+    double wall_ms = 0.0;   // submit->GPU-complete wall time for this frame
     bool readback_ok = false;
     std::vector<uint8_t> bytes;
     std::vector<double> passes_us;
@@ -1125,12 +1126,17 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         }
         list->Close();
         ID3D12CommandList* ll[] = {list.Get()};
+        LARGE_INTEGER qpf, qp0, qp1;
+        QueryPerformanceFrequency(&qpf);
+        QueryPerformanceCounter(&qp0);
         queue->ExecuteCommandLists(1, ll);
         if (!WaitGpu()) {
             r.setup_error = true;
             r.error = "GPU fence wait failed";
             break;
         }
+        QueryPerformanceCounter(&qp1);
+        fr.wall_ms = (double)(qp1.QuadPart - qp0.QuadPart) * 1000.0 / (double)qpf.QuadPart;
         fr.removed = (uint32_t)device->GetDeviceRemovedReason();
 
         if (fr.removed == 0) {
@@ -1631,10 +1637,10 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < primary.frames.size(); ++i) {
             const FrameResult& fr = primary.frames[i];
             fprintf(f, "    {\"frame\": %d, \"reset\": %s, \"rc\": %u, \"removed\": %u, "
-                       "\"fnv\": \"%016llx\", \"nz_ratio\": %.6f, \"badexp\": %llu, \"d_temp\": %.9g, \"passes_us\": ",
+                       "\"fnv\": \"%016llx\", \"nz_ratio\": %.6f, \"badexp\": %llu, \"d_temp\": %.9g, \"wall_ms\": %.5f, \"passes_us\": ",
                     fr.frame, fr.frame == 0 ? "true" : "false", fr.rc, fr.removed,
                     (unsigned long long)fr.fnv, FiniteOrZero(fr.nz_ratio),
-                    (unsigned long long)fr.badexp, FiniteOrZero(fr.d_temp));
+                    (unsigned long long)fr.badexp, FiniteOrZero(fr.d_temp), FiniteOrZero(fr.wall_ms));
             JsonPassArray(f, fr.passes_us);
             fprintf(f, "}%s\n", i + 1 < primary.frames.size() ? "," : "");
         }

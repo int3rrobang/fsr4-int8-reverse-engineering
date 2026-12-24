@@ -478,9 +478,16 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
 #if FSR411_VEGA_FAST
     const int psoA = FindPassIndex("FFX_FSR4_PASS_25");
     if (psoA < 0 || !psos_[psoA]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_25");
-    const uint32_t dxA = liteOutW_ ? (((liteOutW_ / 2u) + 31u) / 32u) : ((dx + 1u) / 2u);
-    const uint32_t dyA = liteOutH_ ? (((liteOutH_ / 2u) + 7u) / 8u) : (dy * 2u);
-    cl->SetPipelineState(psos_[psoA]);
+    uint32_t dxA = liteOutW_ ? (((liteOutW_ / 2u) + 31u) / 32u) : ((dx + 1u) / 2u);
+    uint32_t dyA = liteOutH_ ? (((liteOutH_ / 2u) + 7u) / 8u) : (dy * 2u);
+    // V5 checkerboard mode 3: active-tile dispatch + tiled POST_A PSO.
+    uint32_t dxP[3] = {dx, dy, dz};
+    if (checkerActive_) {
+        if (!CheckerTileDispatch(25, liteOutW_, liteOutH_, dxP))
+            FSR411_THROW(err, "checker POST_A dispatch unresolved");
+        dxA = dxP[0]; dyA = dxP[1];
+    }
+    cl->SetPipelineState(checkerActive_ ? checkerPSO_[4][checkerParity_ & 1u] : psos_[psoA]);
     TsMark(cl);
     cl->Dispatch(dxA, dyA, dz);
     TsMark(cl);
@@ -492,6 +499,16 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
     }
     if (dbgStages_ && !RecordStageCopy(cl, 9, err)) return false;
 #endif
+    if (checkerActive_) {
+        if (!CheckerTileDispatch(26, liteOutW_, liteOutH_, dxP))
+            FSR411_THROW(err, "checker POST_B dispatch unresolved");
+        const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
+        cl->SetPipelineState(checkerPostPSO_[cs][checkerParity_ & 1u]);
+        TsMark(cl);
+        cl->Dispatch(dxP[0], dxP[1], dxP[2]);
+        TsMark(cl);
+        return true;
+    }
     cl->SetPipelineState(psos_[psoIdx]);
     TsMark(cl);
     cl->Dispatch(dx, dy, dz);

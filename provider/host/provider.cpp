@@ -994,11 +994,25 @@ bool Provider::RecordOneMiddlePass(ID3D12GraphicsCommandList* cl, int passNum,
             FSR411_THROW(err, "no PSO for " + rep.pix_pass);
         }
         BindRoot(cl, (RootSig)e.root);
-        cl->SetPipelineState(psos_[i]);
+        // V5 checkerboard mode 3: passes 2/4/6/7 (pass1, pass2, pass3a,
+        // pass3b) run on the active 50% tiles only.
+        int checkerIdx = -1;
+        if (checkerActive_) {
+            if (passNum == 2) checkerIdx = 0;
+            else if (passNum == 4) checkerIdx = 1;
+            else if (passNum == 6) checkerIdx = 2;
+            else if (passNum == 7) checkerIdx = 3;
+        }
+        cl->SetPipelineState(checkerIdx >= 0 ? checkerPSO_[checkerIdx][checkerParity_ & 1u]
+                                             : psos_[i]);
         TsMark(cl);
         {
             uint32_t dx[3] = {0, 0, 0};
-            if (!ResolveDispatch(passNum, e, dx, err)) return false;
+            if (checkerIdx >= 0) {
+                if (!CheckerTileDispatch(passNum, liteOutW_, liteOutH_, dx) ||
+                    !dx[0])
+                    FSR411_THROW(err, "checker middle dispatch unresolved");
+            } else if (!ResolveDispatch(passNum, e, dx, err)) return false;
             cl->Dispatch(dx[0], dx[1], dx[2]);
         }
         TsMark(cl);

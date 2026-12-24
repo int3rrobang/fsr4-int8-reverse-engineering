@@ -9,6 +9,7 @@
 #include "ae_blob.inc"
 #include "cas_blob.inc"
 #include "reuse_blobs.h"
+#include "checker_blobs.h"
 
 #include <d3d12.h>
 #include "com_ptr.h"
@@ -277,7 +278,9 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     // CBV b1), a 31-desc heap, and a second RGBA16F history for the ping-pong.
     {
         const char* env = getenv("FSR411_REUSE_MODE");
-        reuseMode_ = env && atoi(env) != 0;
+        const int rm = env ? atoi(env) : 0;
+        reuseMode_ = (rm == 1);
+        checkerMode_ = (rm == 3);
     }
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &hist2Tex_, err)) return false;
@@ -298,6 +301,43 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
         if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(&reusePSO_[cs]))))
             FSR411_THROW(err, "create reuse PSO");
+    }
+    // V5 checkerboard mode 3 shells (only created when env selects mode 3 so
+    // the default/mode-1 init is untouched): recurrent ping-pong spare +
+    // tiled-chain / POST_B / warp PSOs (two parities each).
+    if (checkerMode_) {
+        if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, maxUpW, maxUpH, true,
+                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &rec2Tex_, err)) return false;
+        auto makePso = [&](ID3D12RootSignature* rs, const struct fsr411_checker_blob& bl,
+                           ID3D12PipelineState** out, const char* what) -> bool {
+            if (!bl.dxbc || bl.size <= 4) { FSR411_THROW(err, std::string("empty checker blob: ") + what); return false; }
+            D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
+            psd.pRootSignature = rs;
+            psd.CS.pShaderBytecode = bl.dxbc;
+            psd.CS.BytecodeLength = bl.size;
+            psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+            if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(out))))
+                FSR411_THROW(err, std::string("create checker PSO: ") + what);
+            return true;
+        };
+        const struct fsr411_checker_blob* passBlobs[5] = {
+            fsr411_checker_pass1, fsr411_checker_pass2, fsr411_checker_pass3a,
+            fsr411_checker_pass3b, fsr411_checker_posta,
+        };
+        ID3D12RootSignature* passRoots[5] = {
+            rootNoCbv_, rootCompute_, rootCompute_, rootCompute_, rootPost_,
+        };
+        for (int i = 0; i < 5; ++i)
+            for (int p = 0; p < 2; ++p)
+                if (!makePso(passRoots[i], passBlobs[i][p], &checkerPSO_[i][p], "pass")) return false;
+        for (int cs = 0; cs < 4; ++cs) {
+            for (int p = 0; p < 2; ++p) {
+                if (!makePso(rootPost_, fsr411_checker_postb_blobs[cs][p],
+                             &checkerPostPSO_[cs][p], "postb")) return false;
+                if (!makePso(rootPost_, fsr411_checker_warp_blobs[cs][p],
+                             &checkerWarpPSO_[cs][p], "warp")) return false;
+            }
+        }
     }
     return true;
 }
@@ -644,13 +684,18 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         D3D12_CPU_DESCRIPTOR_HANDLE h = framePostHeap_[ring]->GetCPUDescriptorHandleForHeapStart();
         for (int i = 0; i < 12; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
-            // u1 = history updated in place, u2 = display output (or the CAS
-            // temp when sharpening), u6 = recurrent.
-            if (i == 1) WriteTexUAV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            // u1 = history updated in place (mode 3: the ping-pong spare),
+            // u2 = display output (or the CAS temp when sharpening),
+            // u6 = recurrent (mode 3: the ping-pong spare).
+            if (i == 1) WriteTexUAV(device_, hi,
+                                    checkerActive_ ? hist2Tex_ : b.histTex,
+                                    DXGI_FORMAT_R16G16B16A16_FLOAT);
             else if (i == 2) WriteTexUAV(device_, hi, postOut,
                                          postOut == b.outTex ? DXGI_FORMAT_R11G11B10_FLOAT
                                                              : DXGI_FORMAT_R16G16B16A16_FLOAT);
-            else if (i == 6) WriteTexUAV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM);
+            else if (i == 6) WriteTexUAV(device_, hi,
+                                         checkerActive_ ? rec2Tex_ : b.recTex,
+                                         DXGI_FORMAT_R8G8B8A8_UNORM);
             else WriteRawUAV(device_, hi, scratch_);
         }
         // POST's exposure is read only by the LINEAR variants (the non-linear
@@ -950,6 +995,88 @@ bool Provider::RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b
     return true;
 }
 
+bool Provider::CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
+                                   uint32_t dx[3]) const {
+    const uint32_t aw = (outW + 7u) & ~7u, ah = (outH + 7u) & ~7u;
+    const uint32_t halfW = aw / 4u, halfH = ah / 4u;
+    const uint32_t cols = (halfW + 15u) / 16u, rows = (halfH + 15u) / 16u;
+    if (cols == 0u || rows == 0u || (cols & 1u) != 0u) return false;
+    uint32_t gpt = 0;
+    switch (passNum) {
+        case 2: case 4: case 6: case 7: gpt = 2u; break;
+        case 25: case 26: gpt = 4u; break;
+        default: return false;
+    }
+    dx[0] = (cols / 2u) * gpt;
+    dx[1] = rows;
+    dx[2] = 1u;
+    return true;
+}
+
+bool Provider::RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                                 int ring, bool toCasTemp, std::string* err) {
+    if (!reuseHeap_ || !hist2Tex_ || !rec2Tex_ || !b.histTex || !b.velTex ||
+        !b.depthTex || !b.colorTex || !b.expoTex || !b.outTex || !b.recTex)
+        FSR411_THROW(err, "checker warp shells/bindings missing");
+    const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
+    ID3D12PipelineState* pso = checkerWarpPSO_[cs][checkerParity_ & 1u]
+                                ? checkerWarpPSO_[cs][checkerParity_ & 1u]
+                                : checkerWarpPSO_[0][checkerParity_ & 1u];
+    if (!pso) FSR411_THROW(err, "checker warp PSO missing");
+    ID3D12Resource* outRes = toCasTemp ? casTemp_ : b.outTex;
+    const DXGI_FORMAT outFmt = toCasTemp ? DXGI_FORMAT_R16G16B16A16_FLOAT
+                                         : DXGI_FORMAT_R11G11B10_FLOAT;
+    // Views: u0 = output (or CAS temp), u1 = new history (hist2Tex_),
+    // u6 = new recurrent (rec2Tex_), t0 = old history, t1 velocity, t2 depth,
+    // t3 colour, t4 = old recurrent, t17 exposure.
+    D3D12_CPU_DESCRIPTOR_HANDLE h = reuseHeap_->GetCPUDescriptorHandleForHeapStart();
+    for (int i = 0; i < 12; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
+        if (i == 0) WriteTexUAV(device_, hi, outRes, outFmt);
+        else if (i == 1) WriteTexUAV(device_, hi, hist2Tex_, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        else if (i == 6) WriteTexUAV(device_, hi, rec2Tex_, DXGI_FORMAT_R8G8B8A8_UNORM);
+        else WriteRawUAV(device_, hi, scratch_);
+    }
+    for (int i = 0; i < 19; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
+        switch (i) {
+            case 0: WriteTexSRV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
+            case 1: WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT); break;
+            case 2: {
+                DXGI_FORMAT vf = DXGI_FORMAT_UNKNOWN;
+                if (!DepthSrvViewFormat(b.depthTex->GetDesc().Format, &vf))
+                    FSR411_THROW(err, "unsupported real depth format for SRV view");
+                WriteTexSRV(device_, hi, b.depthTex, vf);
+            } break;
+            case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
+            case 4: WriteTexSRV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM); break;
+            case 17: WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT); break;
+            default: WriteRawSRV(device_, hi, initializer_); break;
+        }
+    }
+    // b.histTex / b.recTex are already SRV (PRE + warp read); the SRV->UAV
+    // restore happens after the warp in RecordFrameDispatch.
+    ID3D12DescriptorHeap* heaps[] = {reuseHeap_};
+    cl->SetDescriptorHeaps(1, heaps);
+    D3D12_GPU_DESCRIPTOR_HANDLE hGpu = reuseHeap_->GetGPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE hSrv = hGpu; hSrv.ptr += (SIZE_T)descriptorSize_ * 12;
+    cl->SetComputeRootSignature(rootPost_);
+    cl->SetComputeRootDescriptorTable(0, hGpu);
+    cl->SetComputeRootDescriptorTable(1, hSrv);
+    ID3D12Resource* cbv = framePostCbv_[ring] ? framePostCbv_[ring] : postCbv1_;
+    cl->SetComputeRootConstantBufferView(2, cbv->GetGPUVirtualAddress());
+    cl->SetPipelineState(pso);
+    const UINT uw = (UINT)outRes->GetDesc().Width;
+    const UINT uh = (UINT)outRes->GetDesc().Height;
+    TsMark(cl);
+    cl->Dispatch((uw + 7) / 8, (uh + 7) / 8, 1);
+    TsMark(cl);
+    UAVBarrier(cl, outRes);
+    UAVBarrier(cl, hist2Tex_);
+    UAVBarrier(cl, rec2Tex_);
+    return true;
+}
+
 bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                                    int ring, std::vector<PassReport>* reports, std::string* err,
                                    bool autoExposure,
@@ -997,6 +1124,21 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         return true;
     }
     ++reuseCount_;
+    // V5 checkerboard mode 3 (FSR411_REUSE_MODE=3, opt-in): active 50%
+    // 16x16-cell (half-res) tiles per frame; reset frames and non-standard
+    // tables / odd tile-column widths run the untouched full chain.
+    checkerActive_ = false;
+    if (checkerMode_ && !lastReset_ && imgClass_ == ImgClass::C1080 &&
+        !isDrs_ && !isUltraPerformance_ && checkerPSO_[0][0] && rec2Tex_) {
+        uint32_t cdx[3] = {0, 0, 0};
+        const UINT cw = (UINT)b.outTex->GetDesc().Width;
+        const UINT ch = (UINT)b.outTex->GetDesc().Height;
+        if (CheckerTileDispatch(2, cw, ch, cdx)) {
+            checkerActive_ = true;
+            checkerParity_ = checkerFrame_ & 1u;
+        }
+    }
+    ++checkerFrame_;
     if (isDrs_) {
         // DRS dispatch guard (selection-only tables): every UNVALIDATED entry
         // refuses except auto-exposure, which is never table-dispatched (the
@@ -1064,14 +1206,34 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     UAVBarrier(cl, b.reprojTex);
     Transition(cl, b.reprojTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    UAVBarrier(cl, b.histTex);
-    UAVBarrier(cl, b.recTex);
-    if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
-    if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+    if (checkerActive_) {
+        // Mode 3: POST_B wrote the active tiles to hist2Tex_/rec2Tex_/out;
+        // b.histTex / b.recTex stay SRV for the warp's reads.
+        if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
+        if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+        UAVBarrier(cl, hist2Tex_);
+        UAVBarrier(cl, rec2Tex_);
+        UAVBarrier(cl, b.outTex);
+        if (!RecordCheckerWarp(cl, b, ring, runCas, err)) return false;
+        Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        // Ping-pong: new history/recurrent become the active ones.
+        if (histTex_ == b.histTex) { histTex_ = hist2Tex_; hist2Tex_ = b.histTex; }
+        if (recTex_ == b.recTex) { recTex_ = rec2Tex_; rec2Tex_ = b.recTex; }
+        UAVBarrier(cl, histTex_);
+        UAVBarrier(cl, recTex_);
+    } else {
+        Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        UAVBarrier(cl, b.histTex);
+        UAVBarrier(cl, b.recTex);
+        if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
+        if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+    }
     // P4.9: stock-order RCAS after POST (provider :2502-2517). POST wrote the
     // internal temp (u2 redirect); CAS sharpens temp -> caller output. The
     // AE-target restore below still runs after CAS, so an AE-fed exposure
