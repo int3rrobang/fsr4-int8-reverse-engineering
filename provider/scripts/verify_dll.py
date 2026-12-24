@@ -22,10 +22,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parent.parent
@@ -50,6 +53,101 @@ CASES: list[tuple[str, str, str, int, list[str]]] = [
     ("std_1080_rcas", "1280x720", "1920x1080", 2, ["--sharpen", "0.8"]),
     ("temporal_mv_1080", "1280x720", "1920x1080", 16, ["--mv", "4.5,-2.25"]),
 ]
+
+SUITE_CHOICES = ("legacy", "dev", "heldout", "real", "all")
+DEFAULT_CLIPS_REL = Path("downloads") / "vega_fast_v3_clips"
+DEFAULT_FLIP_REL = Path("downloads") / "flip_pkg"
+
+
+def dev_cases() -> list[tuple[str, str, str, int, list[str]]]:
+    out: list[tuple[str, str, str, int, list[str]]] = []
+    for i in range(6):
+        extra = ["--archetype", str(i), "--seed", "0"]
+        if i == 3:
+            extra += ["--sharpen", "0.8"]
+        elif i == 4:
+            extra += ["--colorspace", "3"]
+        out.append((f"dev_{i}", "1280x720", "1920x1080", 8, extra))
+    return out
+
+
+def heldout_cases() -> list[tuple[str, str, str, int, list[str]]]:
+    return [
+        (f"heldout_{seed}", "1280x720", "1920x1080", 8,
+         ["--archetype", "random", "--seed", str(seed)])
+        for seed in range(101, 111)
+    ]
+
+
+def real_cases(clips_dir: Path, runner: bool = False) -> list[tuple[str, str, str, int, list[str]]]:
+    out: list[tuple[str, str, str, int, list[str]]] = []
+    for i in range(4):
+        clip = clips_dir / f"clip{i}"
+        path = _runner_path(clip) if runner else str(clip)
+        out.append((f"real_{i}", "1280x720", "1920x1080", 8, ["--clip-dir", path]))
+    return out
+
+
+def suite_cases(suite: str, clips_dir: Path, runner: bool = False) -> list[tuple[str, str, str, int, list[str]]]:
+    if suite == "legacy":
+        return list(CASES)
+    if suite == "dev":
+        return dev_cases()
+    if suite == "heldout":
+        return heldout_cases()
+    if suite == "real":
+        return real_cases(clips_dir, runner)
+    return list(CASES) + dev_cases() + heldout_cases() + real_cases(clips_dir, runner)
+
+
+def load_flip_evaluator(flip_pkg: str | None):
+    try:
+        import flip_evaluator  # type: ignore
+        return flip_evaluator
+    except ImportError:
+        pass
+    candidates: list[Path] = []
+    if flip_pkg:
+        candidates.append(Path(flip_pkg))
+    env_dir = os.environ.get("FLIP_PKG_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.append(PUBLIC_ROOT.parent / DEFAULT_FLIP_REL)
+    for cand in candidates:
+        if cand.is_dir():
+            sys.path.insert(0, str(cand))
+            try:
+                import flip_evaluator  # type: ignore
+                return flip_evaluator
+            except ImportError:
+                sys.path.pop(0)
+    return None
+
+
+def _decode_r11g11b10_component(bits: np.ndarray, m: int) -> np.ndarray:
+    exp = bits >> np.uint32(m)
+    mant = bits & np.uint32((1 << m) - 1)
+    scale = np.float32(1.0 / (1 << m))
+    out = np.zeros(bits.shape, dtype=np.float32)
+    sub = exp == 0
+    norm = (exp != 0) & (exp != 31)
+    if np.any(sub):
+        out[sub] = (mant[sub].astype(np.float32) * scale) * np.float32(2.0 ** -14)
+    if np.any(norm):
+        frac = np.float32(1.0) + mant[norm].astype(np.float32) * scale
+        out[norm] = np.ldexp(frac, exp[norm].astype(np.int32) - 15).astype(np.float32)
+    return out
+
+
+def decode_r11g11b10(buf: bytes, ow: int, oh: int) -> np.ndarray:
+    arr = np.frombuffer(buf, dtype="<u4")
+    if arr.size < ow * oh:
+        raise ValueError("short frame buffer")
+    arr = arr[: ow * oh].reshape(oh, ow).astype(np.uint32)
+    r = _decode_r11g11b10_component(arr & np.uint32(0x7FF), 6)
+    g = _decode_r11g11b10_component((arr >> np.uint32(11)) & np.uint32(0x7FF), 6)
+    b = _decode_r11g11b10_component((arr >> np.uint32(22)) & np.uint32(0x3FF), 5)
+    return np.stack([r, g, b], axis=-1).astype(np.float32)
 
 # name, render, output, frames
 TIMING_LEGS: list[tuple[str, str, str, int]] = [
@@ -215,12 +313,17 @@ def run_oracle(
 _REF_METRIC_KEYS = (
     "mismatch_bytes", "max_abs_diff", "rmse", "psnr_db", "signed_bias",
     "p999_abs_diff", "q_corr", "q_resid", "border_max_abs_diff",
+    "border_p99_rel", "border_p99_mulaw", "border_rmse", "interior_rmse",
+    "border_max_rel", "nan_inf_count",
 )
 
 
 def summarize_case(name: str, render: str, output: str, frames: int,
                    extra: list[str], run: dict[str, Any],
-                   tier: str = "exact") -> dict[str, Any]:
+                   tier: str = "exact",
+                   flip_means: list[float] | None = None,
+                   flip_p99s: list[float] | None = None,
+                   flip_error: str | None = None) -> dict[str, Any]:
     data = run.get("data")
     exit_code = run["exit_code"]
     error = run.get("error")
@@ -240,6 +343,8 @@ def summarize_case(name: str, render: str, output: str, frames: int,
             "d_temp": [],
             "exact": False,
             "tier": tier,
+            "flip_mean": list(flip_means) if flip_means is not None else [],
+            "flip_p99": list(flip_p99s) if flip_p99s is not None else [],
             "error": error or f"oracle exit code {exit_code}",
         }
         for key in _REF_METRIC_KEYS:
@@ -297,21 +402,54 @@ def summarize_case(name: str, render: str, output: str, frames: int,
                     tier_ok, tier_error = False, "q_corr < 0.995"
                 elif f.get("q_resid") is None or f["q_resid"] > 0.03:
                     tier_ok, tier_error = False, "q_resid > 0.03"
-                elif f.get("border_max_abs_diff") is None or f["border_max_abs_diff"] > 0.10:
-                    tier_ok, tier_error = False, "border_max_abs_diff > 0.10"
+                elif f.get("border_p99_rel") is None or f["border_p99_rel"] > 0.04:
+                    tier_ok, tier_error = False, "border_p99_rel > 0.04"
+                elif (
+                    f.get("border_rmse") is None
+                    or f.get("interior_rmse") is None
+                    or f["border_rmse"] > max(2.5 * f["interior_rmse"], 0.015)
+                ):
+                    tier_ok, tier_error = False, "border_rmse > max(2.5*interior_rmse, 0.015)"
+                elif f.get("border_max_rel") is None or f["border_max_rel"] > 0.75:
+                    tier_ok, tier_error = False, "border_max_rel > 0.75"
+                elif f.get("nan_inf_count") is None or f["nan_inf_count"] != 0:
+                    tier_ok, tier_error = False, "nan_inf_count != 0"
             if not tier_ok:
                 break
-        if tier_ok and name == "temporal_mv_1080":
+        if tier_ok and tier == "inexact" and name == "temporal_mv_1080":
             rmse = [f.get("rmse") for f in ref_frames]
             if len(rmse) >= 2 and isinstance(rmse[1], (int, float)) and isinstance(rmse[-1], (int, float)):
-                factor = 1.5 if tier == "inexact" else 2.0
-                floor = 1e-4 if tier == "inexact" else 5e-4
-                if rmse[-1] > max(factor * rmse[1], floor):
+                if rmse[-1] > max(1.5 * rmse[1], 1e-4):
                     tier_ok = False
                     tier_error = "temporal error amplification"
             else:
                 tier_ok = False
                 tier_error = "temporal metrics missing"
+        elif tier_ok and tier == "approximate" and frames >= 4:
+            rmse = [f.get("rmse") for f in ref_frames]
+            if len(rmse) >= 2 and isinstance(rmse[1], (int, float)) and isinstance(rmse[-1], (int, float)):
+                if rmse[-1] > max(2.0 * rmse[1], 5e-4):
+                    tier_ok = False
+                    tier_error = "temporal error amplification"
+            else:
+                tier_ok = False
+                tier_error = "temporal metrics missing"
+    if tier_ok and flip_error:
+        tier_ok = False
+        tier_error = flip_error
+    if tier_ok and flip_means is not None:
+        if any(m > 0.035 for m in flip_means):
+            tier_ok = False
+            tier_error = "HDR-FLIP mean > 0.035"
+        elif flip_p99s is not None and any(p > 0.12 for p in flip_p99s):
+            tier_ok = False
+            tier_error = "HDR-FLIP p99 > 0.12"
+        elif (
+            len(flip_means) >= 2
+            and flip_means[-1] > max(2.0 * flip_means[1], 0.005)
+        ):
+            tier_ok = False
+            tier_error = "HDR-FLIP temporal growth"
 
     passed = hard_ok and tier_ok
     result = {
@@ -329,6 +467,8 @@ def summarize_case(name: str, render: str, output: str, frames: int,
         "d_temp": [f.get("d_temp") for f in frame_list],
         "exact": exact,
         "tier": tier,
+        "flip_mean": list(flip_means) if flip_means is not None else [],
+        "flip_p99": list(flip_p99s) if flip_p99s is not None else [],
         "error": error if error else tier_error,
     }
     for key in _REF_METRIC_KEYS:
@@ -376,6 +516,10 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     absdiffs = [v for c in cases for v in c.get("max_abs_diff", []) if isinstance(v, (int, float))]
     biases = [abs(v) for c in cases for v in c.get("signed_bias", []) if isinstance(v, (int, float))]
     qcorrs = [v for c in cases for v in c.get("q_corr", []) if isinstance(v, (int, float))]
+    bp99s = [v for c in cases for v in c.get("border_p99_rel", []) if isinstance(v, (int, float))]
+    brmse = [v for c in cases for v in c.get("border_rmse", []) if isinstance(v, (int, float))]
+    flip_means = [v for c in cases for v in c.get("flip_mean", []) if isinstance(v, (int, float))]
+    flip_p99s = [v for c in cases for v in c.get("flip_p99", []) if isinstance(v, (int, float))]
     growth: float | None = None
     temporal = next((c for c in cases if c["name"] == "temporal_mv_1080"), None)
     if temporal is not None:
@@ -388,6 +532,10 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "max_abs_diff": max(absdiffs) if absdiffs else None,
         "max_signed_bias": max(biases) if biases else None,
         "min_q_corr": min(qcorrs) if qcorrs else None,
+        "max_border_p99_rel": max(bp99s) if bp99s else None,
+        "max_border_rmse": max(brmse) if brmse else None,
+        "max_flip_mean": max(flip_means) if flip_means else None,
+        "max_flip_p99": max(flip_p99s) if flip_p99s else None,
         "temporal_growth_ratio": growth,
     }
 
@@ -403,9 +551,15 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
     if have_ref:
         print(f"reference: {ref_name}")
     print()
+    have_flip = any(c.get("flip_mean") for c in cases)
     header = f"{'case':<14} {'geometry':<27} {'frames':>6}  {'result':<6} {'fnv[0]':<17} {'badexp':>6} {'removed':>7}"
+    if have_flip:
+        header += f"  {'flip_mean':>9} {'flip_p99':>8}"
     if have_ref:
-        header += f"  {'ref':<10} {'mismatch':>8}"
+        if tier == "approximate":
+            header += f"  {'min_psnr':>8} {'b99_rel':>8} {'b_rmse':>8} {'ratio':>6}"
+        else:
+            header += f"  {'ref':<10} {'mismatch':>8}"
     print(header)
     print("-" * len(header))
     for c in cases:
@@ -415,14 +569,34 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
         badexp = sum(int(v or 0) for v in c["badexp"])
         removed = any(int(v or 0) != 0 for v in c["removed"])
         row = f"{c['name']:<14} {geom:<27} {c['frames']:>6}  {result:<6} {fnv0:<17} {badexp:>6} {'yes' if removed else 'no':>7}"
+        if have_flip:
+            fmeans = [v for v in c.get("flip_mean", []) if isinstance(v, (int, float))]
+            fp99s = [v for v in c.get("flip_p99", []) if isinstance(v, (int, float))]
+            fm = f"{max(fmeans):.4f}" if fmeans else "-"
+            fp = f"{max(fp99s):.4f}" if fp99s else "-"
+            row += f"  {fm:>9} {fp:>8}"
         if have_ref:
             mism = sum(int(v or 0) for v in c["mismatch_bytes"])
             if tier == "exact":
                 row += f"  {'exact' if c['exact'] else 'DIFF':<10} {mism:>8}"
-            else:
+            elif tier == "inexact":
                 psnrs = [v for v in c.get("psnr_db", []) if isinstance(v, (int, float))]
                 tag = f"{min(psnrs):.1f}dB" if psnrs else "-"
                 row += f"  {tag:<10} {mism:>8}"
+            else:
+                psnrs = [v for v in c.get("psnr_db", []) if isinstance(v, (int, float))]
+                bp99s = [v for v in c.get("border_p99_rel", []) if isinstance(v, (int, float))]
+                brm = [v for v in c.get("border_rmse", []) if isinstance(v, (int, float))]
+                ratios = [
+                    b / max(2.5 * i, 0.015)
+                    for b, i in zip(c.get("border_rmse", []), c.get("interior_rmse", []))
+                    if isinstance(b, (int, float)) and isinstance(i, (int, float))
+                ]
+                psnr_s = f"{min(psnrs):.2f}" if psnrs else "-"
+                bp_s = f"{max(bp99s):.4f}" if bp99s else "-"
+                br_s = f"{max(brm):.4f}" if brm else "-"
+                r_s = f"{max(ratios):.2f}" if ratios else "-"
+                row += f"  {psnr_s:>8} {bp_s:>8} {br_s:>8} {r_s:>6}"
         print(row)
         if c.get("error"):
             print(f"    error: {c['error']}")
@@ -460,6 +634,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-timings", action="store_true", help="run the correctness matrix only")
     parser.add_argument("--tier", choices=("exact", "inexact", "approximate"), default="exact",
                         help="accuracy tier gate (default: exact)")
+    parser.add_argument("--suite", choices=SUITE_CHOICES, default="legacy",
+                        help="case suite to run (default: legacy)")
+    parser.add_argument("--clips-dir", default=None,
+                        help="directory containing clip0..clip3 for the real suite "
+                             "(default: $FSR411_CLIPS_DIR or downloads/vega_fast_v3_clips)")
+    parser.add_argument("--flip-pkg", default=None,
+                        help="directory containing flip_evaluator.py for the real suite")
     parser.add_argument("--json-out", default=None, help="write a privacy-free JSON report")
     args = parser.parse_args(argv)
 
@@ -477,6 +658,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[fatal] {exc}", file=sys.stderr)
         return 2
     runner = _runner_prefix(args.runner) or None
+    clips_dir = (
+        Path(args.clips_dir)
+        if args.clips_dir
+        else Path(os.environ["FSR411_CLIPS_DIR"])
+        if os.environ.get("FSR411_CLIPS_DIR")
+        else PUBLIC_ROOT.parent / DEFAULT_CLIPS_REL
+    )
+    selected_cases = suite_cases(args.suite, clips_dir, runner=bool(runner))
+    has_real = any(name.startswith("real_") for name, *_ in selected_cases)
+    flip_mod = load_flip_evaluator(args.flip_pkg) if has_real else None
+    clips_ok = clips_dir.is_dir()
 
     lock_path = (
         Path(args.lock_file)
@@ -493,10 +685,61 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with FileLock(lock_path):
-            for name, render, output, frames, extra in CASES:
-                run = run_oracle(oracle, dll, render, output, frames, extra, ref,
-                                 args.adapter, report_diff=args.tier != "exact", runner=runner)
-                case = summarize_case(name, render, output, frames, extra, run, tier=args.tier)
+            for name, render, output, frames, extra in selected_cases:
+                is_real = name.startswith("real_")
+                if is_real and not clips_ok:
+                    run = {"exit_code": -1, "data": None, "error": "clips dir not found"}
+                    cases.append(summarize_case(name, render, output, frames, extra, run,
+                                                tier=args.tier))
+                    continue
+                if is_real and flip_mod is None:
+                    run = {"exit_code": -1, "data": None,
+                           "error": "flip_evaluator not available"}
+                    cases.append(summarize_case(name, render, output, frames, extra, run,
+                                                tier=args.tier))
+                    continue
+                flip_means: list[float] | None = None
+                flip_p99s: list[float] | None = None
+                flip_error: str | None = None
+                if is_real:
+                    tmpdir = tempfile.mkdtemp(prefix="fsr4_flip_")
+                    try:
+                        dump_arg = _runner_path(tmpdir) if runner else tmpdir
+                        run = run_oracle(
+                            oracle, dll, render, output, frames,
+                            list(extra) + ["--dump-dir", dump_arg], ref,
+                            args.adapter, report_diff=args.tier != "exact", runner=runner,
+                        )
+                        if run.get("data") is not None:
+                            ow, oh = (int(v) for v in output.split("x"))
+                            means: list[float] = []
+                            p99s: list[float] = []
+                            try:
+                                for fi in range(frames):
+                                    primary_p = Path(tmpdir) / f"primary_f{fi:02d}.bin"
+                                    ref_p = Path(tmpdir) / f"ref_f{fi:02d}.bin"
+                                    if not primary_p.is_file() or not ref_p.is_file():
+                                        raise FileNotFoundError("dumped frame missing")
+                                    test_rgb = decode_r11g11b10(primary_p.read_bytes(), ow, oh)
+                                    ref_rgb = decode_r11g11b10(ref_p.read_bytes(), ow, oh)
+                                    err_map, mean_err, _params = flip_mod.evaluate(
+                                        ref_rgb, test_rgb, "HDR",
+                                        applyMagma=False,
+                                    )
+                                    means.append(float(mean_err))
+                                    p99s.append(float(np.percentile(err_map, 99)))
+                                flip_means, flip_p99s = means, p99s
+                            except Exception as exc:
+                                flip_error = f"HDR-FLIP evaluation failed: {exc}"
+                    finally:
+                        shutil.rmtree(tmpdir, ignore_errors=True)
+                else:
+                    run = run_oracle(oracle, dll, render, output, frames, extra, ref,
+                                     args.adapter, report_diff=args.tier != "exact", runner=runner)
+                case = summarize_case(
+                    name, render, output, frames, extra, run, tier=args.tier,
+                    flip_means=flip_means, flip_p99s=flip_p99s, flip_error=flip_error,
+                )
                 cases.append(case)
                 data = run.get("data")
                 if isinstance(data, dict):
@@ -530,7 +773,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[fatal] {exc}", file=sys.stderr)
         return 2
 
-    matrix_ok = all(c["passed"] for c in cases) and len(cases) == len(CASES)
+    matrix_ok = all(c["passed"] for c in cases) and len(cases) == len(selected_cases)
     timings_ok = all(t["passed"] for t in timings)
     all_passed = matrix_ok and timings_ok
 
@@ -569,6 +812,7 @@ def main(argv: list[str] | None = None) -> int:
                 if ref is not None
                 else None
             ),
+            "suite": args.suite,
             "tier": args.tier,
             "all_passed": all_passed,
             "matrix_passed": matrix_ok,
