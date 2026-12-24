@@ -23,6 +23,7 @@ def _find_exe(explicit: Path | None) -> Path:
     for cand in (
         HERE.parent / f"build/Release/vk_shader_stats{ext}",
         HERE.parent / f"build/vk_shader_stats{ext}",
+        PUBLIC_ROOT / f".tools/vk_shader_stats/vk_shader_stats{ext}",
         PUBLIC_ROOT / f".tools/fsr4-tools/vk_shader_stats{ext}",
     ):
         if cand.is_file():

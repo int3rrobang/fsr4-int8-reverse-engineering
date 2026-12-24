@@ -172,16 +172,15 @@ def probe_environment(tools_dir: Path = TOOLS_DIR, fixtures_dir: Path = FIXTURES
         PUBLIC_ROOT / "build/host-tools/ffx_oracle.exe",
     ]
     ffx_oracle = next((str(p) for p in oracle_candidates if p.is_file()), None)
-    vk_shader_stats = _find_tool(
-        ["vk_shader_stats", "vk_shader_stats.exe"],
-        [
-            tools_dir / "fsr4-tools" / "vk_shader_stats.exe",
-            tools_dir / "vk_shader_stats" / ("vk_shader_stats.exe" if os.name == "nt" else "vk_shader_stats"),
-            PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/Release/vk_shader_stats.exe",
-            PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/vk_shader_stats.exe",
-            PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/vk_shader_stats",
-        ],
-    )
+    vk_candidates = [
+        tools_dir / "vk_shader_stats" / ("vk_shader_stats.exe" if os.name == "nt" else "vk_shader_stats"),
+        PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/Release/vk_shader_stats.exe",
+        PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/vk_shader_stats.exe",
+        PUBLIC_ROOT / "autoresearch/vk_shader_stats/build/vk_shader_stats",
+    ]
+    if os.name == "nt":
+        vk_candidates.insert(0, tools_dir / "fsr4-tools" / "vk_shader_stats.exe")
+    vk_shader_stats = _find_tool(["vk_shader_stats", "vk_shader_stats.exe"], vk_candidates)
 
     rga = _find_tool(
         ["rga", "rga.exe"],
@@ -401,7 +400,8 @@ def main() -> int:
                 _download_fsr4_tools(tools_dir)
             if not probe["tools"]["dxc"]:
                 _download_dxc(tools_dir)
-            if not probe["tools"]["vk_shader_stats"] and not (tools_dir / "fsr4-tools" / "vk_shader_stats.exe").is_file():
+            bundled_vk = os.name == "nt" and (tools_dir / "fsr4-tools" / "vk_shader_stats.exe").is_file()
+            if not probe["tools"]["vk_shader_stats"] and not bundled_vk:
                 if probe["tools"]["cmake"]:
                     _build_vk_shader_stats(tools_dir, probe["tools"]["cmake"])
                 else:
