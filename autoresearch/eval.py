@@ -164,7 +164,11 @@ def find_chain_bench(explicit: Path | None) -> Path:
     if explicit is not None:
         return explicit
     root = HERE.parent / "chain_bench"
-    candidates = [root / "build/Release/chain_bench.exe", root / "build/chain_bench.exe"]
+    candidates = [
+        root / "build/Release/chain_bench.exe",
+        root / "build/chain_bench.exe",
+        PUBLIC_ROOT / ".tools/fsr4-tools/chain_bench.exe",
+    ]
     candidates += sorted(root.glob("build*/Release/chain_bench.exe"))
     candidates += sorted(root.glob("build*/chain_bench.exe"))
     for cand in candidates:

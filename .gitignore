@@ -42,3 +42,5 @@ Thumbs.db
 build/
 build_lite_*/
 .dxbc_cache/
+.tools/
+.fixtures/

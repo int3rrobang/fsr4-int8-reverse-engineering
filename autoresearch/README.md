@@ -10,6 +10,17 @@ FSR 4.1.2 Lite (and Full 4.1.1/4.1.2) on any DirectX 12 SM 6.6 GPU.
 
 ## Quick Start
 
+### Fast Path (Zero Visual Studio / CMake — Python 3 Only)
+
+```powershell
+python autoresearch/bootstrap.py --probe-only      # detect GPU, Developer Mode & profilers
+python autoresearch/bootstrap.py --install         # fetch prebuilt chain_bench, dxc & synthetic fixtures (add --with-rga on AMD Windows)
+```
+
+Then jump straight to Step 3 with `--fixtures-dir .fixtures`.
+
+### Manual / Local Build Path
+
 1. **Build `chain_bench.exe`:**
    ```powershell
    cmake -S autoresearch/chain_bench -B autoresearch/chain_bench/build -A x64
