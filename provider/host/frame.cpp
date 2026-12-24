@@ -150,14 +150,14 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, err))
         FSR411_THROW(err, "upload t18 initializer");
     // Internal persistent textures (contents undefined until ZeroFrameState).
-    // P4.8: sized to the create-time max upscale (history RGBA16F, reproj
-    // R11G11B10F, recurrent RGBA8), not the Quality constants - every preset at the same
+    // P4.8: sized to the create-time max upscale (history/reproj RGBA16F,
+    // recurrent RGBA8), not the Quality constants - every preset at the same
     // display shares one allocation; dispatches cover the actual upscale.
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &histTex_, err)) return false;
     if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, maxUpW, maxUpH, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &recTex_, err)) return false;
-    if (!CreateTex(device_, DXGI_FORMAT_R11G11B10_FLOAT, maxUpW, maxUpH, true,
+    if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &reprojTex_, err)) return false;
     if (!CreateTex(device_, DXGI_FORMAT_R32_FLOAT, 2, 1, false,
                    D3D12_RESOURCE_STATE_COPY_DEST, &expoOnesTex_, err)) return false;
@@ -504,8 +504,7 @@ bool Provider::ZeroFrameState(std::string* err) {
             FSR411_THROW(err, "scratch zero upload");
     }
     auto zeroTex = [&](ID3D12Resource* tex, DXGI_FORMAT fmt, UINT w, UINT h) {
-        const UINT rowBytes = (fmt == DXGI_FORMAT_R8G8B8A8_UNORM ||
-                               fmt == DXGI_FORMAT_R11G11B10_FLOAT) ? w * 4 : w * 8;
+        const UINT rowBytes = (fmt == DXGI_FORMAT_R8G8B8A8_UNORM) ? w * 4 : w * 8;
         std::vector<uint8_t> img((size_t)rowBytes * h, 0);
         return UploadTexture2D(tex, fmt, w, h, img.data(), img.size(),
                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true, err);
@@ -519,7 +518,7 @@ bool Provider::ZeroFrameState(std::string* err) {
     { UINT w, h; texWH(recTex_, w, h);
       if (!zeroTex(recTex_, DXGI_FORMAT_R8G8B8A8_UNORM, w, h)) return false; }
     { UINT w, h; texWH(reprojTex_, w, h);
-      if (!zeroTex(reprojTex_, DXGI_FORMAT_R11G11B10_FLOAT, w, h)) return false; }
+      if (!zeroTex(reprojTex_, DXGI_FORMAT_R16G16B16A16_FLOAT, w, h)) return false; }
     // exposure=1.0 fallback (2x1 R32F).
     {
         float ones[2] = {1.0f, 1.0f};
@@ -585,7 +584,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         D3D12_CPU_DESCRIPTOR_HANDLE h = framePreHeap_[ring]->GetCPUDescriptorHandleForHeapStart();
         for (int i = 0; i < 12; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
-            if (i == 3) WriteTexUAV(device_, hi, b.reprojTex, DXGI_FORMAT_R11G11B10_FLOAT);
+            if (i == 3) WriteTexUAV(device_, hi, b.reprojTex, DXGI_FORMAT_R16G16B16A16_FLOAT);
             else WriteRawUAV(device_, hi, scratch_);
         }
         for (int i = 0; i < 19; ++i) {
@@ -638,7 +637,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             }
             switch (i) {
                 case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
-                case 9: WriteTexSRV(device_, hi, b.reprojTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
+                case 9: WriteTexSRV(device_, hi, b.reprojTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
                 default: WriteRawSRV(device_, hi, initializer_); break;
             }
         }
