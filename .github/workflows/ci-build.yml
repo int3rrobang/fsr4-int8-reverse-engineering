@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   FFX_SDK_TAG: v2.4.0
 
@@ -19,6 +23,7 @@ jobs:
     outputs:
       targets: ${{ steps.discover.outputs.targets }}
       run_full_411: ${{ steps.discover.outputs.run_full_411 }}
+      run_lite: ${{ steps.discover.outputs.run_lite }}
       docs_only: ${{ steps.discover.outputs.docs_only }}
     steps:
       - name: Checkout
@@ -26,97 +31,169 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install numpy (verify_dll tests)
+      - name: Ensure numpy for verify_dll tests
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-numpy
+          set -euo pipefail
+          if python3 -c "import numpy" 2>/dev/null; then
+            echo "numpy already available"
+          else
+            python3 -m pip install --quiet --break-system-packages numpy \
+              || python3 -m pip install --quiet --user numpy
+          fi
 
       - name: Run CPU preflight suite (unit, contract, anchor, privacy tests)
         run: python3 tests/preflight.py
 
-      - name: Discover Lite target matrix & Full 4.1.1 trigger
+      - name: Discover Lite target matrix & build scope
         id: discover
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess
-          from pathlib import Path
 
           out = subprocess.check_output(
               ["python3", "provider/scripts/build_412_lite_dll.py", "--list-targets", "--json"],
               text=True,
           )
           payload = json.loads(out)
-          # CI validates every discovered target, including release_default=false
-          # builtins (vega-fix, vega-fp16) and opt-in plugin targets. Release
-          # packaging (release-dlls.yml) ships release_default targets only.
           all_targets = list(payload["targets"])
           all_names = [t["name"] for t in all_targets]
+          release_default_names = [
+              t["name"] for t in all_targets if t.get("release_default", False)
+          ]
+
+          docs_prefixes = ("docs/", ".agents/skills/")
+          docs_exact = (".github/pull_request_template.md",)
+          full_prefixes = (
+              "provider/shaders/reimpl411/",
+              "provider/shaders/kernel_pins.json",
+              "provider/scripts/build_411_dll.py",
+          )
+          lite_prefixes = (
+              "provider/shaders/reimpl412_lite/",
+              "provider/shaders/targets/",
+              "provider/scripts/build_412_lite_dll.py",
+              "autoresearch/",
+          )
+          shared_prefixes = (
+              "provider/host/",
+              "cmake/",
+              ".github/workflows/ci-build.yml",
+              "tests/",
+          )
 
           def is_doc_path(p: str) -> bool:
-              return (
-                  p.startswith("docs/")
-                  or p.endswith(".md")
-                  or p.startswith(".agents/skills/")
-                  or p == ".github/pull_request_template.md"
-              )
+              return p.endswith(".md") or p.startswith(docs_prefixes) or p in docs_exact
+
+          def diff_names(spec: str):
+              try:
+                  res = subprocess.run(
+                      ["git", "diff", "--name-only", spec],
+                      capture_output=True, text=True, check=True,
+                  )
+              except (subprocess.CalledProcessError, OSError):
+                  return None
+              return [line.strip() for line in res.stdout.splitlines() if line.strip()]
 
           event = os.environ.get("EVENT_NAME", "")
           base_ref = os.environ.get("BASE_REF", "")
-          selected = list(all_names)
-          run_full_411 = True
-          docs_only = False
+          before = os.environ.get("EVENT_BEFORE", "").strip()
+          head = os.environ.get("HEAD_SHA", "").strip()
+          changed = None
 
           if event == "pull_request" and base_ref:
-              diff = subprocess.check_output(
-                  ["git", "diff", "--name-only", f"origin/{base_ref}...HEAD"],
-                  text=True,
-              ).splitlines()
-              changed = [p.strip() for p in diff if p.strip()]
-              docs_only = bool(changed) and all(is_doc_path(p) for p in changed)
-              full_411_prefixes = (
-                  "provider/shaders/reimpl411/",
-                  "provider/shaders/kernel_pins.json",
-                  "provider/scripts/build_411_dll.py",
-                  "provider/host/",
-                  "cmake/",
+              changed = diff_names(f"origin/{base_ref}...HEAD")
+          elif event == "push" and before and head and set(before) != {"0"}:
+              # Force-pushes or shallow clones (missing `before`) fall back to
+              # building everything instead of guessing a partial scope.
+              try:
+                  is_ancestor = subprocess.run(
+                      ["git", "merge-base", "--is-ancestor", before, head],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                  ).returncode == 0
+              except OSError:
+                  is_ancestor = False
+              if is_ancestor:
+                  changed = diff_names(f"{before}..{head}")
+
+          # workflow_dispatch, all-zero before, force-push, shallow miss, or an
+          # empty diff => fall back to building everything.
+          if not changed:
+              changed = None
+
+          if changed is None:
+              docs_only = False
+              run_full_411 = True
+              run_lite = True
+              selected = list(all_names)
+              reason = "fallback: all targets"
+          elif all(is_doc_path(p) for p in changed):
+              docs_only = True
+              run_full_411 = False
+              run_lite = False
+              selected = []
+              reason = "docs-only"
+          else:
+              docs_only = False
+              non_doc = [p for p in changed if not is_doc_path(p)]
+              run_full_411 = any(
+                  p.startswith(full_prefixes)
+                  or p.startswith(shared_prefixes)
+                  or not p.startswith(lite_prefixes)
+                  for p in non_doc
               )
-              run_full_411 = any(p.startswith(full_411_prefixes) for p in changed)
+              run_lite = any(
+                  p.startswith(lite_prefixes)
+                  or p.startswith(shared_prefixes)
+                  or not p.startswith(full_prefixes)
+                  for p in non_doc
+              )
+              selected = list(release_default_names)
+              # Non-default plugin targets only when their own target folder changed.
+              for t in all_targets:
+                  if t.get("release_default", False):
+                      continue
+                  tdir = t.get("dir")
+                  if tdir and any(p.startswith(tdir + "/") for p in changed):
+                      if t["name"] not in selected:
+                          selected.append(t["name"])
+              # Non-default builtins (vega-fix, vega-fp16) share the Lite
+              # kernel/build sources; build them only when those are touched.
+              builtin_lite_touched = any(
+                  p.startswith("provider/shaders/reimpl412_lite/")
+                  or p in (
+                      "provider/shaders/vega_dot4_fix.hlsli",
+                      "provider/scripts/build_412_lite_dll.py",
+                      "provider/scripts/vega_dot4_dyn_dxil.py",
+                  )
+                  for p in changed
+              )
+              if builtin_lite_touched:
+                  for t in all_targets:
+                      if t["name"] in ("vega-fix", "vega-fp16") and t["name"] not in selected:
+                          selected.append(t["name"])
+              reason = f"changed={len(changed)} non_doc={len(non_doc)}"
 
-              # If a PR only edits files inside specific plugin target folders, build
-              # generic + those touched targets; otherwise build all discovered targets.
-              # Doc files and tests don't count as "outside targets", so a target shader
-              # change alongside docs/tests still builds only the touched target(s).
-              target_dirs = {t["dir"]: t["name"] for t in all_targets if t.get("dir")}
-              touched_targets = set()
-              touched_outside_targets = False
-              for p in changed:
-                  matched = False
-                  for d, name in target_dirs.items():
-                      if p.startswith(d + "/"):
-                          touched_targets.add(name)
-                          matched = True
-                          break
-                  if not matched and not is_doc_path(p) and not p.startswith("tests/"):
-                      touched_outside_targets = True
-              if touched_targets and not touched_outside_targets:
-                  selected = ["generic"] + sorted(t for t in touched_targets if t != "generic")
-
+          print(f"Event: {event or '(none)'}  Scope: {reason}")
           print(f"Selected Lite targets: {selected}")
           print(f"Run Full 4.1.1 build:  {run_full_411}")
-          print(f"Docs-only PR:          {docs_only}")
+          print(f"Run Lite build:        {run_lite}")
+          print(f"Docs-only:             {docs_only}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as fh:
               fh.write(f"targets={json.dumps(selected)}\n")
               fh.write(f"run_full_411={'true' if run_full_411 else 'false'}\n")
+              fh.write(f"run_lite={'true' if run_lite else 'false'}\n")
               fh.write(f"docs_only={'true' if docs_only else 'false'}\n")
           PY
 
   build-host-tools:
     name: Build Host Tools (MinGW-w64)
     needs: cpu-tests
-    if: needs.cpu-tests.outputs.docs_only != 'true'
+    if: needs.cpu-tests.outputs.run_lite == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -176,7 +253,7 @@ jobs:
   build-lite-target:
     name: Build Lite (${{ matrix.target }})
     needs: cpu-tests
-    if: needs.cpu-tests.outputs.docs_only != 'true'
+    if: needs.cpu-tests.outputs.run_lite == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -190,7 +267,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mingw-w64 ninja-build cmake python3 python3-numpy jq curl
+            mingw-w64 ninja-build cmake python3 jq curl
 
       - name: Install Microsoft Linux DXC
         run: |
@@ -276,11 +353,16 @@ jobs:
   build-full-411:
     name: Build Full 4.1.1 (Windows MSVC, pinned DXC)
     needs: cpu-tests
-    if: needs.cpu-tests.outputs.docs_only != 'true' && needs.cpu-tests.outputs.run_full_411 == 'true'
+    if: needs.cpu-tests.outputs.run_full_411 == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
 
       # kernel_pins.json is pinned to DXC 1.9.2602.17 (Windows build). The Linux
       # build of the same revision embeds a different compiler stamp, so the
@@ -341,6 +423,7 @@ jobs:
             --dll $env:OFFICIAL_DLL `
             --ffx-sdk-root $env:FFX_SDK_ROOT `
             --dxc $env:DXC `
+            --generator Ninja `
             --jobs 4 `
             --smoke `
             --build-dir "$env:RUNNER_TEMP/build_411" `
@@ -353,7 +436,7 @@ jobs:
   warp-smoke:
     name: Windows WARP End-to-End D3D12 Smoke
     needs: [cpu-tests, build-host-tools, build-lite-target]
-    if: needs.cpu-tests.outputs.docs_only != 'true'
+    if: needs.cpu-tests.outputs.run_lite == 'true'
     runs-on: windows-latest
     steps:
       - name: Download host tools
