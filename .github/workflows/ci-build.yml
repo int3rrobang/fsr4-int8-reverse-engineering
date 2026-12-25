@@ -49,10 +49,10 @@ jobs:
               text=True,
           )
           payload = json.loads(out)
-          all_targets = [
-              t for t in payload["targets"]
-              if t.get("release_default", True) or not t.get("builtin", False)
-          ]
+          # CI validates every discovered target, including release_default=false
+          # builtins (vega-fix, vega-fp16) and opt-in plugin targets. Release
+          # packaging (release-dlls.yml) ships release_default targets only.
+          all_targets = list(payload["targets"])
           all_names = [t["name"] for t in all_targets]
 
           def is_doc_path(p: str) -> bool:

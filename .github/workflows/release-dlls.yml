@@ -36,8 +36,12 @@ jobs:
               text=True,
           )
           payload = json.loads(out)
-          rel = [t for t in payload["targets"] if t.get("release_default", True)]
+          # Plugin targets default to release_default=false; only targets that
+          # explicitly opt in ship in releases (generic, fp32-exact, vega-fast).
+          rel = [t for t in payload["targets"] if t.get("release_default", False)]
           names = [t["name"] for t in rel]
+          if not names:
+              raise SystemExit("ERROR: no release_default targets discovered")
           print("Release targets:", names)
           with open(os.environ["RUNNER_TEMP"] + "/release_targets.json", "w", encoding="utf8") as f:
               json.dump(rel, f, indent=2)

@@ -5,7 +5,9 @@
 Creates a schema-valid `target.json` (`fsr4_lite_target_v1`), a starter `README.md`,
 and optionally copies starter HLSL passes from `reimpl412_lite/` (or `reimpl411/`)
 so a contributor or coding agent can start optimizing immediately with zero edits
-to build scripts or CI workflows.
+to build scripts or CI workflows. Scaffolded targets set `"release_default": false`
+(CI builds them, releases do not ship them); set it to true only for a verified
+shipping target.
 
 Example:
   python3 provider/scripts/new_target.py \\
@@ -139,6 +141,10 @@ def scaffold_target(
         "accuracy_tier": tier,
         "gpus": gpu_list,
         "t18_layout": t18_layout,
+        # Community/experimental targets are opt-in for releases. Set this to
+        # true only after the target is verified on hardware and accepted for
+        # default shipping in release-dlls.yml.
+        "release_default": False,
         "cmake_defines": cmake_defines,
         "default_build_dir": f"build_lite_{slug}",
         "overrides": overrides,
@@ -152,6 +158,7 @@ def scaffold_target(
 - **Accuracy tier:** `{tier}`
 - **Target GPUs:** {', '.join(gpu_list)}
 - **t18 layout:** `{t18_layout}`
+- **Release default:** `false` (opt-in; set `"release_default": true` in `target.json` only after the target is verified on hardware and accepted for releases)
 - **Uses `dot4AddPacked`:** `{str(has_dot4).lower()}`
 
 ## Build

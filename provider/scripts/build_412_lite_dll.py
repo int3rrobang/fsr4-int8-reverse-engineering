@@ -584,8 +584,8 @@ def main():
                 "t18_layout": "std",
                 "aliases": [],
                 "dir": None,
-                "description": "Vega / RDNA 1 dot4AddPacked dynamic-XOR workaround (100% bit-exact).",
-                "release_default": True,
+                "description": "Legacy Vega / RDNA 1 dot4AddPacked dynamic-XOR workaround (100% bit-exact; superseded by fp32-exact).",
+                "release_default": False,
             },
             {
                 "name": "vega-fp16",
@@ -617,7 +617,9 @@ def main():
                 "description": spec.get("description", ""),
                 "gpus": list(spec.get("gpus", [])),
                 "has_dot4": spec.get("has_dot4", True),
-                "release_default": bool(spec.get("release_default", True)),
+                # Plugin targets are opt-in for releases: release_default must be
+                # explicit in target.json (new_target.py scaffolds false).
+                "release_default": bool(spec.get("release_default", False)),
             })
         if args.json:
             print(json.dumps({
@@ -625,10 +627,15 @@ def main():
                 "targets": builtin_meta + plugin_meta,
             }, indent=2))
             return 0
-        print("Builtin targets: generic (exact), vega-fix (exact), vega-fp16 (approximate)")
+        print("Builtin targets:")
+        for item in builtin_meta:
+            rel = "release" if item["release_default"] else "non-release"
+            print(f"  {item['name']:<12} [{item['accuracy_tier']}, {rel}] — {item['description']}")
+        print("Plugin targets:")
         for item in plugin_meta:
             aliases = f" (aliases: {', '.join(item['aliases'])})" if item["aliases"] else ""
-            print(f"Plugin target  : {item['name']}{aliases} [accuracy_tier={item['accuracy_tier']}] — {item['description']}")
+            rel = "release" if item["release_default"] else "non-release"
+            print(f"  {item['name']:<12} [{item['accuracy_tier']}, {rel}]{aliases} — {item['description']}")
         return 0
 
     if not args.dll or not args.ffx_sdk_root:

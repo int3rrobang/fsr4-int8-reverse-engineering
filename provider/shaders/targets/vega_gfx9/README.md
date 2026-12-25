@@ -1,13 +1,18 @@
-# Vega / GCN5 (`gfx902` / `gfx900` / `gfx90c`) Target Shaders
+# `fp32-exact` (Vega / GCN5 / RDNA 1) Target Shaders
 
-Hardware-specific, **100% bit-exact** FSR 4.1.2 Lite shaders tuned for AMD GPUs
-without native `v_dot4_i32_i8` (DP4A), such as Radeon Vega 8 (`gfx902`),
-RX Vega 56/64 (`gfx900`), and Renoir/Cezanne (`gfx90c`).
+Canonical target name: **`fp32-exact`** (release default; compatibility aliases
+`vega-opt` and `vega_gfx9`). Portable SM6.x **100% bit-exact** FSR 4.1.2 Lite
+shaders using zero `dot4AddPacked` calls, for any GPU without native
+`v_dot4_i32_i8` (DP4A): AMD Vega / GCN5 (Radeon Vega 8 `gfx902`, RX Vega 56/64
+`gfx900`, Renoir/Cezanne `gfx90c`), RDNA 1, Polaris, or any GPU that wants the
+bit-exact FP32 matmul path.
 
 Declared via [`target.json`](target.json) and auto-discovered by
 `provider/scripts/build_412_lite_dll.py`:
 
 ```powershell
+python provider/scripts/build_412_lite_dll.py --target fp32-exact --dll <4.1.2 Lite DLL> --ffx-sdk-root <SDK> --smoke
+# legacy alias still resolves to fp32-exact:
 python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <4.1.2 Lite DLL> --ffx-sdk-root <SDK> --smoke
 ```
 
@@ -16,8 +21,8 @@ python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <4.1.2 Lit
 | GPU class | Best target | Why |
 |---|---|---|
 | NVIDIA Turing+/Ada, AMD RDNA2/3/4, Intel Arc | `--target generic` (`reimpl412_lite/`) | Native hardware `dot4add_i8packed` is ~4× faster than FP32 FMA; keeps compact 27 KB `t18`. |
-| AMD Vega / GCN5 / RDNA 1 (drop-in, original `t18`) | `--target vega-fix` (`reimpl412_lite/` + `FSR4_VEGA_DOT4_DYN`) | Works around the `amdxc64.dll` constant-`dot4` sign-extension bug while keeping the original 27 KB `t18`. |
-| **AMD Vega / GCN5 (`gfx902` etc.) — fastest** | **`--target vega-opt` (`targets/vega_gfx9/`)** | Replaces software-emulated `dot4` (~7.8× FADD on Vega) with full-rate FP32 `v_mad_f32` (~4.0× FADD) against host-expanded FP32 weights in `t18` (**~2.0× full-frame speedup**, **0 mismatched bytes**, immune to the `dot4` bug). |
+| AMD Vega / GCN5 / RDNA 1 (legacy drop-in, original `t18`, non-release) | `--target vega-fix` (`reimpl412_lite/` + `FSR4_VEGA_DOT4_DYN`) | Works around the `amdxc64.dll` constant-`dot4` sign-extension bug while keeping the original 27 KB `t18`. Superseded by `fp32-exact`. |
+| **AMD Vega / GCN5 / RDNA 1 / Polaris — fastest exact** | **`--target fp32-exact` (`targets/vega_gfx9/`; aliases `vega-opt`, `vega_gfx9`)** | Replaces software-emulated `dot4` (~7.8× FADD on Vega) with full-rate FP32 `v_mad_f32` (~4.0× FADD) against host-expanded FP32 weights in `t18` (**~2.0× full-frame speedup**, **0 mismatched bytes**, immune to the `dot4` bug). |
 
 ## Why FP32 matmul is 100% bit-exact for INT8
 

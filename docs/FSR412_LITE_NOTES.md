@@ -39,14 +39,14 @@ python provider/scripts/build_412_lite_dll.py `
   --ffx-sdk-root path/to/FidelityFX-SDK_WithFSR4_int8 `
   --smoke
 
-# 2. AMD Vega / GCN5 (gfx902/gfx900/gfx90c) — fastest (~2x speedup, 100% bit-exact, zero dot4):
+# 2. Portable SM6.x FP32 matmul (100% bit-exact, zero dot4; aliases vega-opt / vega_gfx9):
 python provider/scripts/build_412_lite_dll.py `
-  --target vega-opt `
+  --target fp32-exact `
   --dll path/to/official_4.1.2_lite_amd_fidelityfx_upscaler_dx12.dll `
   --ffx-sdk-root path/to/FidelityFX-SDK_WithFSR4_int8 `
   --smoke
 
-# 3. AMD Vega / RDNA1 drop-in fallback (keeps original 27 KB t18 layout):
+# 3. Legacy AMD Vega / RDNA1 drop-in fallback (keeps original 27 KB t18 layout; non-release):
 python provider/scripts/build_412_lite_dll.py `
   --target vega-fix `
   --dll path/to/official_4.1.2_lite_amd_fidelityfx_upscaler_dx12.dll `
@@ -55,7 +55,7 @@ python provider/scripts/build_412_lite_dll.py `
 ```
 
 - `--target generic` compiles `provider/shaders/reimpl412_lite/` with native `dot4add_i8packed`, including all hardware-agnostic structural wins (`[numthreads(32,2,1)]`, cooperative LDS MuLaw tile in `POST`, AoS `uint4` LDS in `pass1`, dynamic sub-class dispatch).
-- `--target vega-opt` compiles [`provider/shaders/targets/vega_gfx9/`](../provider/shaders/targets/vega_gfx9/README.md) with `-DFSR411_VEGA_OPT=ON` and expands `t18` to 294,912 B (288 KiB) with FP32 weights/biases for `pass1..3` and `POST` (zero `dot4add_i8packed`, 100% bit-exact across the full int8 domain since every partial sum is `< 2^24`).
+- `--target fp32-exact` (aliases `--target vega-opt`, `--target vega_gfx9`; release default) compiles [`provider/shaders/targets/vega_gfx9/`](../provider/shaders/targets/vega_gfx9/README.md) with `-DFSR411_VEGA_OPT=ON` and expands `t18` to 294,912 B (288 KiB) with FP32 weights/biases for `pass1..3` and `POST` (zero `dot4add_i8packed`, 100% bit-exact across the full int8 domain since every partial sum is `< 2^24`).
 - `--target vega-fix` (legacy alias `--vega-fix`) compiles `reimpl412_lite/` with `-DFSR4_VEGA_DOT4_DYN=1` and audits every dot4 DXBC (`unsafe_calls=0`).
 - `--target vega-fp16` (legacy alias `--vega-fp16`) is kept as an experimental hook (see [VEGA8_DOT4_NOTES.md](VEGA8_DOT4_NOTES.md)).
 

@@ -4,6 +4,7 @@
   "aliases": [
     "vega_fast"
   ],
+  "release_default": true,
   "description": "AMD Vega / GCN5 (gfx902) numerically-similar (>=40 dB) packed-FP16 target: 5-tap Jimenez CR + 3x3 depth dilation + FP16 PRE stem, full 64/64 hidden channels (LITE_P2/P3_HIDDEN_G=8) + runtime-clamp pass2/3a (3 waves/SIMD), FP16 CT2D + exact 9->5 algebraic Gaussian post_b (4 waves/SIMD).",
   "accuracy_tier": "approximate",
   "gpus": [

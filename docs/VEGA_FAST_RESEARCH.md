@@ -2,7 +2,7 @@
 
 Status: **research tracks only. Not yet a buildable `--target`.** Each track is
 benchmarked standalone through `chain_bench` / `pre_bench` / `post_bench` against its
-exact-FP32 (`vega-opt`) counterpart. Integration into a provider DLL (pass table,
+exact-FP32 (`fp32-exact`, alias `vega-opt`) counterpart. Integration into a provider DLL (pass table,
 unified `t18` layout, pass-count change) is the next step and is intentionally not
 claimed here.
 

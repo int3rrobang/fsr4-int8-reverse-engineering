@@ -15,6 +15,7 @@ SCRIPTS_DIR = REPO_ROOT / "provider" / "scripts"
 TARGETS_DIR = REPO_ROOT / "provider" / "shaders" / "targets"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import build_412_lite_dll as bld  # noqa: E402
 import new_target as nt  # noqa: E402
 import validate_report as vr  # noqa: E402
 
@@ -22,6 +23,7 @@ REQUIRED_TARGET_KEYS = (
     "schema",
     "name",
     "description",
+    "release_default",
     "accuracy_tier",
     "gpus",
     "t18_layout",
@@ -80,6 +82,7 @@ class TestTargetsContract(unittest.TestCase):
             for key in REQUIRED_TARGET_KEYS:
                 self.assertIn(key, data, f"{cfg_path} missing key {key!r}")
             self.assertEqual(data["schema"], "fsr4_lite_target_v1")
+            self.assertIsInstance(data["release_default"], bool)
             self.assertIn(data["accuracy_tier"], nt.VALID_TIERS)
             self.assertIn(data["t18_layout"], nt.VALID_T18_LAYOUTS)
             self.assertIsInstance(data["gpus"], list)
@@ -110,10 +113,32 @@ class TestTargetsContract(unittest.TestCase):
         payload = json.loads(proc.stdout)
         self.assertEqual(payload["schema"], "fsr4_lite_targets_v1")
         names = {t["name"] for t in payload["targets"]}
-        self.assertTrue({"generic", "vega-fix", "vega-fp16", "vega-opt"}.issubset(names))
+        self.assertTrue(
+            {"generic", "fp32-exact", "vega-fast", "vega-fix", "vega-fp16"}.issubset(names)
+        )
+        # Aliases resolve to their canonical target instead of listing separately.
+        self.assertNotIn("vega-opt", names)
+        self.assertNotIn("vega_gfx9", names)
         by_name = {t["name"]: t for t in payload["targets"]}
-        self.assertEqual(by_name["vega-opt"]["accuracy_tier"], "exact")
+        self.assertEqual(by_name["fp32-exact"]["accuracy_tier"], "exact")
+        self.assertIn("vega-opt", by_name["fp32-exact"]["aliases"])
+        self.assertIn("vega_gfx9", by_name["fp32-exact"]["aliases"])
         self.assertEqual(by_name["vega-fp16"]["accuracy_tier"], "approximate")
+
+        self.assertTrue(by_name["generic"]["release_default"])
+        self.assertTrue(by_name["fp32-exact"]["release_default"])
+        self.assertTrue(by_name["vega-fast"]["release_default"])
+        self.assertFalse(by_name["vega-fix"]["release_default"])
+        self.assertFalse(by_name["vega-fp16"]["release_default"])
+
+        # CLI target lookup resolves aliases to the canonical fp32-exact spec.
+        discovered = bld.discover_targets()
+        for alias in ("fp32-exact", "vega-opt", "vega_gfx9"):
+            self.assertEqual(discovered[alias]["name"], "fp32-exact")
+        self.assertEqual(vr.resolve_target_tier("fp32-exact"), "exact")
+        self.assertEqual(vr.resolve_target_tier("vega-opt"), "exact")
+        self.assertEqual(vr.resolve_target_tier("vega_gfx9"), "exact")
+        self.assertEqual(vr.resolve_target_tier("vega-fast"), "approximate")
 
     def test_new_target_scaffolder_and_collision_guard(self):
         with tempfile.TemporaryDirectory() as td:
@@ -130,6 +155,7 @@ class TestTargetsContract(unittest.TestCase):
             cfg = json.loads((tdir / "target.json").read_text(encoding="utf8"))
             self.assertEqual(cfg["schema"], "fsr4_lite_target_v1")
             self.assertEqual(cfg["accuracy_tier"], "inexact")
+            self.assertIs(cfg["release_default"], False)
             self.assertTrue((tdir / "README.md").is_file())
             self.assertTrue((tdir / cfg["overrides"]["FFX_FSR4_PASS_2"]).is_file())
 

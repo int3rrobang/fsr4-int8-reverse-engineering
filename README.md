@@ -53,10 +53,12 @@ wave64/FP16-capable hardware) with two user-facing modes:
 
 - **Default (Recommended):** Near-exact reference quality with proper HDR/PQ and
   sharpening support — tuned packed-FP16 kernels instead of slow FP32 fallbacks.
-- **Performance Mode (`FSR411_REUSE_MODE=3`, Opt-in):** Adaptive Checkerboard
-  mode that refreshes half the screen tiles every frame for smooth frame pacing
-  and automatically falls back to full quality on fast camera turns
-  (`FSR411_CHECKER_ADAPT=1 FSR411_CHECKER_FEATHER=2`).
+- **Performance Mode (opt-in):** Adaptive Checkerboard refreshes half the screen
+  tiles every frame for smooth frame pacing and automatically falls back to full
+  quality on fast camera turns. Select the `adaptive_checkerboard` preset in
+  `fsr4_lite.ini` or the OptiScaler **FSR4 Reimpl** tab, or set the equivalent
+  environment variables (`FSR411_REUSE_MODE=3 FSR411_CHECKER_ADAPT=1
+  FSR411_CHECKER_FEATHER=2`).
 
 ### Benchmark Spotlight: AMD Vega 8 (`gfx902`, 720p → 1080p)
 
@@ -80,8 +82,8 @@ clock; sustained 15 W TDP: default 55.0 ms vs. exact reference 73.7 ms = **1.34�
 
 \* *HelixSR 3.4.1 falls back to FP32 on Vega; `HLX FSR 4 Full` outputs all zeros on Vega (~66 ms/frame). More GPU targets (e.g. NVIDIA Turing) will be added to this section as verified. Full logs: [`VEGA_FAST_V6_SCORECARD.md`](docs/VEGA_FAST_V6_SCORECARD.md), [`HELIXSR_VEGA_SCORE.md`](docs/HELIXSR_VEGA_SCORE.md).*
 
-Quality ladder: `verify_dll.py --tier approximate` against the exact `vega-opt`
-reference (matrix = sanity + absolute bar). Timing: paired `ffx_oracle` `wall_ms`
+Quality ladder: `verify_dll.py --tier approximate` against the exact `fp32-exact`
+(alias `vega-opt`) reference (matrix = sanity + absolute bar). Timing: paired `ffx_oracle` `wall_ms`
 per frame (4 warmup excluded, 5 alternating pairs, boosted clock; HelixSR exports
 no debug timestamps, so all three use the same wall harness). The adaptive guard
 switches to the full chain on fast pans (13.4 ms on `real_1`), which is why its
@@ -93,7 +95,7 @@ quality row rises while normal-motion clips stay at ~10.4 ms.
   <img src="docs/img/vega8-speedup.svg" width="760" alt="FSR 4.1.2 Lite frame time speedup chart on AMD Radeon Vega 8: 2.08x at 1080p locked, 1.94x at 1080p boost, 2.68x at 720p boost, 100% bit-exact">
 </p>
 
-| Test | Original baseline | Generic wins (`--target vega-fix`) | Vega-tuned (`--target vega-opt`) | Speedup & Picture |
+| Test | Original baseline | Generic wins (`--target vega-fix`) | Vega-tuned (`--target fp32-exact`, alias `vega-opt`) | Speedup & Picture |
 |---|---:|---:|---:|---|
 | **1080p Quality — fixed GPU clock (`SetStablePowerState`)** | `64.70 ms` | — | **`31.11 ms`** | **`2.08×` faster (`-51.9%`)**, 0 changed bytes (`PRE` 2.13×, neural 1.57×, `POST` 2.70×) |
 | **1080p Quality — full upscaler DLL (`ffx_oracle`, boost)** | `41.08 ms` | `30.24 ms` (`1.36×`) | **`21.16 ms`** | **`1.94×` faster (`-48.5%`)**, 100% bit-exact |
@@ -116,12 +118,17 @@ Any DirectX 12 **Shader Model 6.6** GPU can run and optimize these shaders:
 
 | GPU Family | Recommended Target | Status | Notes |
 |---|---|---|---|
-| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target vega-opt` / `--target vega-fix` *(exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `vega-opt` / `vega-fix`: exact FP32 FMA (`~2×` faster, `0` mismatches, [`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `10.35 ms` with `MODE=3`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). |
-| **AMD RDNA 1** (`RX 5600/5700 XT`) | `--target vega-opt` or `--target vega-fix` | **Ready to test** | Same lack of hardware `v_dot4_i32_i8` & Windows `amdxc64.dll` bug as Vega — reports & tuning PRs welcome! |
+| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target fp32-exact` *(exact, aliases `vega-opt`, `vega_gfx9`)* · `--target vega-fix` *(legacy exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `fp32-exact`: zero-DP4a portable SM6.x FP32 matmul, `~2×` faster, `0` mismatches ([`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `10.35 ms` with `MODE=3`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). `vega-fix`: legacy dot4 workaround, superseded. |
+| **AMD RDNA 1** (`RX 5600/5700 XT`) | `--target fp32-exact` (alias `vega-opt`) or `--target vega-fix` *(legacy)* | **Ready to test** | Same lack of hardware `v_dot4_i32_i8` & Windows `amdxc64.dll` bug as Vega — reports & tuning PRs welcome! |
 | **AMD RDNA 2 / 3 / 3.5** (`RX 6000/7000`, `Steam Deck`, `780M/890M`) | `--target generic` | **Supported (reports welcome)** | Uses native hardware `dot4add_i8packed` + folded LDS/wave wins. Great candidate for dedicated `targets/rdna2` / `targets/rdna3` tuning! |
 | **NVIDIA GeForce** (`GTX 16xx`, `RTX 20xx–50xx`) | `--target generic` | **Supported** | Uses native hardware DP4A (`dot4add_i8packed`). Historical 4.1.1/4.0.2 GTX 1650 evidence is preserved in [`docs/evidence411/`](docs/evidence411/). |
 | **Intel Arc / Xe** (`Alchemist`, `Battlemage`, `Meteor/Lunar Lake`) | `--target generic` | **Supported (reports welcome)** | Native SM 6.6 DP4A; reports & dedicated `targets/arc_xe/` optimizations welcome! |
 | **AMD RDNA 4** (`RX 9000`) | *(Not for this repo)* | — | Uses AMD's native FP8 FSR 4 pipeline rather than INT8. |
+
+Release builds ship the `release_default: true` targets (`generic`, `fp32-exact`,
+`vega-fast`). `vega-fix` (superseded) and `vega-fp16` (experimental) remain
+buildable in CI and from source but are not shipped by default; community
+targets scaffold with `release_default: false` until verified.
 
 ---
 
@@ -148,8 +155,8 @@ python provider/scripts/build_412_lite_dll.py --list-targets
 # Hardware-DP4A GPUs (NVIDIA Turing+/Ada, AMD RDNA2/3, Intel Arc):
 python provider/scripts/build_412_lite_dll.py --target generic --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --smoke
 
-# AMD Vega / GCN5 (fastest — ~2x speedup, 100% bit-exact, zero dot4):
-python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --smoke
+# Zero-DP4a portable FP32 matmul (100% bit-exact; aliases vega-opt / vega_gfx9 still work):
+python provider/scripts/build_412_lite_dll.py --target fp32-exact --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --smoke
 ```
 
 ### 2. Verify bit-exactness & time every pass on your GPU
@@ -223,7 +230,7 @@ flowchart LR
 
 ## Validation Summary & Limits
 
-- **4.1.2 Lite (10 passes, all 9 lanes):** **100% bit-exact** vs Vega-patched official 4.1.2 Lite on 1080p Quality, Performance, Ultra Performance, AE, and DRS `f0` (`99.999%` / `78–91 dB` at 2160p); `--target vega-opt` matches `--target vega-fix` **100% bit-exact** across all 12 `ffx_oracle` modes and verified live in `FidelityFX_FSR.exe` (Sponza). See [`docs/FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md).
+- **4.1.2 Lite (10 passes, all 9 lanes):** **100% bit-exact** vs Vega-patched official 4.1.2 Lite on 1080p Quality, Performance, Ultra Performance, AE, and DRS `f0` (`99.999%` / `78–91 dB` at 2160p); `--target fp32-exact` (alias `vega-opt`) matches `--target vega-fix` **100% bit-exact** across all 12 `ffx_oracle` modes and verified live in `FidelityFX_FSR.exe` (Sponza). See [`docs/FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md).
 - **4.1.1 / 4.1.2 Full (28 passes):** 27/27 passes + AE verified byte-exact against AMD's containers (`1080/2160/4320` + UP `9/9` per class, [`docs/evidence411/`](docs/evidence411/)); live-tested in Cyberpunk 2077 via OptiScaler ([`411_cyberpunk_preset_matrix_20260907.json`](docs/evidence411/411_cyberpunk_preset_matrix_20260907.json)).
 - **Colour modes (`NON_LINEAR`, `sRGB`, `PQ`):** clean-room PRE/POST colour permutations verified for distribution/temporal parity and `badexp=0`, not byte-compared against AMD containers.
 - **Research software:** use in single-player / offline testing only; never use modified DLLs in games with anti-cheat.

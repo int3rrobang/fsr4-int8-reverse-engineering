@@ -11,11 +11,11 @@ DLLs (all export the FFX API `ffxQuery/ffxCreateContext/ffxDispatch/ffxDestroyCo
 | `OptiScaler/amd_fidelityfx_upscaler_dx12.amd.dll` (57,664,272 B) | `3.1.6` | AMD's own FSR 3.1.6 fallback DLL (OwnRuntime=0), ~8–12.5 ms/frame, valid output. |
 
 All runs through our `ffx_oracle.exe` (`<work>/vf_v6_build/Release`, 1280x720 → 1920x1080,
-Vega 8, under `bench/.gpu-benchmark.lock`), reference = exact `vega-opt` provider.
+Vega 8, under `bench/.gpu-benchmark.lock`), reference = exact `fp32-exact` (alias `vega-opt`) provider.
 JSONs: `verify_helix_{legacy,dev,real,heldout,exact_legacy}.json`, `helix_timing.json`,
 log `helix_verify.log`.
 
-## Quality ladder (approximate tier, vs exact vega-opt; `verify_dll.py`)
+## Quality ladder (approximate tier, vs exact fp32-exact (alias vega-opt); `verify_dll.py`)
 
 | suite | **HelixSR HLX FSR 4** | our v6 default (`e125a89`) | our mode 3 checker | our mode 3 + P6 (adapt+seam2) |
 |---|---|---|---|---|

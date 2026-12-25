@@ -1,7 +1,7 @@
 # VEGA_FAST_V6_SCORECARD
 
 Branch `vega-fast-v6` (from `vega-fast-v5` @ `899eaf1`). AMD Radeon Vega 8
-(gfx902), D3D12, 1280x720 -> 1920x1080. Reference = exact `vega-opt` provider.
+(gfx902), D3D12, 1280x720 -> 1920x1080. Reference = exact `fp32-exact` (alias `vega-opt`) provider.
 Default `vega-fast` = `899eaf1` default (reuse off; exact legacy 14/14 vs 0228806).
 
 > Clock note: same as V4/V5 — APU clock drifts (~4x boost vs sustained); all

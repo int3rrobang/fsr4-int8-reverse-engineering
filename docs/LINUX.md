@@ -65,7 +65,7 @@ python3 provider/scripts/build_412_lite_dll.py \
 `-DCMAKE_BUILD_TYPE=Release`, and never passes `-A x64`. The resulting DLL is
 `build/lite-generic/amd_fidelityfx_upscaler_dx12.dll` (no `Release/` subdir).
 
-Repeat with `--target vega-opt` or `--target vega-fix` for Vega / RDNA1. All
+Repeat with `--target fp32-exact` (alias `vega-opt`) or `--target vega-fix` (legacy) for Vega / RDNA1. All
 three targets link the MinGW runtime statically
 (`-static -static-libgcc -static-libstdc++`), export the five FFX ordinals from
 `provider/host/ffx411.def`, and import no `libgcc` / `libstdc++` /

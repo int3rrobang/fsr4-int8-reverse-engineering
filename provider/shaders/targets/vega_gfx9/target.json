@@ -1,8 +1,9 @@
 {
   "schema": "fsr4_lite_target_v1",
-  "name": "vega-opt",
-  "aliases": ["vega_gfx9"],
-  "description": "AMD Vega / GCN5 (gfx902, gfx900, gfx90c) 100% bit-exact FP32-matmul target with zero dot4AddPacked calls (~2x speedup).",
+  "name": "fp32-exact",
+  "aliases": ["vega-opt", "vega_gfx9"],
+  "release_default": true,
+  "description": "Portable SM6.x FP32-matmul target with zero dot4AddPacked calls, 100% bit-exact vs the official 4.1.2 Lite output: for any GPU without native DP4a (RDNA 1, Polaris, or Vega 56/64 users wanting bit-exact).",
   "accuracy_tier": "exact",
   "gpus": ["AMD Radeon Vega 8 (gfx902)", "AMD Radeon RX Vega 56/64 (gfx900)", "AMD Radeon Vega 7/8 Renoir/Cezanne (gfx90c)"],
   "t18_layout": "vega_fp32",

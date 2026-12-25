@@ -33,7 +33,8 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
      --tier exact \
      --copy-pass FFX_FSR4_PASS_2
    ```
-   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json)) declares `"accuracy_tier": "exact" | "inexact" | "approximate"` and `"t18_layout": "std" | "vega_fp32" | "vega_fast"`. Experimental targets should set `"release_default": false` so CI and releases only auto-ship the shipping targets.
+   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json), canonical name `fp32-exact`, aliases `vega-opt` / `vega_gfx9`) declares `"accuracy_tier": "exact" | "inexact" | "approximate"` and `"t18_layout": "std" | "vega_fp32" | "vega_fast"`.
+   - **`release_default`:** scaffolded community/experimental targets default to `"release_default": false` — CI builds them, but `release-dlls.yml` ships only targets that explicitly opt in. Set `"release_default": true` only for verified shipping targets (builtins: `generic`, `fp32-exact`, `vega-fast`; non-release: `vega-fix` superseded, `vega-fp16` experimental).
    - Override HLSL files must support `LITE_K=1,2,4`, `LITE_UP=0,1`, `FFX_MLSR_COLORSPACE=0..3`, odd output heights, and NativeAA `1.0×`.
    - `README.md` records the target GPU(s), measured speedups, and any architecture-specific notes or compiler traps.
 2. **Hardware-agnostic DP4A optimizations** that keep standard `dot4add_i8packed` and the 27 KB `t18` layout can go directly into `provider/shaders/reimpl412_lite/`.

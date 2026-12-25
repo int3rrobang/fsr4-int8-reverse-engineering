@@ -35,7 +35,7 @@ python provider/scripts/build_412_lite_dll.py --target vega-fast --dll <4.1.2 Li
 
 `ffx_oracle`, 4 warmup frames excluded, 5 alternating paired runs, p50 boosted
 clock; quality = `verify_dll.py --tier approximate` against the exact
-`vega-opt` reference.
+`fp32-exact` (alias `vega-opt`) reference.
 
 | Mode | 1080p p50 | Legacy (14) | Dev (6) | Real HDR-FLIP (4) | Held-out (10) |
 |---|---:|---:|---:|---:|---:|
