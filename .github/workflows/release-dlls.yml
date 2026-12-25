@@ -55,12 +55,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/dxc"
-          URL=$(curl -fsSL https://api.github.com/repos/microsoft/DirectXShaderCompiler/releases/latest \
-            | jq -r '.assets[] | select(.name | test("linux_dxc.*x86_x64\\.tar\\.gz$")) | .browser_download_url' \
-            | head -n1)
-          if [ -z "${URL:-}" ]; then
-            URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
-          fi
+          # Pinned asset: avoids the unauthenticated GitHub API (releases/latest),
+          # which rate-limits (403) when every matrix job fetches it in parallel.
+          URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
           echo "DXC asset: $URL"
           curl -fsSL "$URL" -o "$RUNNER_TEMP/dxc.tar.gz"
           tar -xzf "$RUNNER_TEMP/dxc.tar.gz" -C "$RUNNER_TEMP/dxc"
