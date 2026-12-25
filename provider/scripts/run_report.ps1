@@ -527,7 +527,9 @@ $metaState = @{
     warmup_frames = $Warmup
 }
 
-$cases = New-Object System.Collections.ArrayList
+# NOTE: PowerShell variable names are case-insensitive. Keep the result list
+# distinct from the canonical $Cases matrix ($caseResults, not $cases).
+$caseResults = New-Object System.Collections.ArrayList
 $timings = New-Object System.Collections.ArrayList
 $measuredFrames = 0
 
@@ -540,7 +542,7 @@ foreach ($c in $Cases) {
     Update-MetaState $metaState $run.data
     $caseObj = Build-Case -Name $c['name'] -Render $c['render'] -Output $c['output'] `
         -Frames ([int]$c['frames']) -Flags @($c['flags']) -Run $run -Tier $tier -HaveRef $haveRef
-    [void]$cases.Add($caseObj)
+    [void]$caseResults.Add($caseObj)
     $measuredFrames += @($caseObj['fnv']).Count
 }
 
@@ -562,13 +564,13 @@ if ($RequestStablePower -and -not $metaState['stable_power_active']) {
 $timingsHash = [ordered]@{}
 foreach ($t in $timings) { $timingsHash[$t['name']] = $t }
 
-$matrixPassed = ($cases.Count -eq $Cases.Count)
-$targetPassed = $true
-foreach ($c in $cases) {
+$matrixPassed = ($Cases.Count -gt 0) -and ($caseResults.Count -eq $Cases.Count)
+$targetPassed = ($Cases.Count -gt 0) -and ($caseResults.Count -eq $Cases.Count)
+foreach ($c in $caseResults) {
     if ($c['passed'] -ne $true) { $matrixPassed = $false }
     if ($c['target_passed'] -ne $true) { $targetPassed = $false }
 }
-$timingsPassed = $true
+$timingsPassed = ($TimingLegs.Count -gt 0) -and ($timings.Count -eq $TimingLegs.Count)
 foreach ($t in $timings) {
     if ($t['passed'] -ne $true) { $timingsPassed = $false }
 }
@@ -596,8 +598,8 @@ try {
     if ($osInfo.Version) { $osVersion = [string]$osInfo.Version }
 } catch { }
 
-$suiteHash = Get-SuiteHash $cases
-$summary = Get-Summary $cases
+$suiteHash = Get-SuiteHash $caseResults
+$summary = Get-Summary $caseResults
 $refInfo = $null
 if ($haveRef) {
     $refInfo = [ordered]@{ dll = (Split-Path -Leaf $refPath); version = $null }
@@ -640,7 +642,7 @@ $report = [ordered]@{
     regression_passed = $null
     baseline = $null
     summary = $summary
-    cases = $cases.ToArray()
+    cases = $caseResults.ToArray()
     timings = $timingsHash
 }
 
@@ -659,7 +661,7 @@ $refDisplay = 'none'
 if ($haveRef) { $refDisplay = Split-Path -Leaf $refPath }
 $providerDisplay = Split-Path -Leaf $dllPath
 $passedCount = 0
-foreach ($c in $cases) { if ($c['passed'] -eq $true) { $passedCount++ } }
+foreach ($c in $caseResults) { if ($c['passed'] -eq $true) { $passedCount++ } }
 $timingPassCount = 0
 foreach ($t in $timings) { if ($t['passed'] -eq $true) { $timingPassCount++ } }
 $minPsnr = '-'
@@ -705,7 +707,7 @@ $mdLines = New-Object System.Collections.ArrayList
 [void]$mdLines.Add('| DXC | `-` |')
 [void]$mdLines.Add('| Provider / Ref | `' + $providerDisplay + '` vs `' + $refDisplay + '` |')
 [void]$mdLines.Add('| Accuracy Tier | `' + $tier + '` |')
-[void]$mdLines.Add('| Matrix | **' + [string]$passedCount + '/' + [string]$cases.Count + ' PASS** |')
+[void]$mdLines.Add('| Matrix | **' + [string]$passedCount + '/' + [string]$caseResults.Count + ' PASS** |')
 [void]$mdLines.Add('| Timings | **' + [string]$timingPassCount + '/' + [string]$timings.Count + ' PASS** |')
 [void]$mdLines.Add('| Min PSNR / Max Abs Diff | ' + $minPsnr + ' / ' + $maxAbs + ' |')
 [void]$mdLines.Add('| 1080p Quality | ' + $t1080s + ' |')
@@ -715,7 +717,7 @@ $mdLines = New-Object System.Collections.ArrayList
 [void]$mdLines.Add('')
 [void]$mdLines.Add('| Case | Geometry | Frames | Result | Notes |')
 [void]$mdLines.Add('| --- | --- | ---: | --- | --- |')
-foreach ($c in $cases) {
+foreach ($c in $caseResults) {
     $res = 'FAIL'
     if ($c['passed'] -eq $true) { $res = 'PASS' }
     $note = ''
@@ -753,7 +755,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($mdPath, (($mdLines.ToArray()) -join "`n") + "`n", $utf8NoBom)
 
 Write-Host ("adapter: {0}  target: {1}  tier: {2}" -f $adapterDisplay, $targetId, $tier)
-Write-Host ("matrix: {0}/{1} passed  timings: {2}/{3} passed" -f $passedCount, $cases.Count, $timingPassCount, $timings.Count)
+Write-Host ("matrix: {0}/{1} passed  timings: {2}/{3} passed" -f $passedCount, $caseResults.Count, $timingPassCount, $timings.Count)
 Write-Host ("overall: {0}" -f $overall)
 Write-Host ("report: {0}" -f $jsonPath)
 Write-Host ("summary: {0}" -f $mdPath)
