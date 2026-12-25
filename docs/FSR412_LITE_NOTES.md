@@ -58,6 +58,7 @@ python provider/scripts/build_412_lite_dll.py `
 - `--target fp32-exact` (aliases `--target vega-opt`, `--target vega_gfx9`; release default) compiles [`provider/shaders/targets/vega_gfx9/`](../provider/shaders/targets/vega_gfx9/README.md) with `-DFSR411_VEGA_OPT=ON` and expands `t18` to 294,912 B (288 KiB) with FP32 weights/biases for `pass1..3` and `POST` (zero `dot4add_i8packed`, 100% bit-exact across the full int8 domain since every partial sum is `< 2^24`).
 - `--target vega-fix` (legacy alias `--vega-fix`) compiles `reimpl412_lite/` with `-DFSR4_VEGA_DOT4_DYN=1` and audits every dot4 DXBC (`unsafe_calls=0`).
 - `--target vega-fp16` (legacy alias `--vega-fp16`) is kept as an experimental hook (see [VEGA8_DOT4_NOTES.md](VEGA8_DOT4_NOTES.md)).
+- Opt-in checkerboard (`reuse_mode=3` / `adaptive_checkerboard`, default off) compiles tile-mapped mode-3 blobs for `generic` (std int8 t18), `fp32-exact` (vega_fp32 t18, `targets/vega_gfx9`), and `vega-fast` (packed-FP16 t18). The inactive tiles are filled by the shared t18-independent checker warp; `vega-fix`, `vega-fp16`, and Full 4.1.1 builds clamp mode 3 to the untouched full chain.
 
 ## Verification (AMD Radeon Vega 8 `gfx902`, correctness-only)
 

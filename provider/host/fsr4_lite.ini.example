@@ -19,12 +19,12 @@
 #   default               = reuse_mode 0 (untouched full chain; recommended)
 #   reuse                 = reuse_mode 1 (MV temporal reuse, compiled on every
 #                           Lite target; lossy, opt-in)
-#   checkerboard          = reuse_mode 3 (active-tile checkerboard; only the
-#                           vega-fast target compiles the checkerboard blobs)
+#   checkerboard          = reuse_mode 3 (active-tile checkerboard; compiled
+#                           for generic, fp32-exact, and vega-fast)
 #   adaptive_checkerboard = reuse_mode 3 + checker_adapt 1 + checker_feather 2
-# On targets without compiled checkerboard blobs (generic, fp32-exact,
-# vega-fix, vega-fp16, and all Full 4.1.1 builds) requesting mode 3 or
-# adaptive_checkerboard falls back to the full chain (mode 0).
+# On targets without compiled checkerboard blobs (vega-fix, vega-fp16, and all
+# Full 4.1.1 builds) requesting mode 3 or adaptive_checkerboard falls back to
+# the full chain (mode 0).
 preset = default
 
 # Per-knob overrides (optional; these win over the preset above regardless of

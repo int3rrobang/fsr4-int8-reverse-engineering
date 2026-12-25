@@ -172,9 +172,9 @@ next to the DLL as `fsr4_lite.ini` to use it. Presets:
 `default`, `reuse` (MV reuse, mode 1), `checkerboard` (mode 3), and
 `adaptive_checkerboard` (mode 3 + adaptive guard + feather 2). Per-knob keys
 (`reuse_mode`, `checker_adapt`, `checker_feather`, `checker_adapt_thr`,
-`frame_skip`) override the preset. Checkerboard blobs are only compiled for
-`vega-fast`; other targets fall back safely to the full chain if mode 3 is
-requested.
+`frame_skip`) override the preset. Checkerboard blobs are compiled for
+`generic`, `fp32-exact`, and `vega-fast`; `vega-fix`, `vega-fp16`, and Full
+4.1.1 builds fall back safely to the full chain if mode 3 is requested.
 
 ### OptiScaler install
 

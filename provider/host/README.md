@@ -59,12 +59,13 @@ See [`fsr4_lite.ini.example`](fsr4_lite.ini.example) for all keys, clamping,
 and precedence comments. Values are clamped (`reuse_mode` in `{0,1,3}`,
 `checker_feather` 0..4, `frame_skip >= 0`, `checker_adapt_thr > 0`).
 
-Checkerboard blobs are only compiled for `FSR411_LITE_1080 && FSR411_VEGA_FAST`
-(`vega-fast`). Requesting mode 3 or `adaptive_checkerboard` on any other Lite
-target falls back to the untouched full chain (mode 0) instead of dispatching
-missing blobs; MV reuse (mode 1) is compiled for every Lite target. Full 4.1.1
-builds compile the same unit but disable reuse/checkerboard (only `frame_skip`
-applies), with zero warnings.
+Checkerboard blobs are compiled for `FSR411_LITE_1080 && FSR411_CHECKER`
+(`generic`, `fp32-exact`, and `vega-fast`), each against its own t18 layout.
+Requesting mode 3 or `adaptive_checkerboard` on any other Lite target
+(`vega-fix`, `vega-fp16`) falls back to the untouched full chain (mode 0)
+instead of dispatching missing blobs; MV reuse (mode 1) is compiled for every
+Lite target. Full 4.1.1 builds compile the same unit but disable
+reuse/checkerboard (only `frame_skip` applies), with zero warnings.
 
 ## OptiScaler plugin and ASI
 
