@@ -203,6 +203,63 @@ def load_flip_evaluator(flip_pkg: str | None):
                 sys.path.pop(0)
     return None
 
+_FVVDP_HINT = (
+    "[info] --fvvdp requested but pyfvvdp is not installed; "
+    "skipping FovVideoVDP (install pyfvvdp + torch in a venv to enable)"
+)
+
+
+def load_fvvdp_evaluator():
+    """Lazily import optional pyfvvdp; never imported unless --fvvdp is requested."""
+    try:
+        import pyfvvdp  # type: ignore
+        return pyfvvdp
+    except Exception:  # noqa: BLE001 - optional dependency must never fail a run
+        print(_FVVDP_HINT, file=sys.stderr)
+        return None
+
+
+def compute_fvvdp_jod(fvvdp_mod, test_frames: list[np.ndarray],
+                      ref_frames: list[np.ndarray], fps: float = 60.0) -> float | None:
+    """Run FovVideoVDP over stacked RGB frames and return JOD (or None)."""
+    if fvvdp_mod is None or not test_frames or not ref_frames:
+        return None
+    if len(test_frames) != len(ref_frames):
+        return None
+    test_vid = np.maximum(
+        np.stack([np.asarray(f, dtype=np.float32) for f in test_frames], axis=0),
+        0.0,
+    )
+    ref_vid = np.maximum(
+        np.stack([np.asarray(f, dtype=np.float32) for f in ref_frames], axis=0),
+        0.0,
+    )
+    fv = None
+    last_exc: Exception | None = None
+    for display in ("standard_hdr_linear", "standard_4k"):
+        try:
+            fv = fvvdp_mod.fvvdp(display_name=display, heatmap=None)
+            break
+        except Exception as exc:  # noqa: BLE001 - try the next standard display
+            last_exc = exc
+        try:
+            fv = fvvdp_mod.fvvdp(display_name=display)
+            break
+        except Exception as exc:  # noqa: BLE001 - try the next standard display
+            last_exc = exc
+    if fv is None:
+        if last_exc is not None:
+            raise last_exc
+        return None
+    q_jod, _ = fv.predict(
+        test_vid, ref_vid, dim_order="FHWC", frames_per_second=fps
+    )
+    if q_jod is None:
+        return None
+    if hasattr(q_jod, "item"):
+        q_jod = q_jod.item()
+    return float(q_jod)
+
 
 def _decode_r11g11b10_component(bits: np.ndarray, m: int) -> np.ndarray:
     exp = bits >> np.uint32(m)
@@ -228,6 +285,219 @@ def decode_r11g11b10(buf: bytes, ow: int, oh: int) -> np.ndarray:
     g = _decode_r11g11b10_component((arr >> np.uint32(11)) & np.uint32(0x7FF), 6)
     b = _decode_r11g11b10_component((arr >> np.uint32(22)) & np.uint32(0x3FF), 5)
     return np.stack([r, g, b], axis=-1).astype(np.float32)
+
+
+def _motion_coords(oh: int, ow: int, mv_uv: np.ndarray
+                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return sampling coords (px, py) and in-bounds mask for UV motion."""
+    mv = np.asarray(mv_uv, dtype=np.float32)
+    ys, xs = np.mgrid[0:oh, 0:ow].astype(np.float32)
+    px = xs + mv[..., 0] * np.float32(ow)
+    py = ys + mv[..., 1] * np.float32(oh)
+    in_bounds = (
+        np.isfinite(px) & np.isfinite(py)
+        & (px >= 0.0) & (px <= np.float32(ow - 1))
+        & (py >= 0.0) & (py <= np.float32(oh - 1))
+    )
+    return px, py, in_bounds
+
+
+def load_clip_mv_depth(clip_dir: Path, frame_idx: int, rw: int, rh: int
+                       ) -> tuple[np.ndarray, np.ndarray] | tuple[None, None]:
+    """Read f{idx:02d}_mv.bin (float16 rhxrwx2) and _depth.bin (float32 rhxrw)."""
+    mv_path = Path(clip_dir) / f"f{frame_idx:02d}_mv.bin"
+    depth_path = Path(clip_dir) / f"f{frame_idx:02d}_depth.bin"
+    if not mv_path.is_file() or not depth_path.is_file():
+        return None, None
+    mv = np.frombuffer(mv_path.read_bytes(), dtype="<f2")
+    depth = np.frombuffer(depth_path.read_bytes(), dtype="<f4")
+    if mv.size != rw * rh * 2 or depth.size != rw * rh:
+        return None, None
+    return (
+        mv.reshape(rh, rw, 2).astype(np.float32),
+        depth.reshape(rh, rw).astype(np.float32),
+    )
+
+
+def upsample_bilinear_2d(arr: np.ndarray, oh: int, ow: int) -> np.ndarray:
+    """Bilinear resample (rh, rw[, C]) -> (oh, ow[, C]) with pixel centers."""
+    a = np.asarray(arr, dtype=np.float32)
+    if a.ndim not in (2, 3):
+        raise ValueError("expected a 2D or 3D array")
+    rh, rw = a.shape[:2]
+    if oh <= 0 or ow <= 0:
+        raise ValueError("output dimensions must be positive")
+    xs = (
+        ((np.arange(ow, dtype=np.float32) + np.float32(0.5)) * np.float32(rw))
+        / np.float32(ow) - np.float32(0.5)
+    )
+    ys = (
+        ((np.arange(oh, dtype=np.float32) + np.float32(0.5)) * np.float32(rh))
+        / np.float32(oh) - np.float32(0.5)
+    )
+    xs = np.clip(xs, np.float32(0.0), np.float32(rw - 1))
+    ys = np.clip(ys, np.float32(0.0), np.float32(rh - 1))
+    x0 = np.floor(xs).astype(np.int64)
+    y0 = np.floor(ys).astype(np.int64)
+    x1 = np.minimum(x0 + 1, rw - 1)
+    y1 = np.minimum(y0 + 1, rh - 1)
+    wx = xs - x0.astype(np.float32)
+    wy = ys - y0.astype(np.float32)
+    if a.ndim == 3:
+        wx = wx[None, :, None]
+        wy = wy[:, None, None]
+    else:
+        wx = wx[None, :]
+        wy = wy[:, None]
+    tl = a[y0[:, None], x0[None, :]]
+    tr = a[y0[:, None], x1[None, :]]
+    bl = a[y1[:, None], x0[None, :]]
+    br = a[y1[:, None], x1[None, :]]
+    out = (
+        (np.float32(1.0) - wy) * ((np.float32(1.0) - wx) * tl + wx * tr)
+        + wy * ((np.float32(1.0) - wx) * bl + wx * br)
+    )
+    return out.astype(np.float32, copy=False)
+
+
+def warp_bilinear(prev_img: np.ndarray, mv_uv: np.ndarray
+                  ) -> tuple[np.ndarray, np.ndarray]:
+    """Bilinear backward warp of prev_img by UV motion; returns (warped, in_bounds)."""
+    img = np.asarray(prev_img, dtype=np.float32)
+    mv = np.asarray(mv_uv, dtype=np.float32)
+    if img.ndim not in (2, 3):
+        raise ValueError("prev_img must be 2D or 3D")
+    if mv.ndim != 3 or mv.shape[2] != 2:
+        raise ValueError("mv_uv must have shape (oh, ow, 2)")
+    oh, ow = img.shape[:2]
+    if mv.shape[:2] != (oh, ow):
+        raise ValueError("mv_uv spatial shape must match prev_img")
+    px, py, in_bounds = _motion_coords(oh, ow, mv)
+    safe_px = np.clip(
+        np.where(np.isfinite(px), px, np.float32(0.0)),
+        np.float32(0.0), np.float32(ow - 1),
+    )
+    safe_py = np.clip(
+        np.where(np.isfinite(py), py, np.float32(0.0)),
+        np.float32(0.0), np.float32(oh - 1),
+    )
+    x0 = np.floor(safe_px).astype(np.int64)
+    y0 = np.floor(safe_py).astype(np.int64)
+    x1 = np.minimum(x0 + 1, ow - 1)
+    y1 = np.minimum(y0 + 1, oh - 1)
+    wx = safe_px - x0.astype(np.float32)
+    wy = safe_py - y0.astype(np.float32)
+    if img.ndim == 3:
+        wx = wx[..., None]
+        wy = wy[..., None]
+    tl = img[y0, x0]
+    tr = img[y0, x1]
+    bl = img[y1, x0]
+    br = img[y1, x1]
+    warped = (
+        (np.float32(1.0) - wy) * ((np.float32(1.0) - wx) * tl + wx * tr)
+        + wy * ((np.float32(1.0) - wx) * bl + wx * br)
+    )
+    return warped.astype(np.float32, copy=False), in_bounds
+
+
+def compute_disocclusion_mask(depth_curr: np.ndarray, depth_prev: np.ndarray | None,
+                              mv_uv: np.ndarray, depth_thr: float = 0.05
+                              ) -> tuple[np.ndarray, np.ndarray]:
+    """Mark out-of-bounds and depth-inconsistent pixels as disoccluded."""
+    mv = np.asarray(mv_uv, dtype=np.float32)
+    oh, ow = mv.shape[:2]
+    disocc: np.ndarray
+    if depth_prev is not None:
+        warped_depth, in_bounds = warp_bilinear(
+            np.asarray(depth_prev, dtype=np.float32), mv
+        )
+        disocc = ~in_bounds
+        if depth_curr is not None:
+            dcurr = np.asarray(depth_curr, dtype=np.float32)
+            disocc = disocc | ~np.isfinite(dcurr) | ~np.isfinite(warped_depth) | (
+                np.abs(dcurr - warped_depth) > np.float32(depth_thr)
+            )
+        else:
+            disocc = np.ones_like(in_bounds, dtype=bool)
+    else:
+        _, _, in_bounds = _motion_coords(oh, ow, mv)
+        disocc = ~in_bounds
+    return disocc, in_bounds
+
+
+def compute_temporal_residual(cand_curr: np.ndarray, cand_prev: np.ndarray,
+                              ref_curr: np.ndarray, ref_prev: np.ndarray,
+                              mv_uv: np.ndarray,
+                              depth_curr: np.ndarray | None = None,
+                              depth_prev: np.ndarray | None = None,
+                              depth_thr: float = 0.05
+                              ) -> tuple[float | None, float | None]:
+    """Temporal residual between candidate and reference frame deltas."""
+    mv = np.asarray(mv_uv, dtype=np.float32)
+    warp_cand, in_bounds = warp_bilinear(cand_prev, mv)
+    warp_ref, _ = warp_bilinear(ref_prev, mv)
+    if depth_curr is not None:
+        disocc, in_bounds = compute_disocclusion_mask(
+            depth_curr, depth_prev, mv, depth_thr
+        )
+    else:
+        disocc = ~in_bounds
+    cc = np.asarray(cand_curr, dtype=np.float32)
+    rc = np.asarray(ref_curr, dtype=np.float32)
+    err = (cc - warp_cand) - (rc - warp_ref)
+    valid = in_bounds & (~disocc)
+    finite = (
+        np.isfinite(cc) & np.isfinite(warp_cand)
+        & np.isfinite(rc) & np.isfinite(warp_ref)
+    )
+    if finite.ndim > 2:
+        finite = np.all(finite, axis=-1)
+    valid = valid & finite
+    if not np.any(valid):
+        return None, None
+    errs = err[valid]
+    t_mae = float(np.mean(np.abs(errs)))
+    t_rmse = float(np.sqrt(np.mean(errs ** 2)))
+    return t_mae, t_rmse
+
+
+def compute_masked_flip(err_map: np.ndarray, mv_uv: np.ndarray,
+                        depth_curr: np.ndarray | None = None,
+                        depth_prev: np.ndarray | None = None,
+                        depth_thr: float = 0.05,
+                        motion_thr_px: float = 0.5) -> dict[str, float | None]:
+    """Partition HDR-FLIP error into static / motion / disoccluded regions."""
+    mv = np.asarray(mv_uv, dtype=np.float32)
+    oh, ow = mv.shape[:2]
+    err = np.squeeze(np.asarray(err_map, dtype=np.float32))
+    if err.ndim != 2 or err.shape != (oh, ow):
+        raise ValueError("err_map must squeeze to (oh, ow)")
+    mv_px = np.hypot(
+        mv[..., 0] * np.float32(ow),
+        mv[..., 1] * np.float32(oh),
+    )
+    if depth_curr is not None:
+        disocc, _ = compute_disocclusion_mask(depth_curr, depth_prev, mv, depth_thr)
+    else:
+        _, _, in_bounds = _motion_coords(oh, ow, mv)
+        disocc = ~in_bounds
+    static_mask = (~disocc) & (mv_px < np.float32(motion_thr_px))
+    motion_mask = (~disocc) & (mv_px >= np.float32(motion_thr_px))
+    disocc_mask = disocc
+
+    def _mean(mask: np.ndarray) -> float | None:
+        vals = err[mask]
+        vals = vals[np.isfinite(vals)]
+        if vals.size == 0:
+            return None
+        return float(np.mean(vals))
+
+    return {
+        "flip_static": _mean(static_mask),
+        "flip_motion": _mean(motion_mask),
+        "flip_disocc": _mean(disocc_mask),
+    }
 
 # name, render, output, frames
 TIMING_LEGS: list[tuple[str, str, str, int]] = [
@@ -412,7 +682,13 @@ def summarize_case(name: str, render: str, output: str, frames: int,
                    tier: str = "exact",
                    flip_means: list[float] | None = None,
                    flip_p99s: list[float] | None = None,
-                   flip_error: str | None = None) -> dict[str, Any]:
+                   flip_error: str | None = None,
+                   t_mae: list[float | None] | None = None,
+                   t_rmse: list[float | None] | None = None,
+                   flip_static: list[float | None] | None = None,
+                   flip_motion: list[float | None] | None = None,
+                   flip_disocc: list[float | None] | None = None,
+                   fvvdp_jod: float | None = None) -> dict[str, Any]:
     data = run.get("data")
     exit_code = run["exit_code"]
     error = run.get("error")
@@ -434,6 +710,12 @@ def summarize_case(name: str, render: str, output: str, frames: int,
             "tier": tier,
             "flip_mean": list(flip_means) if flip_means is not None else [],
             "flip_p99": list(flip_p99s) if flip_p99s is not None else [],
+            "flip_static": list(flip_static) if flip_static is not None else [],
+            "flip_motion": list(flip_motion) if flip_motion is not None else [],
+            "flip_disocc": list(flip_disocc) if flip_disocc is not None else [],
+            "t_mae": list(t_mae) if t_mae is not None else [],
+            "t_rmse": list(t_rmse) if t_rmse is not None else [],
+            "fvvdp_jod": float(fvvdp_jod) if fvvdp_jod is not None else None,
             "sanity_passed": False,
             "target_passed": False,
             "sanity_error": error or f"oracle exit code {exit_code}",
@@ -558,6 +840,12 @@ def summarize_case(name: str, render: str, output: str, frames: int,
         "tier": tier,
         "flip_mean": list(flip_means) if flip_means is not None else [],
         "flip_p99": list(flip_p99s) if flip_p99s is not None else [],
+        "flip_static": list(flip_static) if flip_static is not None else [],
+        "flip_motion": list(flip_motion) if flip_motion is not None else [],
+        "flip_disocc": list(flip_disocc) if flip_disocc is not None else [],
+        "t_mae": list(t_mae) if t_mae is not None else [],
+        "t_rmse": list(t_rmse) if t_rmse is not None else [],
+        "fvvdp_jod": float(fvvdp_jod) if fvvdp_jod is not None else None,
         "sanity_passed": sanity_ok,
         "target_passed": target_ok,
         "sanity_error": sanity_error,
@@ -638,6 +926,15 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     brmse = [v for c in cases for v in c.get("border_rmse", []) if isinstance(v, (int, float))]
     flip_means = [v for c in cases for v in c.get("flip_mean", []) if isinstance(v, (int, float))]
     flip_p99s = [v for c in cases for v in c.get("flip_p99", []) if isinstance(v, (int, float))]
+    t_maes = [v for c in cases for v in (c.get("t_mae") or []) if isinstance(v, (int, float))]
+    t_rmses = [v for c in cases for v in (c.get("t_rmse") or []) if isinstance(v, (int, float))]
+    flip_statics = [v for c in cases for v in (c.get("flip_static") or []) if isinstance(v, (int, float))]
+    flip_motions = [v for c in cases for v in (c.get("flip_motion") or []) if isinstance(v, (int, float))]
+    flip_disoccs = [v for c in cases for v in (c.get("flip_disocc") or []) if isinstance(v, (int, float))]
+    fvvdp_jods = [
+        float(c["fvvdp_jod"]) for c in cases
+        if isinstance(c.get("fvvdp_jod"), (int, float))
+    ]
     growth: float | None = None
     temporal = next((c for c in cases if c["name"] == "temporal_mv_1080"), None)
     if temporal is not None:
@@ -654,6 +951,12 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "max_border_rmse": max(brmse) if brmse else None,
         "max_flip_mean": max(flip_means) if flip_means else None,
         "max_flip_p99": max(flip_p99s) if flip_p99s else None,
+        "max_t_mae": max(t_maes) if t_maes else None,
+        "max_t_rmse": max(t_rmses) if t_rmses else None,
+        "max_flip_static": max(flip_statics) if flip_statics else None,
+        "max_flip_motion": max(flip_motions) if flip_motions else None,
+        "max_flip_disocc": max(flip_disoccs) if flip_disoccs else None,
+        "min_fvvdp_jod": min(fvvdp_jods) if fvvdp_jods else None,
         "temporal_growth_ratio": growth,
     }
 
@@ -673,9 +976,27 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
         print(f"reference: {ref_name}")
     print()
     have_flip = any(c.get("flip_mean") for c in cases)
+
+    def _has_numeric(vals: Any) -> bool:
+        return any(isinstance(v, (int, float)) for v in (vals or []))
+
+    have_flip_diag = any(
+        _has_numeric(c.get("flip_static"))
+        or _has_numeric(c.get("flip_motion"))
+        or _has_numeric(c.get("flip_disocc"))
+        for c in cases
+    )
+    have_t_diag = any(_has_numeric(c.get("t_mae")) for c in cases)
+    have_fvvdp = any(isinstance(c.get("fvvdp_jod"), (int, float)) for c in cases)
     header = f"{'case':<14} {'geometry':<27} {'frames':>6}  {'result':<6} {'fnv[0]':<17} {'badexp':>6} {'removed':>7}"
     if have_flip:
         header += f"  {'flip_mean':>9} {'flip_p99':>8}"
+    if have_flip_diag:
+        header += f"  {'flip_st':>8} {'flip_mo':>8} {'flip_di':>8}"
+    if have_t_diag:
+        header += f"  {'t_mae':>8}"
+    if have_fvvdp:
+        header += f"  {'fvvdp':>7}"
     if have_ref:
         if tier == "approximate":
             header += f"  {'min_psnr':>8} {'b99_rel':>8} {'b_rmse':>8} {'ratio':>6}"
@@ -696,6 +1017,22 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
             fm = f"{max(fmeans):.4f}" if fmeans else "-"
             fp = f"{max(fp99s):.4f}" if fp99s else "-"
             row += f"  {fm:>9} {fp:>8}"
+        if have_flip_diag:
+            fst = [v for v in (c.get("flip_static") or []) if isinstance(v, (int, float))]
+            fmo = [v for v in (c.get("flip_motion") or []) if isinstance(v, (int, float))]
+            fdi = [v for v in (c.get("flip_disocc") or []) if isinstance(v, (int, float))]
+            fs = f"{max(fst):.4f}" if fst else "-"
+            fms = f"{max(fmo):.4f}" if fmo else "-"
+            fds = f"{max(fdi):.4f}" if fdi else "-"
+            row += f"  {fs:>8} {fms:>8} {fds:>8}"
+        if have_t_diag:
+            tma = [v for v in (c.get("t_mae") or []) if isinstance(v, (int, float))]
+            ts = f"{max(tma):.4f}" if tma else "-"
+            row += f"  {ts:>8}"
+        if have_fvvdp:
+            fj = c.get("fvvdp_jod")
+            fvs = f"{fj:.2f}" if isinstance(fj, (int, float)) else "-"
+            row += f"  {fvs:>7}"
         if have_ref:
             mism = sum(int(v or 0) for v in c["mismatch_bytes"])
             if tier == "exact":
@@ -776,6 +1113,8 @@ def main(argv: list[str] | None = None) -> int:
                              "(default: $FSR411_CLIPS_DIR or downloads/vega_fast_v3_clips)")
     parser.add_argument("--flip-pkg", default=None,
                         help="directory containing flip_evaluator.py for the real suite")
+    parser.add_argument("--fvvdp", action="store_true",
+                        help="also compute FovVideoVDP JOD on real clips (requires optional pyfvvdp)")
     parser.add_argument("--baseline", default=None,
                         help="baseline verify JSON for the no-regression gate (per-case metric envelope)")
     parser.add_argument("--json-out", default=None, help="write a privacy-free JSON report")
@@ -805,6 +1144,7 @@ def main(argv: list[str] | None = None) -> int:
     selected_cases = suite_cases(args.suite, clips_dir, runner=bool(runner))
     has_real = any(name.startswith("real_") for name, *_ in selected_cases)
     flip_mod = load_flip_evaluator(args.flip_pkg) if has_real else None
+    fvvdp_mod = load_fvvdp_evaluator() if (has_real and args.fvvdp) else None
     clips_ok = clips_dir.is_dir()
 
     lock_path = (
@@ -841,6 +1181,15 @@ def main(argv: list[str] | None = None) -> int:
                 selected_cases = [c for c in selected_cases if c[0] in set(wanted)]
             for name, render, output, frames, extra in selected_cases:
                 is_real = name.startswith("real_")
+                flip_means: list[float] | None = None
+                flip_p99s: list[float] | None = None
+                flip_error: str | None = None
+                t_maes: list[float | None] = []
+                t_rmses: list[float | None] = []
+                flip_statics: list[float | None] = []
+                flip_motions: list[float | None] = []
+                flip_disoccs: list[float | None] = []
+                fvvdp_jod: float | None = None
                 if is_real and not clips_ok:
                     run = {"exit_code": -1, "data": None, "error": "clips dir not found"}
                     cases.append(summarize_case(name, render, output, frames, extra, run,
@@ -852,10 +1201,20 @@ def main(argv: list[str] | None = None) -> int:
                     cases.append(summarize_case(name, render, output, frames, extra, run,
                                                 tier=args.tier))
                     continue
-                flip_means: list[float] | None = None
-                flip_p99s: list[float] | None = None
-                flip_error: str | None = None
                 if is_real:
+                    rw, rh = (int(v) for v in render.split("x"))
+                    clip_dir: Path | None = None
+                    for ei, tok in enumerate(extra):
+                        if tok == "--clip-dir" and ei + 1 < len(extra):
+                            clip_dir = Path(extra[ei + 1])
+                            break
+                        if tok.startswith("--clip-dir="):
+                            clip_dir = Path(tok.split("=", 1)[1])
+                            break
+                    if clip_dir is None or not clip_dir.is_dir():
+                        idx_m = re.match(r"real_(\d+)$", name)
+                        if idx_m:
+                            clip_dir = clips_dir / f"clip{idx_m.group(1)}"
                     tmpdir = tempfile.mkdtemp(prefix="fsr4_flip_")
                     try:
                         dump_arg = _runner_path(tmpdir) if runner else tmpdir
@@ -870,6 +1229,11 @@ def main(argv: list[str] | None = None) -> int:
                             ow, oh = (int(v) for v in output.split("x"))
                             means: list[float] = []
                             p99s: list[float] = []
+                            prev_test_rgb: np.ndarray | None = None
+                            prev_ref_rgb: np.ndarray | None = None
+                            prev_depth_up: np.ndarray | None = None
+                            test_frames_list: list[np.ndarray] = []
+                            ref_frames_list: list[np.ndarray] = []
                             try:
                                 for fi in range(frames):
                                     primary_p = Path(tmpdir) / f"primary_f{fi:02d}.bin"
@@ -884,7 +1248,69 @@ def main(argv: list[str] | None = None) -> int:
                                     )
                                     means.append(float(mean_err))
                                     p99s.append(float(np.percentile(err_map, 99)))
+
+                                    # Pure-NumPy diagnostics (never affect pass/fail gates).
+                                    diag_ok = False
+                                    depth_up: np.ndarray | None = None
+                                    if clip_dir is not None:
+                                        try:
+                                            mv_uv, depth_curr = load_clip_mv_depth(
+                                                clip_dir, fi, rw, rh
+                                            )
+                                        except Exception:  # noqa: BLE001
+                                            mv_uv, depth_curr = None, None
+                                        if mv_uv is not None and depth_curr is not None:
+                                            try:
+                                                mv_up = upsample_bilinear_2d(mv_uv, oh, ow)
+                                                depth_up = upsample_bilinear_2d(depth_curr, oh, ow)
+                                                masked = compute_masked_flip(
+                                                    err_map, mv_up, depth_up, prev_depth_up
+                                                )
+                                            except Exception:  # noqa: BLE001
+                                                depth_up = None
+                                                masked = None
+                                            if masked is not None:
+                                                tma: float | None = None
+                                                trm: float | None = None
+                                                if (fi >= 1 and prev_test_rgb is not None
+                                                        and prev_ref_rgb is not None):
+                                                    try:
+                                                        tma, trm = compute_temporal_residual(
+                                                            test_rgb, prev_test_rgb,
+                                                            ref_rgb, prev_ref_rgb,
+                                                            mv_up, depth_up, prev_depth_up,
+                                                        )
+                                                    except Exception:  # noqa: BLE001
+                                                        tma, trm = None, None
+                                                flip_statics.append(masked["flip_static"])
+                                                flip_motions.append(masked["flip_motion"])
+                                                flip_disoccs.append(masked["flip_disocc"])
+                                                t_maes.append(tma)
+                                                t_rmses.append(trm)
+                                                diag_ok = True
+                                    if not diag_ok:
+                                        flip_statics.append(None)
+                                        flip_motions.append(None)
+                                        flip_disoccs.append(None)
+                                        t_maes.append(None)
+                                        t_rmses.append(None)
+                                    if fvvdp_mod is not None:
+                                        test_frames_list.append(test_rgb)
+                                        ref_frames_list.append(ref_rgb)
+                                    prev_test_rgb = test_rgb
+                                    prev_ref_rgb = ref_rgb
+                                    prev_depth_up = depth_up
                                 flip_means, flip_p99s = means, p99s
+                                if fvvdp_mod is not None and test_frames_list:
+                                    try:
+                                        fvvdp_jod = compute_fvvdp_jod(
+                                            fvvdp_mod, test_frames_list, ref_frames_list
+                                        )
+                                    except Exception as exc:  # noqa: BLE001
+                                        print(
+                                            f"[warn] FovVideoVDP evaluation failed: {exc}",
+                                            file=sys.stderr,
+                                        )
                             except Exception as exc:
                                 flip_error = f"HDR-FLIP evaluation failed: {exc}"
                     finally:
@@ -897,6 +1323,9 @@ def main(argv: list[str] | None = None) -> int:
                 case = summarize_case(
                     name, render, output, frames, extra, run, tier=args.tier,
                     flip_means=flip_means, flip_p99s=flip_p99s, flip_error=flip_error,
+                    t_mae=t_maes, t_rmse=t_rmses,
+                    flip_static=flip_statics, flip_motion=flip_motions,
+                    flip_disocc=flip_disoccs, fvvdp_jod=fvvdp_jod,
                 )
                 cases.append(case)
                 data = run.get("data")

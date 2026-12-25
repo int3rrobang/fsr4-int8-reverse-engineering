@@ -3,9 +3,15 @@
 """Unit tests for provider/scripts/verify_dll.py accuracy tier gates & summaries."""
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "provider" / "scripts"))
@@ -232,6 +238,246 @@ class TestVerifyDllGates(unittest.TestCase):
         self.assertEqual(summary["max_signed_bias"], 0.004)
         self.assertEqual(summary["min_q_corr"], 0.9996)
         self.assertAlmostEqual(summary["temporal_growth_ratio"], 1.5, places=6)
+
+
+class TestVerifyDllDiagnostics(unittest.TestCase):
+    def test_warp_bilinear_shift_bounds_and_channels(self):
+        img = np.arange(64, dtype=np.float32).reshape(8, 8)
+        zero_mv = np.zeros((8, 8, 2), dtype=np.float32)
+        warped, in_bounds = vd.warp_bilinear(img, zero_mv)
+        self.assertTrue(bool(in_bounds.all()))
+        np.testing.assert_allclose(warped, img, atol=1e-6)
+
+        mv = np.zeros((8, 8, 2), dtype=np.float32)
+        mv[..., 0] = 1.0 / 8.0
+        mv[..., 1] = 1.0 / 8.0
+        warped, in_bounds = vd.warp_bilinear(img, mv)
+        self.assertFalse(bool(in_bounds[-1, :].any()))
+        self.assertFalse(bool(in_bounds[:, -1].any()))
+        self.assertTrue(bool(in_bounds[:-1, :-1].all()))
+        np.testing.assert_allclose(warped[:-1, :-1], img[1:, 1:], atol=1e-6)
+
+        rgb = np.stack([img, img * 2.0, img * 0.5], axis=-1)
+        warped_rgb, in_bounds = vd.warp_bilinear(rgb, zero_mv)
+        self.assertTrue(bool(in_bounds.all()))
+        np.testing.assert_allclose(warped_rgb, rgb, atol=1e-6)
+
+    def test_temporal_residual_identical_shift_is_zero(self):
+        oh, ow = 8, 8
+        base = np.arange(oh * ow, dtype=np.float32).reshape(oh, ow) / 64.0
+        ref_prev = base
+        cand_prev = base * 1.5 + 0.25
+        ref_curr = np.zeros_like(base)
+        ref_curr[:-1, :-1] = ref_prev[1:, 1:]
+        cand_curr = np.zeros_like(base)
+        cand_curr[:-1, :-1] = cand_prev[1:, 1:]
+        mv = np.zeros((oh, ow, 2), dtype=np.float32)
+        mv[..., 0] = 1.0 / ow
+        mv[..., 1] = 1.0 / oh
+
+        t_mae, t_rmse = vd.compute_temporal_residual(
+            cand_curr, cand_prev, ref_curr, ref_prev, mv
+        )
+        self.assertIsNotNone(t_mae)
+        self.assertIsNotNone(t_rmse)
+        self.assertAlmostEqual(t_mae, 0.0, places=6)
+        self.assertAlmostEqual(t_rmse, 0.0, places=6)
+
+    def test_temporal_residual_flicker_magnitude(self):
+        oh, ow = 8, 8
+        ref_prev = np.full((oh, ow), 0.5, dtype=np.float32)
+        ref_curr = ref_prev.copy()
+        cand_prev = ref_prev.copy()
+        cand_curr = ref_prev.copy()
+        cand_curr[:, :4] += 0.1
+        cand_curr[:, 4:] -= 0.3
+        mv = np.zeros((oh, ow, 2), dtype=np.float32)
+
+        t_mae, t_rmse = vd.compute_temporal_residual(
+            cand_curr, cand_prev, ref_curr, ref_prev, mv
+        )
+        self.assertAlmostEqual(t_mae, 0.2, places=6)
+        self.assertAlmostEqual(t_rmse, float(np.sqrt(0.05)), places=6)
+
+    def test_temporal_residual_masks_oob_and_disoccluded_pixels(self):
+        oh, ow = 4, 4
+        ref_prev = np.zeros((oh, ow), dtype=np.float32)
+        ref_curr = np.zeros((oh, ow), dtype=np.float32)
+        cand_prev = np.zeros((oh, ow), dtype=np.float32)
+        cand_curr = np.zeros((oh, ow), dtype=np.float32)
+        # Huge flicker only in pixels that must be masked out.
+        cand_curr[0, 0] = 100.0  # out-of-bounds
+        cand_curr[1, 1] = 100.0  # depth-disoccluded
+        mv = np.zeros((oh, ow, 2), dtype=np.float32)
+        mv[0, 0, 0] = 5.0
+        depth_curr = np.ones((oh, ow), dtype=np.float32)
+        depth_prev = np.ones((oh, ow), dtype=np.float32)
+        depth_prev[1, 1] = 0.0
+
+        t_mae, t_rmse = vd.compute_temporal_residual(
+            cand_curr, cand_prev, ref_curr, ref_prev, mv,
+            depth_curr=depth_curr, depth_prev=depth_prev,
+        )
+        self.assertAlmostEqual(t_mae, 0.0, places=6)
+        self.assertAlmostEqual(t_rmse, 0.0, places=6)
+
+        mv_all = np.full((oh, ow, 2), 5.0, dtype=np.float32)
+        self.assertEqual(
+            vd.compute_temporal_residual(
+                cand_curr, cand_prev, ref_curr, ref_prev, mv_all
+            ),
+            (None, None),
+        )
+
+    def test_masked_flip_partitions_static_motion_disocc(self):
+        oh, ow = 4, 4
+        err_map = np.zeros((oh, ow), dtype=np.float32)
+        err_map[0:2, 0:2] = 0.1  # static
+        err_map[0:2, 2:4] = 0.2  # motion
+        err_map[2:4, 0:2] = 0.4  # depth-disoccluded
+        err_map[2:4, 2:4] = 0.8  # out-of-bounds
+        mv = np.zeros((oh, ow, 2), dtype=np.float32)
+        mv[0:2, 2:4, 0] = -1.0 / ow  # mv_px == 1.0 >= 0.5, still in bounds
+        mv[2:4, 2:4, 0] = 10.0 / ow  # out-of-bounds
+        depth_curr = np.ones((oh, ow), dtype=np.float32)
+        depth_prev = np.ones((oh, ow), dtype=np.float32)
+        depth_prev[2:4, 0:2] = 0.0
+
+        res = vd.compute_masked_flip(err_map[None, ...], mv, depth_curr, depth_prev)
+        self.assertAlmostEqual(res["flip_static"], 0.1, places=6)
+        self.assertAlmostEqual(res["flip_motion"], 0.2, places=6)
+        self.assertAlmostEqual(res["flip_disocc"], 0.6, places=6)
+
+        mv_zero = np.zeros((oh, ow, 2), dtype=np.float32)
+        res_static = vd.compute_masked_flip(err_map, mv_zero)
+        self.assertAlmostEqual(
+            res_static["flip_static"], float(np.mean(err_map)), places=6
+        )
+        self.assertIsNone(res_static["flip_motion"])
+        self.assertIsNone(res_static["flip_disocc"])
+
+        mv_oob = np.full((oh, ow, 2), 5.0, dtype=np.float32)
+        res_oob = vd.compute_masked_flip(err_map, mv_oob)
+        self.assertIsNone(res_oob["flip_static"])
+        self.assertIsNone(res_oob["flip_motion"])
+        self.assertAlmostEqual(
+            res_oob["flip_disocc"], float(np.mean(err_map)), places=6
+        )
+
+    def test_load_clip_mv_depth_and_upsample(self):
+        rw, rh = 3, 2
+        mv = np.arange(rw * rh * 2, dtype=np.float16).reshape(rh, rw, 2)
+        depth = np.linspace(0.0, 1.0, rw * rh, dtype=np.float32).reshape(rh, rw)
+        with tempfile.TemporaryDirectory() as td:
+            clip = Path(td)
+            (clip / "f03_mv.bin").write_bytes(mv.astype("<f2").tobytes())
+            (clip / "f03_depth.bin").write_bytes(depth.astype("<f4").tobytes())
+            got_mv, got_depth = vd.load_clip_mv_depth(clip, 3, rw, rh)
+            self.assertEqual(got_mv.shape, (rh, rw, 2))
+            self.assertEqual(got_depth.shape, (rh, rw))
+            np.testing.assert_allclose(got_mv, mv.astype(np.float32))
+            np.testing.assert_allclose(got_depth, depth)
+            self.assertEqual(vd.load_clip_mv_depth(clip, 4, rw, rh), (None, None))
+
+        img = np.arange(12, dtype=np.float32).reshape(3, 4)
+        same = vd.upsample_bilinear_2d(img, 3, 4)
+        np.testing.assert_allclose(same, img, atol=1e-6)
+        rgb = np.stack([img, img + 100.0], axis=-1)
+        up = vd.upsample_bilinear_2d(rgb, 6, 8)
+        self.assertEqual(up.shape, (6, 8, 2))
+        self.assertEqual(up.dtype, np.float32)
+
+    def test_fvvdp_is_lazy_and_optional(self):
+        self.assertNotIn("pyfvvdp", sys.modules)
+        stderr = io.StringIO()
+        with mock.patch.dict(sys.modules, {"pyfvvdp": None}):
+            with contextlib.redirect_stderr(stderr):
+                mod = vd.load_fvvdp_evaluator()
+        self.assertIsNone(mod)
+        lines = stderr.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("--fvvdp requested but pyfvvdp is not installed", lines[0])
+        self.assertIn("skipping FovVideoVDP", lines[0])
+
+    def test_fvvdp_jod_with_mock_evaluator_and_summary(self):
+        created = []
+
+        class _FakeTensor:
+            def __init__(self, value):
+                self.value = value
+
+            def item(self):
+                return self.value
+
+        class _FakeFvvdp:
+            def __init__(self, display_name=None, heatmap=None):
+                self.display_name = display_name
+                self.heatmap = heatmap
+                self.predict_args = None
+                created.append(self)
+
+            def predict(self, test_vid, ref_vid, dim_order="FHWC",
+                        frames_per_second=60.0):
+                self.predict_args = (test_vid, ref_vid, dim_order, frames_per_second)
+                return _FakeTensor(9.25), {"stats": True}
+
+        class _FakeModule:
+            @staticmethod
+            def fvvdp(display_name=None, heatmap=None):
+                return _FakeFvvdp(display_name=display_name, heatmap=heatmap)
+
+        test_frames = [
+            np.full((4, 4, 3), -0.2, dtype=np.float32),
+            np.full((4, 4, 3), 0.8, dtype=np.float32),
+        ]
+        ref_frames = [
+            np.full((4, 4, 3), 0.1, dtype=np.float32),
+            np.full((4, 4, 3), 0.6, dtype=np.float32),
+        ]
+        jod = vd.compute_fvvdp_jod(_FakeModule, test_frames, ref_frames, fps=30.0)
+        self.assertAlmostEqual(jod, 9.25, places=6)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0].display_name, "standard_hdr_linear")
+        self.assertIsNone(created[0].heatmap)
+        test_vid, ref_vid, dim_order, fps = created[0].predict_args
+        self.assertEqual(test_vid.shape, (2, 4, 4, 3))
+        self.assertEqual(ref_vid.shape, (2, 4, 4, 3))
+        self.assertEqual(dim_order, "FHWC")
+        self.assertEqual(fps, 30.0)
+        self.assertGreaterEqual(float(test_vid.min()), 0.0)
+        self.assertGreaterEqual(float(ref_vid.min()), 0.0)
+
+        run = _make_run(
+            [_make_frame() for _ in range(2)],
+            [_make_ref_frame() for _ in range(2)],
+        )
+        case = vd.summarize_case(
+            "real_0", "1280x720", "1920x1080", 2,
+            ["--clip-dir", "clip0"], run, tier="exact",
+            t_mae=[None, 0.01], t_rmse=[None, 0.02],
+            flip_static=[0.10, 0.11], flip_motion=[0.20, 0.22],
+            flip_disocc=[0.30, 0.33], fvvdp_jod=jod,
+        )
+        self.assertTrue(case["passed"])
+        self.assertEqual(case["t_mae"], [None, 0.01])
+        self.assertEqual(case["t_rmse"], [None, 0.02])
+        self.assertEqual(case["flip_static"], [0.10, 0.11])
+        self.assertEqual(case["flip_motion"], [0.20, 0.22])
+        self.assertEqual(case["flip_disocc"], [0.30, 0.33])
+        self.assertAlmostEqual(case["fvvdp_jod"], 9.25, places=6)
+
+        summary = vd.summarize_metrics([case])
+        self.assertAlmostEqual(summary["max_t_mae"], 0.01, places=6)
+        self.assertAlmostEqual(summary["max_t_rmse"], 0.02, places=6)
+        self.assertAlmostEqual(summary["max_flip_static"], 0.11, places=6)
+        self.assertAlmostEqual(summary["max_flip_motion"], 0.22, places=6)
+        self.assertAlmostEqual(summary["max_flip_disocc"], 0.33, places=6)
+        self.assertAlmostEqual(summary["min_fvvdp_jod"], 9.25, places=6)
+
+        empty = vd.summarize_metrics([{"name": "std_1080_q"}])
+        for key in ("max_t_mae", "max_t_rmse", "max_flip_static",
+                    "max_flip_motion", "max_flip_disocc", "min_fvvdp_jod"):
+            self.assertIsNone(empty[key])
 
 
 if __name__ == "__main__":
