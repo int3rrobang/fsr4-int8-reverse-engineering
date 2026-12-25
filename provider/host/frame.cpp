@@ -12,7 +12,7 @@
 #if FSR411_LITE_1080
 #include "reuse_blobs.h"
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
 #include "checker_blobs.h"
 #endif
 
@@ -289,7 +289,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         rc.Tick();
         const RuntimeValues cfg = rc.Values();
         reuseMode_ = (cfg.reuseMode == 1);
-#if FSR411_VEGA_FAST
+#if FSR411_CHECKER
         checkerMode_ = (cfg.reuseMode == 3);
         checkerAdapt_ = checkerMode_ && cfg.checkerAdapt;
         checkerAdaptLog_ = checkerAdapt_ && cfg.checkerAdaptLog;
@@ -318,17 +318,17 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
             FSR411_THROW(err, "create reuse PSO");
     }
 #endif  // FSR411_LITE_1080
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
     // V5 checkerboard mode 3 shells are created lazily by EnsureCheckerShells:
     // here when mode 3 is active at create time, or from RecordFrameDispatch
     // when a live UI/hot-reload change requests mode 3 later. The default and
     // mode-1 init stay untouched.
     if (checkerMode_ && !EnsureCheckerShells(maxUpW, maxUpH, err)) return false;
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_CHECKER
     return true;
 }
 
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
 bool Provider::EnsureCheckerShells(uint32_t maxUpW, uint32_t maxUpH, std::string* err) {
     if (checkerShellsBuilt_) return true;
     // Recurrent ping-pong spare + tiled-chain / POST_B / warp PSOs (two
@@ -349,6 +349,7 @@ bool Provider::EnsureCheckerShells(uint32_t maxUpW, uint32_t maxUpH, std::string
             FSR411_THROW(err, std::string("create checker PSO: ") + what);
         return true;
     };
+#if FSR411_VEGA_FAST
     const struct fsr411_checker_blob* passBlobs[5] = {
         fsr411_checker_pass1, fsr411_checker_pass2, fsr411_checker_pass3a,
         fsr411_checker_pass3b, fsr411_checker_posta,
@@ -356,13 +357,31 @@ bool Provider::EnsureCheckerShells(uint32_t maxUpW, uint32_t maxUpH, std::string
     ID3D12RootSignature* passRoots[5] = {
         rootNoCbv_, rootCompute_, rootCompute_, rootCompute_, rootPost_,
     };
-    for (int i = 0; i < 5; ++i)
+    const int passCount = 5;
+#else
+    // generic / fp32-exact: one tile-mapped pass1/pass2/pass3 blob pair each;
+    // pass1 needs no CBV, pass2/pass3 read CsTensorSizes (b0), POST uses the
+    // single output blob in checkerPostPSO_ below.
+    const struct fsr411_checker_blob* passBlobs[3] = {
+        fsr411_checker_pass1, fsr411_checker_pass2, fsr411_checker_pass3,
+    };
+    ID3D12RootSignature* passRoots[3] = {
+        rootNoCbv_, rootCompute_, rootCompute_,
+    };
+    const int passCount = 3;
+#endif
+    for (int i = 0; i < passCount; ++i)
         for (int p = 0; p < 2; ++p)
             if (!makePso(passRoots[i], passBlobs[i][p], &checkerPSO_[i][p], "pass")) return false;
     for (int cs = 0; cs < 4; ++cs) {
         for (int p = 0; p < 2; ++p) {
+#if FSR411_VEGA_FAST
             if (!makePso(rootPost_, fsr411_checker_postb_blobs[cs][p],
                          &checkerPostPSO_[cs][p], "postb")) return false;
+#else
+            if (!makePso(rootPost_, fsr411_checker_post_blobs[cs][p],
+                         &checkerPostPSO_[cs][p], "post")) return false;
+#endif
             for (int s = 0; s < 4; ++s) {
                 if (!makePso(rootPost_, fsr411_checker_warp_blobs[cs][p][s],
                              &checkerWarpPSO_[cs][p][s], "warp")) return false;
@@ -409,7 +428,7 @@ bool Provider::EnsureCheckerShells(uint32_t maxUpW, uint32_t maxUpH, std::string
     checkerShellsBuilt_ = true;
     return true;
 }
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_CHECKER
 
 bool Provider::CreateCasPso(const unsigned char* dxbc, uint32_t size, std::string* err) {
     if (!dxbc || size <= 4) FSR411_THROW(err, "empty CAS blob");
@@ -758,7 +777,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             // u1 = history updated in place (mode 3: the ping-pong spare),
             // u2 = display output (or the CAS temp when sharpening),
             // u6 = recurrent (mode 3: the ping-pong spare).
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
             if (i == 1) WriteTexUAV(device_, hi,
                                     checkerActive_ ? hist2Tex_ : b.histTex,
                                     DXGI_FORMAT_R16G16B16A16_FLOAT);
@@ -769,7 +788,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             else if (i == 2) WriteTexUAV(device_, hi, postOut,
                                          postOut == b.outTex ? DXGI_FORMAT_R11G11B10_FLOAT
                                                              : DXGI_FORMAT_R16G16B16A16_FLOAT);
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
             else if (i == 6) WriteTexUAV(device_, hi,
                                          checkerActive_ ? rec2Tex_ : b.recTex,
                                          DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -1078,13 +1097,14 @@ bool Provider::RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b
 }
 #endif  // FSR411_LITE_1080
 
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
 bool Provider::CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
                                    uint32_t dx[3]) const {
     const uint32_t aw = (outW + 7u) & ~7u, ah = (outH + 7u) & ~7u;
     const uint32_t halfW = aw / 4u, halfH = ah / 4u;
     const uint32_t cols = (halfW + 15u) / 16u, rows = (halfH + 15u) / 16u;
     if (cols == 0u || rows == 0u || (cols & 1u) != 0u) return false;
+#if FSR411_VEGA_FAST
     uint32_t gpt = 0;
     switch (passNum) {
         case 2: case 4: case 6: case 7: gpt = 2u; break;
@@ -1095,6 +1115,18 @@ bool Provider::CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
     dx[1] = rows;
     dx[2] = 1u;
     return true;
+#else
+    // generic / fp32-exact: pass 2 = pass1 (32x32 working-plane tile, 8
+    // groups of 4 rows per tile row), pass 4/6 = pass2/pass3 (16x16 cell
+    // tile, 4 groups of 4 rows per tile row), pass 26 = POST (16x16 cell
+    // group, 2x2 groups per tile).
+    switch (passNum) {
+        case 2: dx[0] = cols / 2u; dx[1] = rows * 8u; dx[2] = 1u; return true;
+        case 4: case 6: dx[0] = cols / 2u; dx[1] = rows * 4u; dx[2] = 1u; return true;
+        case 26: dx[0] = (cols / 2u) * 2u; dx[1] = rows * 2u; dx[2] = 1u; return true;
+        default: return false;
+    }
+#endif
 }
 
 bool Provider::RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
@@ -1199,7 +1231,7 @@ bool Provider::RecordCheckerGuard(ID3D12GraphicsCommandList* cl, const FrameBind
                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     return true;
 }
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_CHECKER
 
 bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                                    int ring, std::vector<PassReport>* reports, std::string* err,
@@ -1216,7 +1248,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     const RuntimeValues cfg = runtimeCfg.Values();
 #if FSR411_LITE_1080
     reuseMode_ = (cfg.reuseMode == 1);
-#if FSR411_VEGA_FAST
+#if FSR411_CHECKER
     checkerMode_ = (cfg.reuseMode == 3);
     checkerAdapt_ = checkerMode_ && cfg.checkerAdapt;
     checkerAdaptLog_ = checkerAdapt_ && cfg.checkerAdaptLog;
@@ -1265,7 +1297,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     }
     ++reuseCount_;
 #endif  // FSR411_LITE_1080
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
     // V5 checkerboard mode 3 (reuse_mode=3 / FSR411_REUSE_MODE=3, opt-in): active 50%
     // 16x16-cell (half-res) tiles per frame; reset frames and non-standard
     // tables / odd tile-column widths run the untouched full chain.
@@ -1305,7 +1337,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         if (guardFull) ++checkerFullCount_;
     }
     ++checkerFrame_;
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_CHECKER
     if (isDrs_) {
         // DRS dispatch guard (selection-only tables): every UNVALIDATED entry
         // refuses except auto-exposure, which is never table-dispatched (the
@@ -1373,9 +1405,10 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     UAVBarrier(cl, b.reprojTex);
     Transition(cl, b.reprojTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
     if (checkerActive_) {
-        // Mode 3: POST_B wrote the active tiles to hist2Tex_/rec2Tex_/out;
+        // Mode 3: POST (POST_B on vega_fast) wrote the active tiles to
+        // hist2Tex_/rec2Tex_/out;
         // b.histTex / b.recTex stay SRV for the warp's reads.
         if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
         if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
@@ -1393,7 +1426,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         UAVBarrier(cl, histTex_);
         UAVBarrier(cl, recTex_);
     } else
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_CHECKER
     {
         Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -1411,14 +1444,14 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     if (runCas) {
         if (!RecordCasSharpen(cl, b, sharpness, sharpenPreExposure, err)) return false;
     }
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
     // V6 P6 adaptive guard: tiny MV reduce at the end of the frame (reads the
     // caller velocity SRV only; result read back next frame).
     if (checkerAdapt_ && guardPSO_ && guardOut_) {
         if (!RecordCheckerGuard(cl, b, ring, err)) return false;
         guardHave_ = true;
     }
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_CHECKER
     if (dbgStages_ && !ResolveTimestamps(cl, err)) return false;
     // P4.1: restore the dispatch-start invariant - reproj leaves POST as a t9
     // SRV, but the next frame's PRE writes it as u3 UAV. Without this the next

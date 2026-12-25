@@ -24,6 +24,9 @@
 #ifndef FSR411_VEGA_FAST
 #define FSR411_VEGA_FAST 0
 #endif
+#ifndef FSR411_CHECKER
+#define FSR411_CHECKER 0
+#endif
 
 namespace fsr411 {
 

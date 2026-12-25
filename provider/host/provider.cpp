@@ -994,15 +994,19 @@ bool Provider::RecordOneMiddlePass(ID3D12GraphicsCommandList* cl, int passNum,
             FSR411_THROW(err, "no PSO for " + rep.pix_pass);
         }
         BindRoot(cl, (RootSig)e.root);
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
-        // V5 checkerboard mode 3: passes 2/4/6/7 (pass1, pass2, pass3a,
-        // pass3b) run on the active 50% tiles only.
+#if FSR411_LITE_1080 && FSR411_CHECKER
+        // V5 checkerboard mode 3: tiled passes run on the active 50% tiles
+        // only. vega_fast: 2/4/6/7 = pass1/pass2/pass3a/pass3b; generic /
+        // fp32-exact: 2/4/6 = pass1/pass2/pass3 (pass 7 is the full-screen
+        // pass3_post epilogue).
         int checkerIdx = -1;
         if (checkerActive_) {
             if (passNum == 2) checkerIdx = 0;
             else if (passNum == 4) checkerIdx = 1;
             else if (passNum == 6) checkerIdx = 2;
+#if FSR411_VEGA_FAST
             else if (passNum == 7) checkerIdx = 3;
+#endif
         }
         cl->SetPipelineState(checkerIdx >= 0 ? checkerPSO_[checkerIdx][checkerParity_ & 1u]
                                              : psos_[i]);

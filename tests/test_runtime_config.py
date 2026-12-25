@@ -189,7 +189,8 @@ int main(int argc, char** argv) {
     CHECK(v.reuseMode == 0);
     CHECK(!v.checkerAdapt);
 
-    // Unsupported-mode fallback: no checker blobs (non-vega-fast Lite) or Full.
+    // Unsupported-mode fallback: no checker blobs (Lite target without checker
+    // support, e.g. vega-fix/vega-fp16) or Full 4.1.1.
     const RuntimeValues adaptIni = ParseIniText("preset=adaptive_checkerboard\n");
     v = ResolveRuntimeValues(adaptIni, UiOverrides{}, EnvOverrides{}, true, false);
     CHECK(v.reuseMode == 0);
@@ -298,6 +299,7 @@ class TestRuntimeConfig(unittest.TestCase):
             cmd = [
                 cc, "-std=c++17", "-O0",
                 "-DFSR411_LITE_1080=1", "-DFSR411_VEGA_FAST=1",
+                "-DFSR411_CHECKER=1",
                 f"-I{HOST_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(exe),
             ]
             cwd = None
@@ -305,6 +307,7 @@ class TestRuntimeConfig(unittest.TestCase):
             cmd = [
                 cc, "/nologo", "/std:c++17", "/EHsc",
                 "/DFSR411_LITE_1080=1", "/DFSR411_VEGA_FAST=1",
+                "/DFSR411_CHECKER=1",
                 "/I", str(HOST_DIR), str(harness), str(RUNTIME_CPP),
                 f"/Fe:{exe.name}",
             ]

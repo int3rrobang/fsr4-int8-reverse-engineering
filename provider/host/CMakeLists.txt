@@ -36,6 +36,7 @@ if(FSR411_BUILD_PROVIDER)
   option(FSR411_LITE_1080 "Build FSR 4.1.2 Lite lanes" OFF)
   option(FSR411_VEGA_OPT "Build Vega/GCN5 FP32-matmul optimized Lite target (294912 B t18)" OFF)
   option(FSR411_VEGA_FAST "Build Vega/GCN5 packed-FP16 approximate Lite target (12-pass, 131072 B t18)" OFF)
+  option(FSR411_CHECKER "Build opt-in checkerboard (mode 3) blobs for this target" OFF)
 
   # FFX-compatible provider DLL. Lite builds also export OptiPluginInit @6
   # (ffx411.def); Full 4.1.1 keeps the historical 5 exports @1..@5 only
@@ -56,12 +57,13 @@ if(FSR411_BUILD_PROVIDER)
   )
   if(FSR411_LITE_1080)
       # V4 temporal-reuse blobs (FSR411_REUSE_MODE=1) are emitted for every
-      # Lite target; the vega_fast checkerboard blobs (mode 3) are emitted
-      # only for t18_layout == "vega_fast" (see build_412_lite_dll.py).
+      # Lite target; opt-in checkerboard (mode 3) blobs are emitted for
+      # targets with checker support (generic, fp32-exact, vega-fast) and
+      # selected by build_412_lite_dll.py via -DFSR411_CHECKER=ON.
       list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/reuse_blobs.cpp")
       # OptiScaler plugin tab (exports OptiPluginInit @6, see ffx411.def).
       list(APPEND FSR411_PROVIDER_SOURCES optiscaler_plugin.cpp)
-      if(FSR411_VEGA_FAST)
+      if(FSR411_CHECKER)
           list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/checker_blobs.cpp")
       endif()
       set(FSR411_DEF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ffx411.def")
@@ -86,6 +88,9 @@ if(FSR411_BUILD_PROVIDER)
       endif()
       if(FSR411_VEGA_FAST)
           target_compile_definitions(fsr411_ffx PRIVATE FSR411_VEGA_FAST=1)
+      endif()
+      if(FSR411_CHECKER)
+          target_compile_definitions(fsr411_ffx PRIVATE FSR411_CHECKER=1)
       endif()
   else()
       target_compile_definitions(fsr411_ffx PRIVATE FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)

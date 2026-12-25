@@ -36,6 +36,9 @@
 #ifndef FSR411_VEGA_FAST
 #define FSR411_VEGA_FAST 0
 #endif
+#ifndef FSR411_CHECKER
+#define FSR411_CHECKER 0
+#endif
 
 struct ID3D12Device;
 struct ID3D12RootSignature;
@@ -352,19 +355,22 @@ public:
     bool RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                      int ring, bool toCasTemp, std::string* err);
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
     // V5 checkerboard mode 3 (FSR411_REUSE_MODE=3, opt-in, default off): every
     // frame refreshes the active 50% 16x16-cell (half-res) checkerboard tiles
     // through the tiled chain and fills the inactive tiles with an MV-warped
     // previous history/recurrent (RGB + recurrent warp, same math as mode 1).
-    // Only the vega_fast target ships the packed-FP16 checkerboard blobs; a
-    // generic / vega-opt / vega-fix build cannot dispatch them against its own
-    // int8/fp32 t18 weight buffer.
+    // Blobs are compiled against each target's own t18 layout: vega_fast uses
+    // its packed-FP16 checker shaders, generic uses tile-mapped generic passes
+    // (std int8 t18), and fp32-exact uses tile-mapped vega_gfx9 passes
+    // (vega_fp32 t18). Targets without FSR411_CHECKER never compile this code.
     bool RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                            int ring, bool toCasTemp, std::string* err);
-    // Active-tile dispatch geometry for the tiled passes (pass 2/4/6/7 = pass1,
-    // pass2, pass3a, pass3b; 25 = POST_A; 26 = POST_B). False if the output
-    // width does not give an even tile-column count (mode 3 falls back).
+    // Active-tile dispatch geometry for the tiled passes. vega_fast:
+    // pass 2/4/6/7 = pass1/pass2/pass3a/pass3b, 25 = POST_A, 26 = POST_B.
+    // generic / fp32-exact: pass 2 = pass1, 4 = pass2, 6 = pass3, 26 = POST.
+    // False if the output width does not give an even tile-column count (mode 3
+    // falls back).
     bool CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
                              uint32_t dx[3]) const;
     // V6 P6 adaptive checker guard (mode 3 + env FSR411_CHECKER_ADAPT=1): tiny
@@ -560,11 +566,13 @@ private:
     bool reuseMode_ = false;
     bool lastReset_ = false;
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_CHECKER
     // V5 checkerboard mode 3 (env FSR411_REUSE_MODE=3): PSOs for the tiled
-    // neural passes (index 0..4 = pass1, pass2, pass3a, pass3b, POST_A) and
-    // POST_B / warp per coloursource, each x2 parity; rec2Tex_ is the
-    // RGBA8 recurrent ping-pong spare (mode 1 never touches it).
+    // neural passes (vega_fast index 0..4 = pass1, pass2, pass3a, pass3b,
+    // POST_A; generic / fp32-exact index 0..2 = pass1, pass2, pass3) and the
+    // output pass (vega_fast POST_B; generic / fp32-exact POST) / warp per
+    // coloursource, each x2 parity; rec2Tex_ is the RGBA8 recurrent ping-pong
+    // spare (mode 1 never touches it).
     bool checkerMode_ = false;
     bool checkerActive_ = false;
     uint32_t checkerParity_ = 0;
@@ -590,6 +598,7 @@ private:
     ID3D12DescriptorHeap* guardHeap_ = nullptr;  // own 31-desc heap (the warp
                                                  // shares reuseHeap_ in-frame)
     ID3D12PipelineState* checkerPSO_[5][2] = {};
+    // vega_fast: POST_B; generic / fp32-exact: POST (single output pass).
     ID3D12PipelineState* checkerPostPSO_[4][2] = {};
     // [colorspace][parity][seam variant 0..3]; selected by checkerFeather_ & 3.
     ID3D12PipelineState* checkerWarpPSO_[4][2][4] = {};

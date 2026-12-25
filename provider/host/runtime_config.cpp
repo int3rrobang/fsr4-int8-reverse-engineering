@@ -376,9 +376,10 @@ RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& 
         v.checkerAdapt = false;
         v.checkerAdaptLog = false;
     } else if (v.reuseMode == 3 && !checkerCompiled) {
-        // Only FSR411_LITE_1080 && FSR411_VEGA_FAST compiles checkerboard
-        // blobs. Requesting mode 3/adaptive on any other target must not
-        // dispatch missing blobs: fall back to the untouched full chain.
+        // Only targets built with checker blobs (generic, fp32-exact,
+        // vega-fast; FSR411_LITE_1080 && FSR411_CHECKER) can dispatch mode 3.
+        // Requesting mode 3/adaptive on any other target must not dispatch
+        // missing blobs: fall back to the untouched full chain.
         v.reuseMode = 0;
         v.checkerAdapt = false;
         v.checkerAdaptLog = false;
@@ -387,7 +388,7 @@ RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& 
 }
 
 bool LiteCompiled() { return FSR411_LITE_1080 != 0; }
-bool CheckerCompiled() { return FSR411_LITE_1080 != 0 && FSR411_VEGA_FAST != 0; }
+bool CheckerCompiled() { return FSR411_LITE_1080 != 0 && FSR411_CHECKER != 0; }
 
 struct RuntimeConfig::Impl {
     mutable SpinLock lock;

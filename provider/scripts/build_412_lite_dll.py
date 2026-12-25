@@ -649,10 +649,17 @@ def main():
         return 2
     target = args.target or ("vega-fix" if args.vega_fix else ("vega-fp16" if args.vega_fp16 else "generic"))
     plugin_spec = plugin_targets.get(target)
+    canonical_target = plugin_spec["name"] if plugin_spec else target
     t18_layout = plugin_spec.get("t18_layout", "std") if plugin_spec else "std"
     vega_opt = (t18_layout == "vega_fp32")
     vega_fast = (t18_layout == "vega_fast")
     vega_mode = "dyn" if target == "vega-fix" else ("fp16" if target == "vega-fp16" else None)
+    # Opt-in checkerboard (mode 3) blobs are emitted for the tiled targets that
+    # ship matching tile-mapped kernels: generic (std int8 t18), fp32-exact
+    # (vega_fp32 t18, vega_gfx9 overrides), and vega-fast (packed-FP16 t18).
+    # vega-fix / vega-fp16 / Full 4.1.1 stay without checker blobs and clamp
+    # mode 3 to the full chain at runtime.
+    checker_enabled = vega_fast or canonical_target in ("generic", "fp32-exact")
 
     dxc = dxc_cache.find_dxc(args.dxc)
     if not dxc:
@@ -916,54 +923,101 @@ def main():
             args=tuple(cargs), out=out, verify_vega=False, label=f"reuse_cs{cs}",
         ))
 
-    # V5 checkerboard (FSR411_REUSE_MODE=3, opt-in): tile-mapped pass1..POST_B
-    # (k1 standard path) + the inactive-tile warp, two PSO parities each. Only
-    # the vega_fast target ships these packed-FP16 blobs: they read the
-    # vega_fast t18 layout and must never be emitted for generic / vega-opt /
-    # vega-fix (see the host-side #if FSR411_LITE_1080 && FSR411_VEGA_FAST).
+    # V5 checkerboard (FSR411_REUSE_MODE=3, opt-in): tile-mapped passes on the
+    # active 50% checkerboard tiles + the inactive-tile warp, two PSO parities
+    # each. vega_fast keeps its packed-FP16 shaders; generic / fp32-exact
+    # compile their own tile-mapped passes from the target's real t18 layout.
+    # The warp/guard shaders are t18-layout independent and shared.
     checker_passes = []
-    if vega_fast:
-        checker_passes = [
-            ("pass1", "lite_pass1_checker_vega_fast.hlsl",
-             "fsr4_model_v07_fp8_no_scale_pass1", ["-DLITE_K=1", "-DLITE_UP=0"]),
-            ("pass2", "lite_pass2_checker_vega_fast.hlsl",
-             "fsr4_model_v07_fp8_no_scale_pass2",
-             ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P2_HIDDEN_G=8"]),
-            ("pass3a", "lite_pass3a_checker_vega_fast.hlsl",
-             "fsr4_model_v07_fp8_no_scale_pass3a",
-             ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P3_HIDDEN_G=8"]),
-            ("pass3b", "lite_pass3b_checker_vega_fast.hlsl",
-             "fsr4_model_v07_fp8_no_scale_pass3b", ["-DLITE_K=1", "-DLITE_UP=0"]),
-            ("posta", "lite_postpass_a_checker_vega_fast.hlsl",
-             "fsr4_model_v07_fp8_no_scale_postpass", ["-DLITE_K=1", "-DLITE_UP=0"]),
-        ]
-        for cname, cfn, centry, cdefs in checker_passes:
-            for par in (0, 1):
-                out = dxbc_dir / f"checker_{cname}_p{par}.dxbc"
-                cargs = ["-T", "cs_6_6", "-E", centry, "-O3", "-no-warnings",
-                         "-enable-16bit-types", f"-DCHECKER_PARITY={par}", *cdefs,
-                         "-I", str(SHADERS)]
-                jobs.append(dxc_cache.CompileJob(
-                    key=("checker", cname, par),
-                    src=SHADERS / "targets/vega_fast" / cfn,
-                    args=tuple(cargs), out=out, verify_vega=False,
-                    label=f"checker_{cname}_p{par}",
-                ))
+    if checker_enabled:
+        if vega_fast:
+            checker_passes = [
+                ("pass1", SHADERS / "targets/vega_fast/lite_pass1_checker_vega_fast.hlsl",
+                 "fsr4_model_v07_fp8_no_scale_pass1", ["-DLITE_K=1", "-DLITE_UP=0"]),
+                ("pass2", SHADERS / "targets/vega_fast/lite_pass2_checker_vega_fast.hlsl",
+                 "fsr4_model_v07_fp8_no_scale_pass2",
+                 ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P2_HIDDEN_G=8"]),
+                ("pass3a", SHADERS / "targets/vega_fast/lite_pass3a_checker_vega_fast.hlsl",
+                 "fsr4_model_v07_fp8_no_scale_pass3a",
+                 ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P3_HIDDEN_G=8"]),
+                ("pass3b", SHADERS / "targets/vega_fast/lite_pass3b_checker_vega_fast.hlsl",
+                 "fsr4_model_v07_fp8_no_scale_pass3b", ["-DLITE_K=1", "-DLITE_UP=0"]),
+                ("posta", SHADERS / "targets/vega_fast/lite_postpass_a_checker_vega_fast.hlsl",
+                 "fsr4_model_v07_fp8_no_scale_postpass", ["-DLITE_K=1", "-DLITE_UP=0"]),
+            ]
+            for cname, csrc, centry, cdefs in checker_passes:
+                for par in (0, 1):
+                    out = dxbc_dir / f"checker_{cname}_p{par}.dxbc"
+                    cargs = ["-T", "cs_6_6", "-E", centry, "-O3", "-no-warnings",
+                             "-enable-16bit-types", f"-DCHECKER_PARITY={par}", *cdefs,
+                             "-I", str(SHADERS)]
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("checker", cname, par), src=csrc,
+                        args=tuple(cargs), out=out, verify_vega=False,
+                        label=f"checker_{cname}_p{par}",
+                    ))
+            for cs in (0, 1, 2, 3):
+                for par in (0, 1):
+                    out = dxbc_dir / f"checker_postb_cs{cs}_p{par}.dxbc"
+                    cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
+                             "-O3", "-no-warnings", "-enable-16bit-types",
+                             f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
+                             "-DLITE_K=1", "-DLITE_UP=0", "-I", str(SHADERS)]
+                    if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
+                        cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("checker_postb", cs, par),
+                        src=SHADERS / "targets/vega_fast/lite_postpass_b_checker_vega_fast.hlsl",
+                        args=tuple(cargs), out=out, verify_vega=False,
+                        label=f"checker_postb_cs{cs}_p{par}",
+                    ))
+        else:
+            checker_passes = [
+                ("pass1",
+                 PUBLIC_ROOT / kernel_for("FFX_FSR4_PASS_2",
+                                          "provider/shaders/reimpl412_lite/lite_pass1.hlsl"),
+                 "fsr4_model_v07_fp8_no_scale_pass1",
+                 ["-DLITE_K=1", "-DLITE_UP=0", "-DCHECKER_TILE"]),
+                ("pass2",
+                 PUBLIC_ROOT / kernel_for("FFX_FSR4_PASS_4",
+                                          "provider/shaders/reimpl412_lite/lite_pass2.hlsl"),
+                 "fsr4_model_v07_fp8_no_scale_pass2",
+                 ["-DLITE_K=1", "-DLITE_UP=0", "-DCHECKER_TILE"]),
+                ("pass3",
+                 PUBLIC_ROOT / kernel_for("FFX_FSR4_PASS_6",
+                                          "provider/shaders/reimpl412_lite/lite_pass3.hlsl"),
+                 "fsr4_model_v07_fp8_no_scale_pass3",
+                 ["-DLITE_K=1", "-DLITE_UP=0", "-DCHECKER_TILE"]),
+            ]
+            for cname, csrc, centry, cdefs in checker_passes:
+                for par in (0, 1):
+                    out = dxbc_dir / f"checker_{cname}_p{par}.dxbc"
+                    cargs = ["-T", "cs_6_6", "-E", centry, "-O3", "-no-warnings",
+                             f"-DCHECKER_PARITY={par}", *cdefs, "-I", str(SHADERS)]
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("checker", cname, par), src=csrc,
+                        args=tuple(cargs), out=out, verify_vega=False,
+                        label=f"checker_{cname}_p{par}",
+                    ))
+            post_src = PUBLIC_ROOT / kernel_for(
+                "FFX_FSR4_PASS_26", "provider/shaders/reimpl412_lite/lite_postpass.hlsl")
+            for cs in (0, 1, 2, 3):
+                for par in (0, 1):
+                    out = dxbc_dir / f"checker_post_cs{cs}_p{par}.dxbc"
+                    cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
+                             "-O3", "-no-warnings", "-enable-16bit-types",
+                             f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
+                             "-DCHECKER_TILE", "-DLITE_K=1", "-DLITE_UP=0",
+                             "-I", str(SHADERS)]
+                    if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
+                        cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("checker_post", cs, par), src=post_src,
+                        args=tuple(cargs), out=out, verify_vega=False,
+                        label=f"checker_post_cs{cs}_p{par}",
+                    ))
         for cs in (0, 1, 2, 3):
             for par in (0, 1):
-                out = dxbc_dir / f"checker_postb_cs{cs}_p{par}.dxbc"
-                cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
-                         "-O3", "-no-warnings", "-enable-16bit-types",
-                         f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
-                         "-DLITE_K=1", "-DLITE_UP=0", "-I", str(SHADERS)]
-                if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
-                    cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
-                jobs.append(dxc_cache.CompileJob(
-                    key=("checker_postb", cs, par),
-                    src=SHADERS / "targets/vega_fast/lite_postpass_b_checker_vega_fast.hlsl",
-                    args=tuple(cargs), out=out, verify_vega=False,
-                    label=f"checker_postb_cs{cs}_p{par}",
-                ))
                 for seam in (0, 1, 2, 3):
                     out = dxbc_dir / f"checker_warp_cs{cs}_p{par}_s{seam}.dxbc"
                     cargs = ["-T", "cs_6_6", "-E", "fsr4_reuse_pass", "-O3", "-no-warnings",
@@ -1222,9 +1276,11 @@ def main():
         "extern const struct fsr411_reuse_blob fsr411_reuse_blobs[4];\n"
         "#ifdef __cplusplus\n}\n#endif\n", encoding="utf8")
 
-    # V5 checkerboard blobs (passes [5][2], POST_B [4][2], warp [4][2]): only
-    # emitted for vega_fast targets (see the compile gate above).
-    if vega_fast:
+    # V5 checkerboard blobs: emitted for every target with checker support
+    # (generic / fp32-exact / vega-fast; see the compile gate above). vega_fast
+    # keeps its split pass3a/3b + POST_A/POST_B symbols; generic / fp32-exact
+    # emit pass1/pass2/pass3 + a single POST pass per coloursource.
+    if checker_enabled:
         checker_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                        '#include "checker_blobs.h"', ""]
         def checker_entry(sym, data):
@@ -1240,8 +1296,11 @@ def main():
             checker_cpp.append(f'extern "C" const struct fsr411_checker_blob fsr411_checker_{cname}[2] = {{')
             checker_cpp += rows
             checker_cpp += ["};", ""]
-        for kind, key_name, arr_name in (
-                ("postb", "checker_postb", "fsr411_checker_postb_blobs"),):
+        if vega_fast:
+            post_kind, post_key, post_arr = "postb", "checker_postb", "fsr411_checker_postb_blobs"
+        else:
+            post_kind, post_key, post_arr = "post", "checker_post", "fsr411_checker_post_blobs"
+        for kind, key_name, arr_name in ((post_kind, post_key, post_arr),):
             cs_rows = []
             for cs in (0, 1, 2, 3):
                 rows = []
@@ -1281,20 +1340,32 @@ def main():
                            checker_entry("fsr411_checker_guard_dxbc",
                                          blobs_by_key[("checker_guard", 0)]) + ";")
         (gen / "checker_blobs.cpp").write_text("\n".join(checker_cpp), encoding="utf8")
-        (gen / "checker_blobs.h").write_text("\n".join([
+        checker_hdr = [
             "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
             "#pragma once",
             "struct fsr411_checker_blob { const unsigned char* dxbc; unsigned int size; };",
             "#ifdef __cplusplus\nextern \"C\" {\n#endif",
             "extern const struct fsr411_checker_blob fsr411_checker_pass1[2];",
             "extern const struct fsr411_checker_blob fsr411_checker_pass2[2];",
-            "extern const struct fsr411_checker_blob fsr411_checker_pass3a[2];",
-            "extern const struct fsr411_checker_blob fsr411_checker_pass3b[2];",
-            "extern const struct fsr411_checker_blob fsr411_checker_posta[2];",
-            "extern const struct fsr411_checker_blob fsr411_checker_postb_blobs[4][2];",
+        ]
+        if vega_fast:
+            checker_hdr += [
+                "extern const struct fsr411_checker_blob fsr411_checker_pass3a[2];",
+                "extern const struct fsr411_checker_blob fsr411_checker_pass3b[2];",
+                "extern const struct fsr411_checker_blob fsr411_checker_posta[2];",
+                "extern const struct fsr411_checker_blob fsr411_checker_postb_blobs[4][2];",
+            ]
+        else:
+            checker_hdr += [
+                "extern const struct fsr411_checker_blob fsr411_checker_pass3[2];",
+                "extern const struct fsr411_checker_blob fsr411_checker_post_blobs[4][2];",
+            ]
+        checker_hdr += [
             "extern const struct fsr411_checker_blob fsr411_checker_warp_blobs[4][2][4];",
             "extern const struct fsr411_checker_blob fsr411_checker_guard;",
-            "#ifdef __cplusplus\n}\n#endif", ""]), encoding="utf8")
+            "#ifdef __cplusplus\n}\n#endif", "",
+        ]
+        (gen / "checker_blobs.h").write_text("\n".join(checker_hdr), encoding="utf8")
 
     # CBV + Tensor slices
     cbv = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit."]
@@ -1385,7 +1456,8 @@ def main():
     if toolchain is not None and not toolchain.is_file():
         print(f"toolchain file not found: {toolchain}")
         return 2
-    cmake_defs = {"FSR411_VEGA_OPT": "ON" if vega_opt else "OFF"}
+    cmake_defs = {"FSR411_VEGA_OPT": "ON" if vega_opt else "OFF",
+                  "FSR411_CHECKER": "ON" if checker_enabled else "OFF"}
     if plugin_spec:
         cmake_defs.update(plugin_spec.get("cmake_defines", {}))
     print(f"== step 4/4: CMake build (target={target}, FSR411_LITE_1080=ON, {cmake_defs}) ==")
