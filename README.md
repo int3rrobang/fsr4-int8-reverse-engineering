@@ -46,12 +46,48 @@ coding agents under human direction.
 
 ---
 
-## Measured Speedups (First Datapoint: AMD Radeon Vega 8)
+## Performance & Modes
 
-Measured on an **AMD Radeon Vega 8** laptop iGPU (`gfx902`) against our
-Vega-patched 4.1.2 Lite baseline (which matches Vega-patched official AMD 4.1.2
-Lite **byte for byte**, `0` mismatched bytes at 1080p) — just our first GPU
-datapoint, with more cards welcome via `verify_dll.py`:
+Optimized for older and non-FP8 GPUs (AMD GCN/Vega, NVIDIA Turing, and other
+wave64/FP16-capable hardware) with two user-facing modes:
+
+- **Default (Recommended):** Near-exact reference quality with proper HDR/PQ and
+  sharpening support — tuned packed-FP16 kernels instead of slow FP32 fallbacks.
+- **Performance Mode (`FSR411_REUSE_MODE=3`, Opt-in):** Adaptive Checkerboard
+  mode that refreshes half the screen tiles every frame for smooth frame pacing
+  and automatically falls back to full quality on fast camera turns
+  (`FSR411_CHECKER_ADAPT=1 FSR411_CHECKER_FEATHER=2`).
+
+### Benchmark Spotlight: AMD Vega 8 (`gfx902`, 720p → 1080p)
+
+<p align="center">
+  <img src="docs/vega8_benchmark.svg" width="720" alt="FSR 4.1.2 Lite 1080p benchmark on AMD Vega 8: HelixSR 22.23 ms, Default 13.27 ms (1.68x faster), Performance MODE=3 10.35 ms (2.15x faster)">
+</p>
+
+<details>
+<summary><strong>Full numbers, quality ladder & methodology</strong></summary>
+
+Measured on AMD Radeon Vega 8 (Windows D3D12, 1280×720 → 1920×1080) in
+`ffx_oracle` (4 warmup frames excluded, 5 alternating paired runs, p50 boosted
+clock; sustained 15 W TDP: default 55.0 ms vs. exact reference 73.7 ms = **1.34×**).
+
+| Provider / Mode | 1080p p50 | Speed vs. HelixSR | Legacy (14) | Dev (6) | Real HDR-FLIP (4) | Held-out (10) |
+|---|---:|---:|:---:|:---:|:---:|:---:|
+| HelixSR 3.4.1 (`HLX FSR 4`)\* | 22.23 ms | 1.00× | 11/14 | 2/6 | 0/4 | 7/10 |
+| **Default (`5f46955`)** | **13.27 ms** | **1.68×** | **14/14** | **5/6** | **3/4** | **9/10** |
+| **Performance (`MODE=3`, opt-in)** | **10.35 ms** | **2.15×** | 7/14 | 0/6 | 0/4 | 0/10 |
+| Performance + adaptive guard (`MODE=3`, `ADAPT=1`, `FEATHER=2`) | 10.4 ms (13.4 ms fast pan) | 2.14× | 13/14 | 2/6 | 0/4 | 4/10 |
+
+\* *HelixSR 3.4.1 falls back to FP32 on Vega; `HLX FSR 4 Full` outputs all zeros on Vega (~66 ms/frame). More GPU targets (e.g. NVIDIA Turing) will be added to this section as verified. Full logs: [`VEGA_FAST_V6_SCORECARD.md`](docs/VEGA_FAST_V6_SCORECARD.md), [`HELIXSR_VEGA_SCORE.md`](docs/HELIXSR_VEGA_SCORE.md).*
+
+Quality ladder: `verify_dll.py --tier approximate` against the exact `vega-opt`
+reference (matrix = sanity + absolute bar). Timing: paired `ffx_oracle` `wall_ms`
+per frame (4 warmup excluded, 5 alternating pairs, boosted clock; HelixSR exports
+no debug timestamps, so all three use the same wall harness). The adaptive guard
+switches to the full chain on fast pans (13.4 ms on `real_1`), which is why its
+quality row rises while normal-motion clips stay at ~10.4 ms.
+
+#### Versus AMD's original 4.1.2 Lite baseline (Vega-patched, byte-exact)
 
 <p align="center">
   <img src="docs/img/vega8-speedup.svg" width="760" alt="FSR 4.1.2 Lite frame time speedup chart on AMD Radeon Vega 8: 2.08x at 1080p locked, 1.94x at 1080p boost, 2.68x at 720p boost, 100% bit-exact">
@@ -69,6 +105,8 @@ datapoint, with more cards welcome via `verify_dll.py`:
 generic wins in `--target generic` (shared-memory input tiling in `POST` to cut
 register spills, zero-waste threadgroups in `pass2`/`pass3`, and scaling middle
 passes down at sub-1080p resolutions like 720p).*
+
+</details>
 
 ---
 
