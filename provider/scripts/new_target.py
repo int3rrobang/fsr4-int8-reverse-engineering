@@ -29,7 +29,7 @@ TARGETS_DIR = SHADERS_DIR / "targets"
 
 BUILTIN_TARGETS = {"generic", "vega-fix", "vega-fp16"}
 VALID_TIERS = ("exact", "inexact", "approximate")
-VALID_T18_LAYOUTS = ("std", "vega_fp32")
+VALID_T18_LAYOUTS = ("std", "vega_fp32", "vega_fast")
 
 # Canonical starter pass -> source HLSL relative to provider/shaders/
 PASS_SOURCES: dict[str, tuple[str, str]] = {
@@ -128,6 +128,8 @@ def scaffold_target(
     cmake_defines: dict[str, str] = {}
     if t18_layout == "vega_fp32":
         cmake_defines["FSR411_VEGA_OPT"] = "ON"
+    elif t18_layout == "vega_fast":
+        cmake_defines["FSR411_VEGA_FAST"] = "ON"
 
     cfg = {
         "schema": "fsr4_lite_target_v1",

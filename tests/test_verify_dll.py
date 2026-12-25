@@ -36,6 +36,11 @@ def _make_ref_frame(**overrides) -> dict:
         "q_corr": 1.0,
         "q_resid": 0.0,
         "border_max_abs_diff": 0.0,
+        "border_rmse": 0.0,
+        "interior_rmse": 0.0,
+        "border_max_rel": 0.0,
+        "nan_inf_count": 0,
+        "border_p99_rel": 0.0,
     }
     base.update(overrides)
     return base
@@ -136,7 +141,10 @@ class TestVerifyDllGates(unittest.TestCase):
             ({"signed_bias": 0.0201}, "|signed_bias| > 0.02"),
             ({"q_corr": 0.9949}, "q_corr < 0.995"),
             ({"q_resid": 0.0301}, "q_resid > 0.03"),
-            ({"border_max_abs_diff": 0.1001}, "border_max_abs_diff > 0.10"),
+            ({"border_rmse": 0.016}, "border_rmse > max(2.5*interior_rmse, 0.015)"),
+            ({"border_max_rel": 0.8}, "border_max_rel > 0.75"),
+            ({"nan_inf_count": 1}, "nan_inf_count != 0"),
+            ({"border_p99_rel": 0.05}, "border_p99_rel > 0.04"),
         ]
         for delta, expected_err in bad_cases:
             rf = dict(good)

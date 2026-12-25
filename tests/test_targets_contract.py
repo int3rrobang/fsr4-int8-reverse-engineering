@@ -88,9 +88,12 @@ class TestTargetsContract(unittest.TestCase):
                 self.assertTrue(pix.startswith("FFX_FSR4_PASS_"), f"unexpected pass key {pix!r}")
                 shader_path = (tdir / rel).resolve()
                 self.assertTrue(shader_path.is_file(), f"{cfg_path} override missing: {rel}")
+                # Overrides may share shaders with a sibling target (e.g. the
+                # vega-fast-turbo* variants point at ../vega_fast/*.hlsl) but
+                # must stay inside provider/shaders/targets/.
                 self.assertTrue(
-                    shader_path.is_relative_to(tdir.resolve()),
-                    f"{cfg_path} override escapes target directory: {rel}",
+                    shader_path.is_relative_to(TARGETS_DIR.resolve()),
+                    f"{cfg_path} override escapes targets directory: {rel}",
                 )
 
     def test_build_script_list_targets_json(self):
