@@ -180,7 +180,7 @@ next to the DLL as `fsr4_lite.ini` to use it. Presets:
 
 - **Custom provider folder:** copy the DLL to
   `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` and select
-  `FSR4 Reimpl` as the upscaler. The DLL also exports `OptiPluginInit`, so its
+  `fsr4-reimpl` as the upscaler. The DLL also exports `OptiPluginInit`, so its
   **FSR4 Reimpl** tab appears under **PLUGINS** in the OptiScaler menu.
 - **ASI plugin:** copy `fsr4_reimpl.asi` (built alongside the host tools or
   included in release archives) to OptiScaler's `plugins\` folder, set

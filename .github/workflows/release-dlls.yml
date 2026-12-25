@@ -51,9 +51,8 @@ jobs:
 
       - name: Install toolchain
         run: |
-          sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mingw-w64 ninja-build cmake python3 python3-numpy jq curl zip
+            mingw-w64 ninja-build cmake python3 jq curl zip
 
       - name: Install Microsoft Linux DXC
         run: |
@@ -284,7 +283,7 @@ jobs:
           fi
           (cd "$tools" && zip -q "$DIST/fsr4-tools-win64.zip" *)
 
-          # Standalone zero-Python GPU report bundle (fsr4-bench-<tag>.zip).
+          # Standalone zero-Python GPU report bundle (fsr4-bench-${BENCH_TAG}.zip).
           BENCH="$STAGE/fsr4-bench"
           mkdir -p "$BENCH/dll/generic" "$BENCH/dll/fp32-exact" "$BENCH/dll/vega-fast"
           cp "$RUNNER_TEMP/host-tools/ffx_oracle.exe" "$BENCH/"
@@ -355,10 +354,10 @@ jobs:
 
             | GPU family | Download (shipping target) | OptiScaler custom provider path | OptiScaler ASI path |
             | --- | --- | --- | --- |
-            | NVIDIA Turing+ (GTX 16xx, RTX 20xx–50xx), AMD RDNA 2/3/3.5, Intel Arc / Xe | `generic` (`fsr4-lite-generic.zip`, exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-            | AMD RDNA 1 / Polaris (no native DP4A) | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-            | AMD Vega / GCN5 — fastest | `vega-fast` (approximate, fastest) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-            | AMD Vega / GCN5 — exact | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | NVIDIA Turing+ (GTX 16xx, RTX 20xx–50xx), AMD RDNA 2/3/3.5, Intel Arc / Xe | `generic` — `fsr4-lite-generic.zip` (exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | AMD RDNA 1 / Polaris (no native DP4A) | `fp32-exact` — `fsr4-lite-fp32-exact.zip` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | AMD Vega / GCN5 — fastest | `vega-fast` — `fsr4-lite-vega-fast.zip` (approximate, fastest) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | AMD Vega / GCN5 — exact | `fp32-exact` — `fsr4-lite-fp32-exact.zip` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
 
             **Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
             for OptiScaler's custom provider, or use the ASI at `plugins\fsr4_reimpl.asi` with
@@ -366,6 +365,6 @@ jobs:
             (fallback: next to the ASI). `fsr4_lite.ini` goes next to the DLL.
             `vega-fix` / `vega-fp16` are development targets and are not part of the shipping release.
 
-            **No Python?** Download `fsr4-bench-<tag>.zip`, unzip, run `run_report.bat`,
+            **No Python?** Download `fsr4-bench-${{ github.ref_name }}.zip`, unzip, run `run_report.bat`,
             and paste the generated `gpu_report.md` into a new Issue:
             https://github.com/int3rrobang/fsr4-int8-reverse-engineering/issues

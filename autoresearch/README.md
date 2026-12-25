@@ -18,20 +18,26 @@ GPU, keeping output 100% bit-exact by default.
    If tools or fixtures are missing, run `python autoresearch/bootstrap.py --install`
    (add `--with-rga` on AMD Windows; `--enable-dev-mode` is optional and only
    enables --stable-power). Never hard-fail if Windows Developer Mode is off.
-3. Pick my shipping target from the README "Which DLL do I download?" table
-   (`generic` for NVIDIA Turing+ / AMD RDNA 2/3+ / Intel Arc; `fp32-exact` for
-   AMD RDNA 1 / Polaris / Vega exact; `vega-fast` for AMD Vega/GCN5 fastest) and
-   build it:
-   `python provider/scripts/build_412_lite_dll.py --target <target> --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --smoke`
-4. Enforce the bit-exact gate before and after every optimization:
-   `python provider/scripts/verify_dll.py --dll <built dll> --target <target> --json-out gpu_report.json`
-   must pass all 14 legacy cases with `--tier exact` (0 mismatched bytes) unless
-   I explicitly approve an approximate target; `--stable-power` is optional.
-   Validate with `python provider/scripts/validate_report.py gpu_report.json --markdown`.
-5. Profile and hill-climb the 10 passes with `autoresearch/eval.py` (for example
+3. Start hill-climbing immediately with `autoresearch/eval.py` against the
+   `.fixtures/` that Step 2 generated for `chain_bench.exe` (for example
    `--baseline autoresearch/tracks/lite_1080_exact/chain.template.json --fixtures-dir .fixtures --all-fixtures --stable-power --pairs 5`).
-   Promote only verified wins into `provider/shaders/targets/<arch>/` and re-run
-   verify_dll.py after each change.
+   No Visual Studio, `build_412_lite_dll.py`, or manually-sourced stock DLL is
+   needed to begin: `bootstrap.py --install` already fetched the official
+   `FidelityFX-SDK v2.4.0` signedbin DLL to
+   `.tools/ffx-sdk/amd_fidelityfx_upscaler_dx12.dll`.
+4. Enforce the bit-exact gate while iterating: keep the baseline chain template
+   bit-exact, and promote only verified wins into
+   `provider/shaders/targets/<arch>/`.
+5. Only at the end, when promoting a winner, pick my shipping target from the
+   README "Which DLL do I download?" table (`generic` for NVIDIA Turing+ /
+   AMD RDNA 2/3+ / Intel Arc; `fp32-exact` for AMD RDNA 1 / Polaris / Vega exact;
+   `vega-fast` for AMD Vega/GCN5 fastest) and build + verify it:
+   `python provider/scripts/build_412_lite_dll.py --target <target> --dll .tools/ffx-sdk/amd_fidelityfx_upscaler_dx12.dll --ffx-sdk-root <sparse FidelityFX-SDK v2.4.0 checkout> --smoke`
+   (or submit the HLSL PR and let CI build it). Then run
+   `python provider/scripts/verify_dll.py --dll <built dll> --target <target> --json-out gpu_report.json`
+   which must pass all 14 legacy cases with `--tier exact` (0 mismatched bytes)
+   unless I explicitly approve an approximate target; `--stable-power` is optional.
+   Validate with `python provider/scripts/validate_report.py gpu_report.json --markdown`.
 6. Report the final speedup, per-case pass counts, the validated gpu_report.json
    summary table, and any blockers. Never use modified DLLs in games with
    anti-cheat; this is research software for single-player/offline testing.
