@@ -10,6 +10,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "provider" / "scripts"))
 
+import validate_report as vr  # noqa: E402
 import verify_dll as vd  # noqa: E402
 
 
@@ -177,6 +178,31 @@ class TestVerifyDllGates(unittest.TestCase):
         r_approx_fail = vd.summarize_case("temporal_mv_1080", "1280x720", "1920x1080", 16, ["--mv", "4.5,-2.25"], run, tier="approximate")
         self.assertFalse(r_approx_fail["passed"])
         self.assertEqual(r_approx_fail["error"], "temporal error amplification")
+
+    def test_suite_hash_is_deterministic_and_matches_validator(self):
+        cases = [
+            {"name": "std_1080_q", "render": "1280x720", "output": "1920x1080",
+             "frames": 2, "flags": [], "passed": True},
+            {"name": "drs_1080", "render": "1280x720", "output": "1920x1080",
+             "frames": 2, "flags": ["--drs"], "passed": True},
+        ]
+        h1 = vd.compute_suite_hash(cases)
+        h2 = vd.compute_suite_hash(cases)
+        self.assertEqual(h1, h2)
+        self.assertEqual(len(h1), 64)
+        self.assertEqual(h1, vr.compute_suite_hash(cases))
+
+        # Any case metadata change (including flag order/content) changes the hash
+        changed_flags = [dict(c) for c in cases]
+        changed_flags[1]["flags"] = ["--ae"]
+        self.assertNotEqual(h1, vd.compute_suite_hash(changed_flags))
+
+        changed_frames = [dict(c) for c in cases]
+        changed_frames[0]["frames"] = 3
+        self.assertNotEqual(h1, vd.compute_suite_hash(changed_frames))
+
+        reordered = list(reversed(cases))
+        self.assertNotEqual(h1, vd.compute_suite_hash(reordered))
 
     def test_summarize_timing_and_metrics(self):
         t_run = {

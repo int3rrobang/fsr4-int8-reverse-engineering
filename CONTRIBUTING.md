@@ -10,13 +10,15 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
    ```powershell
    python provider/scripts/build_412_lite_dll.py --target generic --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
    ```
-2. Run the GPU verifier & per-pass timer (`ffx_oracle.exe` is built alongside `ffx411_smoke.exe`), optionally under the target's `--tier` (`exact` / `inexact` / `approximate`). Suites: `--suite legacy` (14 synthetic cases), `dev` (6), `heldout` (10), `real` (4 HDR-FLIP clips), or `all` (34). The JSON report auto-captures the GPU PCI ID, driver version, OS/runtime and DXC version:
+2. Run the GPU verifier & per-pass timer (`ffx_oracle.exe` is built alongside `ffx411_smoke.exe`), optionally under the target's `--tier` (`exact` / `inexact` / `approximate`). Suites: `--suite legacy` (14 synthetic cases), `dev` (6), `heldout` (10), `real` (4 HDR-FLIP clips), or `all` (34). The JSON report auto-captures the GPU PCI ID, driver version, VRAM/UMA, OS/runtime and DXC version, plus `report_schema_version: 1`, `git_sha`, `release_tag`, `target_id`, `stable_power_active`, `warmup_frames`, `measured_frames`, and a deterministic `suite_hash` over the ordered case list:
    ```powershell
    python provider/scripts/verify_dll.py `
      --dll provider/host/build_lite_1080/Release/amd_fidelityfx_upscaler_dx12.dll `
+     --target generic --stable-power `
      --json-out gpu_report.json
    ```
-3. Validate the report and generate a PR-ready Markdown table (also checks for leaked local paths and tier/speedup compliance):
+   **No Python installed?** Download `fsr4-bench-<tag>.zip` from the release, unzip, run `run_report.bat` (Windows PowerShell only), and attach the generated `gpu_report.md`.
+3. Validate the report and generate a PR-ready Markdown table (also checks for leaked local paths, schema v1 fields, `suite_hash`, and tier/speedup compliance):
    ```powershell
    python provider/scripts/validate_report.py gpu_report.json --target generic --markdown
    ```
@@ -55,7 +57,7 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
     - `target` (absolute bar): the per-case gate above on every case of the suite.
     - `no-regression`: `--baseline <ref_report.json>` per-case metric envelope must not regress against the recorded baseline.
     - A `>= 5%` speedup, **mandatory visual side-by-side / real-scene comparison**, and HDR-FLIP on the 4 real clips (`--suite real`: `flip_mean <= 0.035`, `flip_p99 <= 0.12`).
-- **Environment metadata (required in reports and PRs):** GPU name **and PCI ID** (`0xVVVV:0xDDDD`), **driver version** (`a.b.c.d`), **OS / runtime** (Windows build, or Linux + Mesa / Proton / `vkd3d-proton`), **DXC version** (`dxc --version`), and the **clock regime** (>= 4 warmup frames excluded, paired alternating A/B runs, boosted vs. sustained TDP). `ffx_oracle --json` and `verify_dll.py` capture the first four automatically; `validate_report.py --markdown` prints them.
+- **Environment metadata (required in reports and PRs):** GPU name **and PCI ID** (`0xVVVV:0xDDDD`), **driver version** (`a.b.c.d`), **VRAM / UMA**, **OS / runtime** (Windows build, or Linux + Mesa / Proton / `vkd3d-proton`), **DXC version** (`dxc --version`), **stable-power state** (`stable_power_active`; `--stable-power` warns and continues unlocked when Developer Mode is off), **warmup / measured frames** (`warmup_frames` = per-case unmeasured warmup, `measured_frames` = total readback frames across correctness cases), and the **clock regime** (>= 4 warmup frames excluded, paired alternating A/B runs, boosted vs. sustained TDP). `ffx_oracle --json` and `verify_dll.py` capture the hardware fields automatically; `validate_report.py --markdown` prints them.
 - **Default targets vs. opt-in lossy modes:** A target's default configuration must pass its declared tier. Experimental lossy modes (`reuse_mode=1/3`, `checker_adapt`, `frame_skip`, via `fsr4_lite.ini`, the OptiScaler **FSR4 Reimpl** tab, or `FSR411_*` env vars) must stay **default off**, be clearly labelled lossy, and report their full ladder grade plus HDR-FLIP numbers on the real clips when promoted. Runtime precedence is `FSR411_*` env > plugin tab > `fsr4_lite.ini` > defaults (`provider/host/fsr4_lite.ini.example`); see [`provider/host/README.md`](provider/host/README.md) for the plugin/ASI build and install details.
 - **Full 4.1.1 integrity:** Do not break `provider/shaders/kernel_pins.json` or `ffx411_smoke`. The Full kernels are parameterized by `-DFULL_K=1|2|4`; higher-class pins are keyed with `@2160` / `@4320`.
 - **Licensing & repo hygiene:**

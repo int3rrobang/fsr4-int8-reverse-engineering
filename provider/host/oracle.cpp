@@ -165,6 +165,11 @@ struct Options {
     std::string archetype = "stress";
     std::string clipDir;
     std::string dumpDir;
+    int warmup = 0;            // unmeasured warmup dispatches before frame 0
+    bool stablePower = false;  // request ID3D12Device::SetStablePowerState(TRUE)
+    std::string gitSha;        // optional report metadata echoed to JSON
+    std::string releaseTag;
+    std::string targetId;
 };
 
 struct FrameResult {
@@ -191,6 +196,11 @@ struct RunResult {
     std::string provider_version;
     uint64_t provider_version_id = 0;
     uint32_t create_rc = 0;
+    uint64_t vram_mb = 0;
+    bool uma = false;
+    bool stable_power_active = false;
+    int warmup_frames = 0;
+    int measured_frames = 0;
     std::vector<FrameResult> frames;
 };
 
@@ -449,6 +459,9 @@ static void PrintUsage(FILE* f) {
         "  --render WxH          render size (default 1280x720)\n"
         "  --output WxH          output size (default 1920x1080)\n"
         "  --frames N            frames to run (default 2, >= 1)\n"
+        "  --warmup N            unmeasured warmup dispatches before frame 0 (default 0)\n"
+        "  --stable-power        request SetStablePowerState(TRUE) (needs Developer Mode;\n"
+        "                        warns and continues unlocked when unavailable)\n"
         "  --drs                 enable dynamic resolution create flag\n"
         "  --ae                  enable auto-exposure create flag\n"
         "  --colorspace 0|1|2|3  0=LINEAR 1=NON_LINEAR 2=SRGB 3=PQ\n"
@@ -462,6 +475,9 @@ static void PrintUsage(FILE* f) {
         "  --warp                use the Microsoft WARP software D3D12 adapter\n"
         "  --stages              read per-pass GPU timestamps on the last frame\n"
         "  --report-diff         report reference diffs without failing the exit code\n"
+        "  --git-sha <sha>       optional git SHA echoed into JSON\n"
+        "  --release-tag <tag>   optional release tag echoed into JSON\n"
+        "  --target-id <id>      optional target id echoed into JSON\n"
         "  --json                print a single JSON object to stdout\n");
 }
 
@@ -844,6 +860,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
                              const char* dumpTag) {
     RunResult r;
     r.dll_name = BaseName(dllPath);
+    r.warmup_frames = o.warmup;
 
     if (!o.clipDir.empty()) {
         const size_t expected = (size_t)o.renderW * (size_t)o.renderH * 4;
@@ -949,6 +966,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
             r.driver_version = QueryDriverVersion(adapter.Get());
             if (r.driver_version.empty())
                 r.driver_version = DriverVersionFromRegistry(ad);
+            r.vram_mb = (uint64_t)(ad.DedicatedVideoMemory / (1024ull * 1024ull));
         }
     }
 
@@ -963,6 +981,32 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         r.error = "D3D12CreateDevice failed";
         FreeLibrary(h);
         return r;
+    }
+
+    // Unified-memory topology (failure defaults to false).
+    {
+        D3D12_FEATURE_DATA_ARCHITECTURE arch{};
+        arch.NodeIndex = 0;
+        if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch,
+                                                  sizeof(arch))))
+            r.uma = arch.UMA != FALSE;
+    }
+
+    // Optional clock locking. SetStablePowerState requires Windows Developer
+    // Mode; when unavailable we keep running unlocked instead of aborting.
+    if (o.stablePower) {
+        if (SUCCEEDED(device->SetStablePowerState(TRUE))) {
+            r.stable_power_active = true;
+        } else {
+            r.stable_power_active = false;
+            static bool warned = false;
+            if (!warned) {
+                warned = true;
+                fprintf(stderr,
+                        "[warn] --stable-power requested but unavailable (Developer Mode "
+                        "off?); clocks unlocked, expect higher variance\n");
+            }
+        }
     }
 
     ComPtr<ID3D12CommandQueue> queue;
@@ -1164,11 +1208,16 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
     }
 
     const int jitterPhase = (o.archetype == "random") ? (int)(o.seed % 16u) : 0;
-    for (int f = 0; f < o.frames; ++f) {
+    // Optional warmup dispatches (f < 0) ramp GPU clocks without readback or
+    // measurement. The measured sequence still starts with reset=true, so its
+    // outputs are identical to a run with no warmup.
+    for (int f = -o.warmup; f < o.frames; ++f) {
+        const bool isWarm = f < 0;
+        const int logical = isWarm ? 0 : f;
         FrameResult fr;
         fr.frame = f;
 
-        GenFrameInputs(o, f, rw, rh, colorBytes, depthBytes, mvBytes);
+        GenFrameInputs(o, logical, rw, rh, colorBytes, depthBytes, mvBytes);
         ComPtr<ID3D12Resource> colorTex = MakeTex(
             DXGI_FORMAT_R11G11B10_FLOAT, rw, rh, false, colorBytes,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -1196,7 +1245,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         dd.output = MakeRes(outTex.Get(), kFormatR11G11B10Float, ow, oh, kStateUnorderedAccess);
         dd.renderSize = {rw, rh};
         dd.upscaleSize = {ow, oh};
-        const int jitterIndex = f + 1 + jitterPhase;
+        const int jitterIndex = logical + 1 + jitterPhase;
         dd.jitterOffset = {-(Halton(jitterIndex, 2) - 0.5f),
                            -(Halton(jitterIndex, 3) - 0.5f)};
         dd.motionVectorScale = {(float)rw, (float)rh};
@@ -1204,7 +1253,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         dd.sharpness = o.hasSharpen ? o.sharpen : 0.0f;
         dd.frameTimeDelta = 16.666f;
         dd.preExposure = 1.0f;
-        dd.reset = (f == 0);
+        dd.reset = isWarm ? (f == -o.warmup) : (f == 0);
         dd.cameraNear = 0.1f;
         dd.cameraFar = 1000.0f;
         dd.cameraFovAngleVertical = 1.047f;
@@ -1216,11 +1265,30 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         fr.rc = PDispatch(&ctx, &dd.h);
         if (fr.rc != 0) {
             fr.removed = (uint32_t)device->GetDeviceRemovedReason();
-            r.frames.push_back(fr);
+            if (isWarm) {
+                r.setup_error = true;
+                r.error = "provider dispatch failed during warmup";
+            } else {
+                r.frames.push_back(fr);
+            }
             break;
         }
         list->Close();
         ID3D12CommandList* ll[] = {list.Get()};
+        if (isWarm) {
+            queue->ExecuteCommandLists(1, ll);
+            if (!WaitGpu()) {
+                r.setup_error = true;
+                r.error = "GPU fence wait failed";
+                break;
+            }
+            if (FAILED(device->GetDeviceRemovedReason())) {
+                r.setup_error = true;
+                r.error = "device removed during warmup";
+                break;
+            }
+            continue;
+        }
         LARGE_INTEGER qpf, qp0, qp1;
         QueryPerformanceFrequency(&qpf);
         QueryPerformanceCounter(&qp0);
@@ -1336,6 +1404,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         if (fr.removed != 0) break;
     }
 
+    r.measured_frames = (int)r.frames.size();
     PDestroy(&ctx, nullptr);
     CloseHandle(fenceEvent);
     FreeLibrary(h);
@@ -1420,6 +1489,22 @@ int main(int argc, char** argv) {
                 return 2;
             }
             o.frames = (int)n;
+        } else if (a == "--warmup") {
+            char* end = nullptr;
+            const long n = strtol(need("--warmup"), &end, 10);
+            if (!end || *end || n < 0 || n > 512) {
+                fprintf(stderr, "[fatal] bad --warmup (want 0..512)\n");
+                return 2;
+            }
+            o.warmup = (int)n;
+        } else if (a == "--stable-power") {
+            o.stablePower = true;
+        } else if (a == "--git-sha") {
+            o.gitSha = need("--git-sha");
+        } else if (a == "--release-tag") {
+            o.releaseTag = need("--release-tag");
+        } else if (a == "--target-id") {
+            o.targetId = need("--target-id");
         } else if (a == "--drs") {
             o.drs = true;
         } else if (a == "--ae") {
@@ -1713,11 +1798,21 @@ int main(int argc, char** argv) {
     if (o.json) {
         FILE* f = stdout;
         fputs("{\n", f);
+        fprintf(f, "  \"report_schema_version\": 1,\n");
         fprintf(f, "  \"schema\": \"ffx_oracle_v1\",\n");
         fprintf(f, "  \"ok\": %s,\n", ok ? "true" : "false");
         fprintf(f, "  \"adapter\": "); JsonString(f, primary.adapter); fputs(",\n", f);
         fprintf(f, "  \"pci_id\": "); JsonString(f, primary.pci_id); fputs(",\n", f);
         fprintf(f, "  \"driver_version\": "); JsonString(f, primary.driver_version); fputs(",\n", f);
+        fprintf(f, "  \"vram_mb\": %llu,\n", (unsigned long long)primary.vram_mb);
+        fprintf(f, "  \"uma\": %s,\n", primary.uma ? "true" : "false");
+        fprintf(f, "  \"stable_power_active\": %s,\n",
+                primary.stable_power_active ? "true" : "false");
+        fprintf(f, "  \"warmup_frames\": %d,\n", primary.warmup_frames);
+        fprintf(f, "  \"measured_frames\": %d,\n", primary.measured_frames);
+        fprintf(f, "  \"git_sha\": "); JsonString(f, o.gitSha); fputs(",\n", f);
+        fprintf(f, "  \"release_tag\": "); JsonString(f, o.releaseTag); fputs(",\n", f);
+        fprintf(f, "  \"target_id\": "); JsonString(f, o.targetId); fputs(",\n", f);
         fprintf(f, "  \"dll\": "); JsonString(f, primary.dll_name); fputs(",\n", f);
         fprintf(f, "  \"provider_version\": "); JsonString(f, primary.provider_version); fputs(",\n", f);
         fprintf(f, "  \"provider_version_id\": %llu,\n", (unsigned long long)primary.provider_version_id);
@@ -1725,8 +1820,8 @@ int main(int argc, char** argv) {
         fprintf(f, "  \"config\": {\n");
         fprintf(f, "    \"render_width\": %u, \"render_height\": %u,\n", o.renderW, o.renderH);
         fprintf(f, "    \"output_width\": %u, \"output_height\": %u,\n", o.outputW, o.outputH);
-        fprintf(f, "    \"frames\": %d, \"drs\": %s, \"ae\": %s, \"colorspace\": %d,\n",
-                o.frames, o.drs ? "true" : "false", o.ae ? "true" : "false", o.colorspace);
+        fprintf(f, "    \"frames\": %d, \"warmup\": %d, \"drs\": %s, \"ae\": %s, \"colorspace\": %d,\n",
+                o.frames, o.warmup, o.drs ? "true" : "false", o.ae ? "true" : "false", o.colorspace);
         if (o.hasSharpen) fprintf(f, "    \"sharpen\": %.6g,\n", o.sharpen);
         else fprintf(f, "    \"sharpen\": null,\n");
         fprintf(f, "    \"mv_x\": %.6g, \"mv_y\": %.6g, \"stages\": %s\n",

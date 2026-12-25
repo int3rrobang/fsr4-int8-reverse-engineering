@@ -36,19 +36,34 @@ def _make_valid_report(tier: str = "exact", total_1080: float = 10.0,
     cases = [
         {
             "name": c,
+            "render": "1280x720",
+            "output": "1920x1080",
+            "frames": 2,
+            "flags": [],
             "passed": True,
             "exact": (tier == "exact"),
+            "fnv": ["0000000000000000", "0000000000000000"],
             "psnr_db": [999.0 if tier == "exact" else 44.0],
             "max_abs_diff": [0.0 if tier == "exact" else 0.005],
         }
         for c in vr.EXPECTED_CASES
     ]
     return {
+        "report_schema_version": 1,
         "schema": vr.EXPECTED_SCHEMA,
         "generated_utc": "2026-12-24T00:00:00Z",
+        "git_sha": "6161c82",
+        "release_tag": None,
+        "target_id": "generic",
         "adapter": "AMD Radeon RX 6600",
         "pci_id": "0x1002:0x73ff",
         "driver_version": "31.0.21921.1000",
+        "vram_mb": 8192,
+        "uma": False,
+        "stable_power_active": False,
+        "warmup_frames": 0,
+        "measured_frames": 28,
+        "suite_hash": vr.compute_suite_hash(cases),
         "environment": {
             "os": "Windows 11",
             "runtime": "native",
@@ -209,6 +224,78 @@ class TestTargetsContract(unittest.TestCase):
         self.assertIn("31.0.21921.1000", md)
         self.assertIn("Windows 11", md)
         self.assertIn("1.9.2602.17", md)
+        self.assertIn("report_schema_version 1", md)
+        self.assertIn("6161c82", md)
+        self.assertIn("| Target | `generic` |", md)
+        self.assertIn("8192 MB", md)
+        self.assertIn("Suite Hash", md)
+
+    def test_validate_report_requires_schema_version_and_metadata(self):
+        ok, errs, _ = vr.validate_report(_make_valid_report("exact"))
+        self.assertTrue(ok, errs)
+
+        # report_schema_version must be exactly the integer 1
+        for bad in (2, True, "1", None):
+            rep = _make_valid_report("exact")
+            if bad is None:
+                rep.pop("report_schema_version")
+            else:
+                rep["report_schema_version"] = bad
+            ok, errs, _ = vr.validate_report(rep)
+            self.assertFalse(ok, f"report_schema_version={bad!r} should fail")
+            self.assertTrue(any("report_schema_version" in e for e in errs), errs)
+
+        # Required metadata keys must exist
+        required = (
+            "git_sha", "release_tag", "target_id", "pci_id", "driver_version",
+            "vram_mb", "uma", "stable_power_active", "warmup_frames",
+            "measured_frames", "suite_hash",
+        )
+        for key in required:
+            rep = _make_valid_report("exact")
+            rep.pop(key)
+            ok, errs, _ = vr.validate_report(rep)
+            self.assertFalse(ok, f"missing {key} should fail")
+            self.assertTrue(any(key in e for e in errs), errs)
+
+        # git_sha / release_tag may be null; empty target_id is rejected
+        rep = _make_valid_report("exact")
+        rep["git_sha"] = None
+        rep["release_tag"] = None
+        ok, errs, _ = vr.validate_report(rep)
+        self.assertTrue(ok, errs)
+        rep["target_id"] = ""
+        ok, errs, _ = vr.validate_report(rep)
+        self.assertFalse(ok)
+        self.assertTrue(any("target_id" in e for e in errs), errs)
+
+        # Type / range checks
+        bad_values = (
+            ("vram_mb", -1), ("vram_mb", "8192"),
+            ("uma", 0), ("stable_power_active", "false"),
+            ("warmup_frames", -1), ("warmup_frames", 1.5),
+            ("measured_frames", 0), ("measured_frames", True),
+        )
+        for key, val in bad_values:
+            rep = _make_valid_report("exact")
+            rep[key] = val
+            ok, errs, _ = vr.validate_report(rep)
+            self.assertFalse(ok, f"{key}={val!r} should fail")
+            self.assertTrue(any(key in e for e in errs), errs)
+
+        # suite_hash must match the canonical case list
+        rep = _make_valid_report("exact")
+        rep["suite_hash"] = "0" * 64
+        ok, errs, _ = vr.validate_report(rep)
+        self.assertFalse(ok)
+        self.assertTrue(any("suite_hash mismatch" in e for e in errs), errs)
+
+        # Partial cases still recompute suite_hash from the present cases
+        rep = _make_valid_report("exact")
+        rep["cases"] = rep["cases"][:2]
+        rep["suite_hash"] = vr.compute_suite_hash(rep["cases"])
+        ok, errs, _ = vr.validate_report(rep, allow_partial_cases=True)
+        self.assertTrue(ok, errs)
 
 
 if __name__ == "__main__":

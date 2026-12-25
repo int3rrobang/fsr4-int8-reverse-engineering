@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import json
 import os
 import platform
@@ -37,6 +38,56 @@ PUBLIC_ROOT = HERE.parent.parent
 HOST_DIR = HERE.parent / "host"
 
 SCHEMA = "fsr4_gpu_verify_v1"
+REPORT_SCHEMA_VERSION = 1
+
+
+def compute_suite_hash(cases: list[dict[str, Any]]) -> str:
+    """Deterministic SHA-256 over the ordered benchmark case list.
+
+    Canonical payload is the JSON list of `{name, render, output, frames,
+    flags}` objects in case order (keys sorted, compact separators), matching
+    `validate_report.compute_suite_hash` and `run_report.ps1`.
+    """
+    canon = [
+        {
+            "name": c.get("name"),
+            "render": c.get("render"),
+            "output": c.get("output"),
+            "frames": c.get("frames"),
+            "flags": list(c.get("flags") or []),
+        }
+        for c in cases
+        if isinstance(c, dict)
+    ]
+    payload = json.dumps(canon, sort_keys=True, separators=(",", ":")).encode("utf8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _default_git_sha() -> str:
+    env = os.environ.get("GITHUB_SHA")
+    if env:
+        return env
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=PUBLIC_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return ""
+
+
+def _default_release_tag() -> str | None:
+    ref_name = os.environ.get("GITHUB_REF_NAME")
+    ref_type = os.environ.get("GITHUB_REF_TYPE")
+    if ref_name and (ref_type == "tag" or ref_name.startswith("v")):
+        return ref_name
+    return None
 
 
 def _parse_dxc_version(banner: str | None) -> str | None:
@@ -282,6 +333,8 @@ def run_oracle(
     report_diff: bool = False,
     runner: list[str] | None = None,
     warp: bool = False,
+    stable_power: bool = False,
+    warmup: int = 0,
 ) -> dict[str, Any]:
     if runner:
         oracle_s = _runner_path(oracle)
@@ -311,6 +364,10 @@ def run_oracle(
         cmd.append("--warp")
     if report_diff:
         cmd.append("--report-diff")
+    if stable_power:
+        cmd.append("--stable-power")
+    if warmup > 0:
+        cmd += ["--warmup", str(warmup)]
     cmd += extra
     if runner:
         cmd = list(runner) + cmd
@@ -702,6 +759,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-timings", action="store_true", help="run the correctness matrix only")
     parser.add_argument("--tier", choices=("exact", "inexact", "approximate"), default="exact",
                         help="accuracy tier gate (default: exact)")
+    parser.add_argument("--target", default=None,
+                        help="target id recorded in the report (default: provider version)")
+    parser.add_argument("--stable-power", action="store_true",
+                        help="request SetStablePowerState(TRUE) in ffx_oracle (needs Windows Developer Mode; warns if unavailable)")
+    parser.add_argument("--warmup-frames", type=int, default=0,
+                        help="unmeasured warmup dispatches per oracle case (default 0)")
+    parser.add_argument("--git-sha", default=None,
+                        help="git SHA recorded in the report (default: $GITHUB_SHA or git rev-parse --short HEAD)")
+    parser.add_argument("--release-tag", default=None,
+                        help="release tag recorded in the report (default: $GITHUB_REF_NAME when it is a tag)")
     parser.add_argument("--suite", choices=SUITE_CHOICES, default="legacy",
                         help="case suite to run (default: legacy)")
     parser.add_argument("--clips-dir", default=None,
@@ -754,6 +821,10 @@ def main(argv: list[str] | None = None) -> int:
     provider_version = ""
     provider_version_id: int | None = None
     ref_version: str | None = None
+    vram_mb = 0
+    uma = False
+    stable_power_active = False
+    warmup_frames = max(0, int(args.warmup_frames))
     env_info = collect_environment(
         args.dxc, " ".join(runner) if runner else None, args.warp
     )
@@ -792,7 +863,8 @@ def main(argv: list[str] | None = None) -> int:
                             oracle, dll, render, output, frames,
                             list(extra) + ["--dump-dir", dump_arg], ref,
                             args.adapter, report_diff=args.tier != "exact", runner=runner,
-                            warp=args.warp,
+                            warp=args.warp, stable_power=args.stable_power,
+                            warmup=warmup_frames,
                         )
                         if run.get("data") is not None:
                             ow, oh = (int(v) for v in output.split("x"))
@@ -820,7 +892,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     run = run_oracle(oracle, dll, render, output, frames, extra, ref,
                                      args.adapter, report_diff=args.tier != "exact", runner=runner,
-                                     warp=args.warp)
+                                     warp=args.warp, stable_power=args.stable_power,
+                                     warmup=warmup_frames)
                 case = summarize_case(
                     name, render, output, frames, extra, run, tier=args.tier,
                     flip_means=flip_means, flip_p99s=flip_p99s, flip_error=flip_error,
@@ -838,6 +911,14 @@ def main(argv: list[str] | None = None) -> int:
                         provider_version = str(data["provider_version"])
                     if provider_version_id is None and data.get("provider_version_id") is not None:
                         provider_version_id = int(data["provider_version_id"])
+                    if data.get("vram_mb") is not None:
+                        vram_mb = max(vram_mb, int(data.get("vram_mb") or 0))
+                    if data.get("uma"):
+                        uma = True
+                    if data.get("stable_power_active"):
+                        stable_power_active = True
+                    if data.get("warmup_frames") is not None:
+                        warmup_frames = int(data["warmup_frames"])
                     ref_info = data.get("ref")
                     if ref is not None and ref_version is None and isinstance(ref_info, dict):
                         if ref_info.get("provider_version"):
@@ -848,6 +929,7 @@ def main(argv: list[str] | None = None) -> int:
                     run = run_oracle(
                         oracle, dll, render, output, frames, ["--stages"], ref, args.adapter,
                         report_diff=args.tier != "exact", runner=runner, warp=args.warp,
+                        stable_power=args.stable_power, warmup=warmup_frames,
                     )
                     timings.append(summarize_timing(name, render, output, frames, run))
                     data = run.get("data")
@@ -865,6 +947,13 @@ def main(argv: list[str] | None = None) -> int:
     except TimeoutError as exc:
         print(f"[fatal] {exc}", file=sys.stderr)
         return 2
+
+    if args.stable_power and not stable_power_active:
+        print(
+            "[warn] --stable-power requested but unavailable (Developer Mode off?); "
+            "clocks unlocked, expect higher variance",
+            file=sys.stderr,
+        )
 
     baseline_cases: dict[str, Any] = {}
     if args.baseline:
@@ -926,12 +1015,29 @@ def main(argv: list[str] | None = None) -> int:
     print(f"overall: {'PASS' if all_passed else 'FAIL'}")
 
     if args.json_out:
+        # measured_frames = total frames actually measured (readback) across the
+        # correctness cases; warmup_frames = per-case unmeasured warmup count.
+        measured_frames = sum(len(c.get("fnv") or []) for c in cases)
+        git_sha = args.git_sha if args.git_sha is not None else _default_git_sha()
+        release_tag = (
+            args.release_tag if args.release_tag is not None else _default_release_tag()
+        )
         report = {
+            "report_schema_version": REPORT_SCHEMA_VERSION,
             "schema": SCHEMA,
             "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "git_sha": git_sha,
+            "release_tag": release_tag,
+            "target_id": args.target or provider_version or "",
             "adapter": adapter,
             "pci_id": pci_id,
             "driver_version": driver_version,
+            "vram_mb": vram_mb,
+            "uma": uma,
+            "stable_power_active": stable_power_active,
+            "warmup_frames": warmup_frames,
+            "measured_frames": measured_frames,
+            "suite_hash": compute_suite_hash(cases),
             "environment": env_info,
             "provider": {
                 "dll": dll.name,

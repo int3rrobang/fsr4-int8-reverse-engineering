@@ -3,7 +3,10 @@
 """Validate a verify_dll.py JSON report (`fsr4_gpu_verify_v1`) for PR submission.
 
 Checks:
-  1. Schema & required top-level fields (`fsr4_gpu_verify_v1`).
+  1. Schema & required top-level fields (`fsr4_gpu_verify_v1`,
+     `report_schema_version == 1`, git/release/target ids, VRAM/UMA,
+     stable-power, warmup/measured frames, and `suite_hash` matching the
+     canonical ordered case list).
   2. All 14 canonical matrix cases present and passing (`all_passed == True`).
   3. Privacy hygiene: no absolute local paths (Windows drive letters, `/home/`, `/Users/`).
   4. Optional `--target <name>`: verifies `report["tier"]` matches the target's
@@ -17,6 +20,7 @@ Exit codes: 0 = valid; 1 = validation failure; 2 = usage / I/O error.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -28,6 +32,7 @@ PROVIDER_DIR = HERE.parent.parent
 SHADERS_DIR = PROVIDER_DIR / "shaders"
 
 EXPECTED_SCHEMA = "fsr4_gpu_verify_v1"
+EXPECTED_REPORT_SCHEMA_VERSION = 1
 VALID_TIERS = ("exact", "inexact", "approximate")
 TIER_STRICTNESS = {"exact": 0, "inexact": 1, "approximate": 2}
 EXPECTED_CASES = (
@@ -58,6 +63,29 @@ BUILTIN_TIERS = {
     "vega-fix": "exact",
     "vega-fp16": "approximate",
 }
+
+
+def compute_suite_hash(cases: list[dict[str, Any]]) -> str:
+    """Deterministic SHA-256 over the ordered benchmark case list.
+
+    Must stay byte-identical to `verify_dll.compute_suite_hash` and
+    `provider/scripts/run_report.ps1`: canonical JSON list of
+    `{name, render, output, frames, flags}` objects in case order, keys sorted,
+    compact separators.
+    """
+    canon = [
+        {
+            "name": c.get("name"),
+            "render": c.get("render"),
+            "output": c.get("output"),
+            "frames": c.get("frames"),
+            "flags": list(c.get("flags") or []),
+        }
+        for c in cases
+        if isinstance(c, dict)
+    ]
+    payload = json.dumps(canon, sort_keys=True, separators=(",", ":")).encode("utf8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def resolve_target_tier(target_name: str, targets_root: Path = SHADERS_DIR / "targets") -> str:
@@ -117,6 +145,39 @@ def validate_report(
     if report.get("schema") != EXPECTED_SCHEMA:
         errors.append(f"unexpected schema: {report.get('schema')!r} (want {EXPECTED_SCHEMA!r})")
 
+    version = report.get("report_schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != EXPECTED_REPORT_SCHEMA_VERSION:
+        errors.append(
+            f"unsupported report_schema_version: {version!r} "
+            f"(want {EXPECTED_REPORT_SCHEMA_VERSION})"
+        )
+
+    # Required metadata keys (key must exist; git_sha/release_tag may be null).
+    for key in ("git_sha", "release_tag"):
+        if key not in report:
+            errors.append(f"missing required field {key!r}")
+        elif report[key] is not None and not isinstance(report[key], str):
+            errors.append(f"field {key!r} must be a string or null")
+    for key in ("target_id", "pci_id", "driver_version"):
+        val = report.get(key)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"missing or empty {key!r} field")
+    vram = report.get("vram_mb")
+    if isinstance(vram, bool) or not isinstance(vram, (int, float)) or vram < 0:
+        errors.append(f"field 'vram_mb' must be a non-negative number (got {vram!r})")
+    for key in ("uma", "stable_power_active"):
+        if not isinstance(report.get(key), bool):
+            errors.append(f"field {key!r} must be a boolean (got {report.get(key)!r})")
+    warmup = report.get("warmup_frames")
+    if isinstance(warmup, bool) or not isinstance(warmup, int) or warmup < 0:
+        errors.append(f"field 'warmup_frames' must be a non-negative integer (got {warmup!r})")
+    measured = report.get("measured_frames")
+    if isinstance(measured, bool) or not isinstance(measured, int) or measured <= 0:
+        errors.append(f"field 'measured_frames' must be a positive integer (got {measured!r})")
+    suite_hash = report.get("suite_hash")
+    if not isinstance(suite_hash, str) or not suite_hash.strip():
+        errors.append("missing or empty 'suite_hash' field")
+
     tier = report.get("tier")
     if tier not in VALID_TIERS:
         errors.append(f"invalid tier: {tier!r} (want one of {VALID_TIERS})")
@@ -140,6 +201,13 @@ def validate_report(
     if not isinstance(cases, list) or not cases:
         errors.append("report 'cases' must be a non-empty list")
     else:
+        if isinstance(suite_hash, str) and suite_hash.strip():
+            expected_hash = compute_suite_hash(cases)
+            if suite_hash != expected_hash:
+                errors.append(
+                    f"suite_hash mismatch: report has {suite_hash!r}, "
+                    f"computed {expected_hash!r} from cases"
+                )
         seen = {c.get("name") for c in cases if isinstance(c, dict)}
         if not allow_partial_cases:
             missing = [c for c in EXPECTED_CASES if c not in seen]
@@ -184,6 +252,21 @@ def format_markdown(report: dict[str, Any], speedups: dict[str, float] | None = 
     runtime = env.get("runtime")
     os_runtime = f"{os_name} ({runtime})" if runtime and runtime != "native" else os_name
     dxc_version = env.get("dxc_version") or "—"
+    schema_version = report.get("report_schema_version")
+    schema = report.get("schema") or EXPECTED_SCHEMA
+    git_sha = report.get("git_sha") or "—"
+    release_tag = report.get("release_tag") or "—"
+    target_id = report.get("target_id") or "—"
+    vram_mb = report.get("vram_mb")
+    vram_s = f"{int(vram_mb)} MB" if isinstance(vram_mb, (int, float)) else "—"
+    uma = report.get("uma")
+    uma_s = "true" if uma is True else ("false" if uma is False else "—")
+    stable_power = report.get("stable_power_active")
+    stable_s = "true" if stable_power is True else ("false" if stable_power is False else "—")
+    warmup_frames = report.get("warmup_frames")
+    measured_frames = report.get("measured_frames")
+    frames_s = f"{warmup_frames} / {measured_frames}"
+    suite_hash = report.get("suite_hash") or "—"
 
     def _fmt(val: Any, suffix: str = "", digits: int = 2) -> str:
         if isinstance(val, (int, float)):
@@ -198,9 +281,16 @@ def format_markdown(report: dict[str, Any], speedups: dict[str, float] | None = 
     lines = [
         "| Field | Value |",
         "| --- | --- |",
+        f"| Report Schema | `{schema}` (report_schema_version {schema_version}) |",
+        f"| Git SHA / Release | `{git_sha}` / `{release_tag}` |",
+        f"| Target | `{target_id}` |",
         f"| Adapter | `{adapter}` |",
         f"| PCI ID | `{pci_id}` |",
         f"| Driver | `{driver_version}` |",
+        f"| VRAM / UMA | `{vram_s}` / `{uma_s}` |",
+        f"| Stable Power | `{stable_s}` |",
+        f"| Warmup / Measured Frames | {frames_s} |",
+        f"| Suite Hash | `{suite_hash}` |",
         f"| OS / Runtime | `{os_runtime}` |",
         f"| DXC | `{dxc_version}` |",
         f"| Provider / Ref | `{provider}` vs `{ref_dll}` |",
