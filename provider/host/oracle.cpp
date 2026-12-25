@@ -988,7 +988,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         D3D12_FEATURE_DATA_ARCHITECTURE arch{};
         arch.NodeIndex = 0;
         if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch,
-                                                  sizeof(arch))))
+                                                  (UINT)sizeof(arch))))
             r.uma = arch.UMA != FALSE;
     }
 
