@@ -5,3 +5,4 @@ EXPORTS
     ffxDestroyContext @3
     ffxDispatch @4
     ffxQuery @5
+    OptiPluginInit @6

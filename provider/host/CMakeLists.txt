@@ -37,7 +37,9 @@ if(FSR411_BUILD_PROVIDER)
   option(FSR411_VEGA_OPT "Build Vega/GCN5 FP32-matmul optimized Lite target (294912 B t18)" OFF)
   option(FSR411_VEGA_FAST "Build Vega/GCN5 packed-FP16 approximate Lite target (12-pass, 131072 B t18)" OFF)
 
-  # FFX-compatible provider DLL (5 exports at ordinals 1-5, see ffx411.def).
+  # FFX-compatible provider DLL. Lite builds also export OptiPluginInit @6
+  # (ffx411.def); Full 4.1.1 keeps the historical 5 exports @1..@5 only
+  # (ffx411_full.def) so its ABI/link stays unchanged.
   # NOTE: the output name must stay amd_fidelityfx_upscaler_dx12: game
   # backends locate the provider by filename. The built DLL is local-only
   # (*.dll is gitignored); never commit it.
@@ -46,6 +48,7 @@ if(FSR411_BUILD_PROVIDER)
       provider.cpp
       chain.cpp
       frame.cpp
+      runtime_config.cpp
       pass_table_impl.cpp
       "${FSR411_GEN_DIR}/shader_blobs.cpp"
       "${FSR411_GEN_DIR}/cas_variants.cpp"
@@ -56,9 +59,15 @@ if(FSR411_BUILD_PROVIDER)
       # Lite target; the vega_fast checkerboard blobs (mode 3) are emitted
       # only for t18_layout == "vega_fast" (see build_412_lite_dll.py).
       list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/reuse_blobs.cpp")
+      # OptiScaler plugin tab (exports OptiPluginInit @6, see ffx411.def).
+      list(APPEND FSR411_PROVIDER_SOURCES optiscaler_plugin.cpp)
       if(FSR411_VEGA_FAST)
           list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/checker_blobs.cpp")
       endif()
+      set(FSR411_DEF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ffx411.def")
+  else()
+      # Full 4.1.1: FFX exports @1..@5 only, no OptiPluginInit.
+      set(FSR411_DEF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ffx411_full.def")
   endif()
   add_library(fsr411_ffx SHARED ${FSR411_PROVIDER_SOURCES})
   target_include_directories(fsr411_ffx PRIVATE
@@ -84,12 +93,29 @@ if(FSR411_BUILD_PROVIDER)
   set_target_properties(fsr411_ffx PROPERTIES OUTPUT_NAME amd_fidelityfx_upscaler_dx12)
   set_target_properties(fsr411_ffx PROPERTIES PREFIX "")
   if(MSVC)
-      set_target_properties(fsr411_ffx PROPERTIES LINK_FLAGS "/DEF:${CMAKE_CURRENT_SOURCE_DIR}/ffx411.def")
+      set_target_properties(fsr411_ffx PROPERTIES LINK_FLAGS "/DEF:${FSR411_DEF_FILE}")
   elseif(MINGW)
-      # GNU ld consumes the .def directly; keeps all 5 FFX ordinals identical.
-      target_sources(fsr411_ffx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ffx411.def")
+      # GNU ld consumes the .def directly; keeps the FFX ordinals identical
+      # (Lite adds OptiPluginInit @6, Full stays @1..@5).
+      target_sources(fsr411_ffx PRIVATE "${FSR411_DEF_FILE}")
       target_link_options(fsr411_ffx PRIVATE ${FSR411_MINGW_LINK_OPTIONS})
   endif()
+endif()
+
+# OptiScaler ASI loader: loads the provider DLL next to the .asi (or in
+# <asi_dir>/fsr4_reimpl/), registers it as an FFX provider via
+# OptiProvider_Ffx and forwards OptiPluginInit to the DLL's plugin tab.
+# Independent of the FFX SDK and the provider build; exports only
+# OptiPluginInit (the OptiScaler sample's only required export).
+add_library(fsr4_reimpl SHARED asi_loader.cpp)
+target_include_directories(fsr4_reimpl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(fsr4_reimpl PRIVATE NOMINMAX)
+set_target_properties(fsr4_reimpl PROPERTIES PREFIX "" OUTPUT_NAME "fsr4_reimpl" SUFFIX ".asi")
+if(MSVC)
+  # Static CRT for the .asi (no VC runtime DLL dependency).
+  set_property(TARGET fsr4_reimpl PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+elseif(MINGW)
+  target_link_options(fsr4_reimpl PRIVATE ${FSR411_MINGW_LINK_OPTIONS})
 endif()
 
 # CPU-only smoke test: LoadLibrary + 5 exports + query paths (no GPU needed).

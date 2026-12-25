@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Tests for provider/host/runtime_config.{h,cpp}.
+
+Compiles the real runtime_config.cpp with a tiny C++ harness (g++/clang++/cl)
+and verifies precedence (env > UI > ini > defaults), preset mapping, ini
+comments/clamping, and unsupported-mode fallback. No GPU is required; the
+tests skip cleanly when no C++ compiler is available.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+HOST_DIR = REPO_ROOT / "provider" / "host"
+RUNTIME_CPP = HOST_DIR / "runtime_config.cpp"
+
+HARNESS = r'''
+#include "runtime_config.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+using namespace fsr411;
+
+static int g_fail = 0;
+#define CHECK(cond) do { if (!(cond)) { \
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++g_fail; } } while (0)
+static bool near(float a, float b) { return std::fabs(a - b) < 1e-6f; }
+
+static int EnvCase() {
+    RuntimeConfig& rc = RuntimeConfig::Instance();
+    rc.ResetForTesting();
+    rc.SetIniTextForTesting("preset=adaptive_checkerboard\nframe_skip=2\nchecker_adapt_thr=0.02\n");
+    rc.SetUiReuseMode(3);
+    rc.SetUiCheckerAdapt(true);
+    rc.SetUiCheckerFeather(1);
+    rc.SetUiCheckerAdaptThr(0.04f);
+    rc.SetUiFrameSkip(2);
+    const RuntimeValues v = rc.Values();
+    CHECK(v.reuseMode == 1);
+    CHECK(!v.checkerAdapt);
+    CHECK(v.checkerFeather == 2);
+    CHECK(near(v.checkerAdaptThr, 0.06f));
+    CHECK(v.frameSkip == 4);
+    CHECK(rc.EnvLocksReuseMode());
+    CHECK(rc.EnvLocksFrameSkip());
+    CHECK(rc.EnvLocksCheckerAdaptThr());
+    CHECK(rc.EnvLocksCheckerFeather());
+    CHECK(!rc.EnvLocksCheckerAdapt());
+    if (g_fail) return 1;
+    std::printf("OK\n");
+    return 0;
+}
+
+static int EnvCase2() {
+    RuntimeConfig& rc = RuntimeConfig::Instance();
+    rc.ResetForTesting();
+    rc.SetIniTextForTesting("checker_adapt_thr=0.03\n");
+    rc.SetUiCheckerAdaptThr(0.04f);
+    const RuntimeValues v = rc.Values();
+    CHECK(v.reuseMode == 3);
+    CHECK(v.checkerAdapt);
+    CHECK(near(v.checkerAdaptThr, kDefaultCheckerAdaptThr));
+    if (g_fail) return 1;
+    std::printf("OK\n");
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "envcase") == 0) return EnvCase();
+    if (argc > 1 && std::strcmp(argv[1], "envcase2") == 0) return EnvCase2();
+
+    // Defaults: quality/default, all lossy modes off.
+    RuntimeValues d = DefaultRuntimeValues();
+    CHECK(d.reuseMode == 0);
+    CHECK(!d.checkerAdapt);
+    CHECK(!d.checkerAdaptLog);
+    CHECK(near(d.checkerAdaptThr, 0.0125f));
+    CHECK(d.checkerFeather == 0);
+    CHECK(d.frameSkip == 0);
+
+    // Preset mapping.
+    RuntimeValues p = ParseIniText("preset = adaptive_checkerboard\n");
+    CHECK(p.reuseMode == 3);
+    CHECK(p.checkerAdapt);
+    CHECK(p.checkerFeather == 2);
+    CHECK(near(p.checkerAdaptThr, 0.0125f));
+    p = ParseIniText("preset=reuse\n");
+    CHECK(p.reuseMode == 1);
+    CHECK(!p.checkerAdapt);
+    p = ParseIniText("preset=checkerboard\n");
+    CHECK(p.reuseMode == 3);
+    CHECK(!p.checkerAdapt);
+    p = ParseIniText("preset=default\n");
+    CHECK(p.reuseMode == 0);
+
+    // Comments, blank lines, whitespace, BOM, inline comments, clamping.
+    const std::string ini =
+        "\xEF\xBB\xBF# comment line\n"
+        "; another comment\n"
+        "\n"
+        "  preset = adaptive_checkerboard  # inline comment\n"
+        "  reuse_mode = 3 ; trailing\n"
+        "checker_feather = 99\n"
+        "checker_adapt_thr = 0.02\n"
+        "frame_skip = -5\n"
+        "checker_adapt_log = on\n"
+        "unknown_key = whatever\n";
+    p = ParseIniText(ini);
+    CHECK(p.reuseMode == 3);
+    CHECK(p.checkerAdapt);
+    CHECK(p.checkerFeather == 4);
+    CHECK(near(p.checkerAdaptThr, 0.02f));
+    CHECK(p.frameSkip == 0);
+    CHECK(p.checkerAdaptLog);
+
+    // Bool spellings, invalid values, mode/thr clamps.
+    p = ParseIniText("checker_adapt = false\nchecker_adapt_log = yes\n"
+                     "reuse_mode = 2\nchecker_feather = -1\n"
+                     "checker_adapt_thr = -0.5\nframe_skip = abc\n");
+    CHECK(!p.checkerAdapt);
+    CHECK(p.checkerAdaptLog);
+    CHECK(p.reuseMode == 0);
+    CHECK(p.checkerFeather == 0);
+    CHECK(near(p.checkerAdaptThr, kDefaultCheckerAdaptThr));
+    CHECK(p.frameSkip == 0);
+
+    // Per-knob override wins over preset regardless of file order.
+    p = ResolveRuntimeValues(ParseIniText("reuse_mode=1\npreset=adaptive_checkerboard\n"),
+                             UiOverrides{}, EnvOverrides{}, true, true);
+    CHECK(p.reuseMode == 1);
+    CHECK(!p.checkerAdapt);
+    CHECK(!p.checkerAdaptLog);
+
+    // Precedence: ini < UI < env.
+    const RuntimeValues iniV = ParseIniText(
+        "preset=adaptive_checkerboard\nchecker_adapt_thr=0.03\nframe_skip=2\nchecker_adapt_log=1\n");
+    UiOverrides ui;
+    ui.hasPreset = true;
+    ui.preset = kPresetCheckerboard;
+    ui.hasCheckerAdaptThr = true;
+    ui.checkerAdaptThr = 0.04f;
+    ui.hasCheckerFeather = true;
+    ui.checkerFeather = 1;
+    ui.hasFrameSkip = true;
+    ui.frameSkip = 5;
+    RuntimeValues v = ResolveRuntimeValues(iniV, ui, EnvOverrides{}, true, true);
+    CHECK(v.reuseMode == 3);
+    CHECK(!v.checkerAdapt);
+    CHECK(v.checkerFeather == 1);
+    CHECK(near(v.checkerAdaptThr, 0.04f));
+    CHECK(v.frameSkip == 5);
+    CHECK(!v.checkerAdaptLog);
+
+    EnvOverrides env;
+    env.hasReuseMode = true;
+    env.reuseMode = 3;
+    env.hasCheckerAdapt = true;
+    env.checkerAdapt = true;
+    env.hasCheckerFeather = true;
+    env.checkerFeather = 2;
+    env.hasCheckerAdaptThr = true;
+    env.checkerAdaptThr = 0.05f;
+    env.hasFrameSkip = true;
+    env.frameSkip = 1;
+    v = ResolveRuntimeValues(iniV, ui, env, true, true);
+    CHECK(v.reuseMode == 3);
+    CHECK(v.checkerAdapt);
+    CHECK(v.checkerFeather == 2);
+    CHECK(near(v.checkerAdaptThr, 0.05f));
+    CHECK(v.frameSkip == 1);
+
+    // Env mode 0 wins over UI/ini and disables adaptive guard.
+    EnvOverrides envOff;
+    envOff.hasReuseMode = true;
+    envOff.reuseMode = 0;
+    envOff.hasCheckerAdapt = true;
+    envOff.checkerAdapt = true;
+    v = ResolveRuntimeValues(iniV, ui, envOff, true, true);
+    CHECK(v.reuseMode == 0);
+    CHECK(!v.checkerAdapt);
+
+    // Unsupported-mode fallback: no checker blobs (non-vega-fast Lite) or Full.
+    const RuntimeValues adaptIni = ParseIniText("preset=adaptive_checkerboard\n");
+    v = ResolveRuntimeValues(adaptIni, UiOverrides{}, EnvOverrides{}, true, false);
+    CHECK(v.reuseMode == 0);
+    CHECK(!v.checkerAdapt);
+    CHECK(!v.checkerAdaptLog);
+    v = ResolveRuntimeValues(adaptIni, UiOverrides{}, EnvOverrides{}, false, true);
+    CHECK(v.reuseMode == 0);
+    CHECK(!v.checkerAdapt);
+    v = ResolveRuntimeValues(adaptIni, UiOverrides{}, EnvOverrides{}, true, true);
+    CHECK(v.reuseMode == 3);
+    CHECK(v.checkerAdapt);
+    CHECK(v.checkerFeather == 2);
+
+    // Full 4.1.1 keeps frame_skip while reuse/checkerboard stay off.
+    EnvOverrides skipEnv;
+    skipEnv.hasFrameSkip = true;
+    skipEnv.frameSkip = 3;
+    v = ResolveRuntimeValues(adaptIni, UiOverrides{}, skipEnv, false, false);
+    CHECK(v.reuseMode == 0);
+    CHECK(!v.checkerAdapt);
+    CHECK(v.frameSkip == 3);
+
+    // Singleton: defaults -> ini -> UI overrides; ini reload never clobbers UI.
+    RuntimeConfig& rc = RuntimeConfig::Instance();
+    rc.ResetForTesting();
+    v = rc.Values();
+    CHECK(v.reuseMode == 0);
+    CHECK(v.frameSkip == 0);
+    CHECK(!rc.UiOverridesActive());
+    rc.SetIniTextForTesting("preset=reuse\nchecker_adapt_thr=0.02\nframe_skip=1\n");
+    v = rc.Values();
+    CHECK(v.reuseMode == 1);
+    CHECK(near(v.checkerAdaptThr, 0.02f));
+    CHECK(v.frameSkip == 1);
+    rc.SetUiPreset(kPresetAdaptiveCheckerboard);
+    rc.SetUiCheckerAdaptThr(0.04f);
+    rc.SetUiFrameSkip(3);
+    v = rc.Values();
+    CHECK(v.reuseMode == 3);
+    CHECK(v.checkerAdapt);
+    CHECK(v.checkerFeather == 2);
+    CHECK(near(v.checkerAdaptThr, 0.04f));
+    CHECK(v.frameSkip == 3);
+    CHECK(rc.UiOverridesActive());
+    rc.SetIniTextForTesting("preset=default\nchecker_adapt_thr=0.03\nframe_skip=0\n");
+    v = rc.Values();
+    CHECK(v.reuseMode == 3);
+    CHECK(v.checkerAdapt);
+    CHECK(near(v.checkerAdaptThr, 0.04f));
+    CHECK(v.frameSkip == 3);
+    rc.ClearUiOverrides();
+    v = rc.Values();
+    CHECK(v.reuseMode == 0);
+    CHECK(near(v.checkerAdaptThr, 0.03f));
+    CHECK(v.frameSkip == 0);
+    CHECK(!rc.UiOverridesActive());
+
+    // UI preset owns mode/adapt/feather; per-knob UI overrides layer on top.
+    rc.ResetForTesting();
+    rc.SetUiPreset(kPresetReuse);
+    rc.SetUiReuseMode(3);
+    rc.SetUiCheckerAdapt(true);
+    v = rc.Values();
+    CHECK(v.reuseMode == 3);
+    CHECK(v.checkerAdapt);
+    rc.SetUiPreset(kPresetReuse);
+    v = rc.Values();
+    CHECK(v.reuseMode == 1);
+    CHECK(!v.checkerAdapt);
+    rc.ResetForTesting();
+
+    if (g_fail) return 1;
+    std::printf("OK\n");
+    return 0;
+}
+'''
+
+
+def _find_compiler() -> tuple[str, str] | None:
+    for name in ("g++", "clang++", "c++"):
+        path = shutil.which(name)
+        if path:
+            return ("gxx", path)
+    cl = shutil.which("cl")
+    if cl and os.environ.get("INCLUDE"):
+        return ("cl", cl)
+    return None
+
+
+class TestRuntimeConfig(unittest.TestCase):
+    _tmp: tempfile.TemporaryDirectory | None = None
+    _exe: Path | None = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        comp = _find_compiler()
+        if comp is None or not RUNTIME_CPP.is_file():
+            raise unittest.SkipTest("no C++ compiler available (g++/clang++/cl)")
+        cls._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls._tmp.name)
+        harness = tmp / "runtime_config_harness.cpp"
+        harness.write_text(HARNESS, encoding="utf8")
+        exe = tmp / ("runtime_config_harness.exe" if os.name == "nt" else "runtime_config_harness")
+        kind, cc = comp
+        if kind == "gxx":
+            cmd = [
+                cc, "-std=c++17", "-O0",
+                "-DFSR411_LITE_1080=1", "-DFSR411_VEGA_FAST=1",
+                f"-I{HOST_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(exe),
+            ]
+            cwd = None
+        else:
+            cmd = [
+                cc, "/nologo", "/std:c++17", "/EHsc",
+                "/DFSR411_LITE_1080=1", "/DFSR411_VEGA_FAST=1",
+                "/I", str(HOST_DIR), str(harness), str(RUNTIME_CPP),
+                f"/Fe:{exe.name}",
+            ]
+            cwd = str(tmp)
+        proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+        if proc.returncode != 0:
+            cls._tmp.cleanup()
+            cls._tmp = None
+            raise AssertionError(
+                f"runtime_config harness compile failed:\n{proc.stdout}\n{proc.stderr}"
+            )
+        cls._exe = exe
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls._tmp is not None:
+            cls._tmp.cleanup()
+            cls._tmp = None
+
+    def _run(self, *args: str, extra_env: dict[str, str] | None = None) -> None:
+        assert self._exe is not None
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FSR411_")}
+        if extra_env:
+            env.update(extra_env)
+        proc = subprocess.run([str(self._exe), *args], capture_output=True, text=True, env=env)
+        self.assertEqual(proc.returncode, 0, f"harness failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("OK", proc.stdout)
+
+    def test_defaults_presets_clamping_and_fallback(self) -> None:
+        self._run()
+
+    def test_env_overrides_ui_and_ini(self) -> None:
+        self._run(
+            "envcase",
+            extra_env={
+                "FSR411_REUSE_MODE": "1",
+                "FSR411_FRAME_SKIP": "4",
+                "FSR411_CHECKER_ADAPT_THR": "0.06",
+                "FSR411_CHECKER_FEATHER": "2",
+            },
+        )
+
+    def test_env_invalid_threshold_keeps_default(self) -> None:
+        self._run(
+            "envcase2",
+            extra_env={
+                "FSR411_REUSE_MODE": "3",
+                "FSR411_CHECKER_ADAPT": "1",
+                "FSR411_CHECKER_ADAPT_THR": "0",
+            },
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

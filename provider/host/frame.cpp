@@ -5,6 +5,7 @@
 // CBVs from embedded measured bytes, deterministic internal state cycle
 // (UAV at dispatch start, transitions recorded on the caller list).
 #include "provider.h"
+#include "runtime_config.h"
 #include "pass_table.h"
 #include "ae_blob.inc"
 #include "cas_blob.inc"
@@ -279,25 +280,21 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     // CAS PSO for the selected colour space / AE axis (see RecreateCasPso).
     if (!RecreateCasPso(err)) return false;
 #if FSR411_LITE_1080
-    // V4 temporal-reuse shells (FSR411_REUSE_MODE=1, opt-in, default off):
-    // per-colourspace PSOs on the POST root (rootPost_: UAV12 + SRV19 + root
-    // CBV b1), a 31-desc heap, and a second RGBA16F history for the ping-pong.
+    // V4 temporal-reuse shells (FSR411_REUSE_MODE=1 / preset=reuse, opt-in,
+    // default off): per-colourspace PSOs on the POST root (rootPost_: UAV12 +
+    // SRV19 + root CBV b1), a 31-desc heap, and a second RGBA16F history for
+    // the ping-pong. Values come from RuntimeConfig (env > UI > ini > defaults).
     {
-        const char* env = getenv("FSR411_REUSE_MODE");
-        const int rm = env ? atoi(env) : 0;
-        reuseMode_ = (rm == 1);
+        RuntimeConfig& rc = RuntimeConfig::Instance();
+        rc.Tick();
+        const RuntimeValues cfg = rc.Values();
+        reuseMode_ = (cfg.reuseMode == 1);
 #if FSR411_VEGA_FAST
-        checkerMode_ = (rm == 3);
-        // V6 P6 adaptive checker guard + warp seam experiment: both env-gated
-        // on top of mode 3; default and mode 3 as shipped are untouched.
-        const char* ad = getenv("FSR411_CHECKER_ADAPT");
-        checkerAdapt_ = checkerMode_ && ad && atoi(ad) != 0;
-        const char* al = getenv("FSR411_CHECKER_ADAPT_LOG");
-        checkerAdaptLog_ = checkerAdapt_ && al && atoi(al) != 0;
-        const char* at = getenv("FSR411_CHECKER_ADAPT_THR");
-        if (at && atof(at) > 0.0) checkerAdaptThr_ = (float)atof(at);
-        const char* fe = getenv("FSR411_CHECKER_FEATHER");
-        checkerFeather_ = fe ? (uint32_t)strtoul(fe, nullptr, 0) : 0u;
+        checkerMode_ = (cfg.reuseMode == 3);
+        checkerAdapt_ = checkerMode_ && cfg.checkerAdapt;
+        checkerAdaptLog_ = checkerAdapt_ && cfg.checkerAdaptLog;
+        checkerAdaptThr_ = cfg.checkerAdaptThr;
+        checkerFeather_ = cfg.checkerFeather;
 #endif
     }
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
@@ -322,84 +319,97 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     }
 #endif  // FSR411_LITE_1080
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
-    // V5 checkerboard mode 3 shells (only created when env selects mode 3 so
-    // the default/mode-1 init is untouched): recurrent ping-pong spare +
-    // tiled-chain / POST_B / warp PSOs (two parities each).
-    if (checkerMode_) {
-        if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, maxUpW, maxUpH, true,
-                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &rec2Tex_, err)) return false;
-        auto makePso = [&](ID3D12RootSignature* rs, const struct fsr411_checker_blob& bl,
-                           ID3D12PipelineState** out, const char* what) -> bool {
-            if (!bl.dxbc || bl.size <= 4) { FSR411_THROW(err, std::string("empty checker blob: ") + what); return false; }
-            D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
-            psd.pRootSignature = rs;
-            psd.CS.pShaderBytecode = bl.dxbc;
-            psd.CS.BytecodeLength = bl.size;
-            psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-            if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(out))))
-                FSR411_THROW(err, std::string("create checker PSO: ") + what);
-            return true;
-        };
-        const struct fsr411_checker_blob* passBlobs[5] = {
-            fsr411_checker_pass1, fsr411_checker_pass2, fsr411_checker_pass3a,
-            fsr411_checker_pass3b, fsr411_checker_posta,
-        };
-        ID3D12RootSignature* passRoots[5] = {
-            rootNoCbv_, rootCompute_, rootCompute_, rootCompute_, rootPost_,
-        };
-        for (int i = 0; i < 5; ++i)
-            for (int p = 0; p < 2; ++p)
-                if (!makePso(passRoots[i], passBlobs[i][p], &checkerPSO_[i][p], "pass")) return false;
-        for (int cs = 0; cs < 4; ++cs) {
-            for (int p = 0; p < 2; ++p) {
-                if (!makePso(rootPost_, fsr411_checker_postb_blobs[cs][p],
-                             &checkerPostPSO_[cs][p], "postb")) return false;
-                // seam variant selected at init (0 = shipped warp blob)
-                if (!makePso(rootPost_, fsr411_checker_warp_blobs[cs][p][checkerFeather_ & 3u],
-                             &checkerWarpPSO_[cs][p], "warp")) return false;
-            }
-        }
-        // V6 P6 adaptive guard shells (only when FSR411_CHECKER_ADAPT=1): the
-        // 16-B result buffer (default heap, raw UAV) + its readback mirror,
-        // zero-seeded so a Map before the first completed copy never triggers.
-        if (checkerAdapt_) {
-            D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
-            D3D12_RESOURCE_DESC bd = {};
-            bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            bd.Width = 64; bd.Height = 1; bd.DepthOrArraySize = 1; bd.MipLevels = 1;
-            bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            ComPtr<ID3D12Resource> gout;
-            if (FAILED(device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&gout))))
-                FSR411_THROW(err, "create checker guard result");
-            guardOut_ = gout.Detach();
-            hp.Type = D3D12_HEAP_TYPE_READBACK;
-            bd.Flags = D3D12_RESOURCE_FLAG_NONE;
-            ComPtr<ID3D12Resource> grb;
-            if (FAILED(device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
-                    D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&grb))))
-                FSR411_THROW(err, "create checker guard readback");
-            guardRb_ = grb.Detach();
-            {
-                void* p = nullptr; D3D12_RANGE rr{0, 16};
-                if (SUCCEEDED(guardRb_->Map(0, &rr, &p))) {
-                    memset(p, 0, 16);
-                    D3D12_RANGE wr{0, 16};
-                    guardRb_->Unmap(0, &wr);
-                }
-            }
-            if (!makePso(rootPost_, fsr411_checker_guard, &guardPSO_, "guard")) return false;
-            D3D12_DESCRIPTOR_HEAP_DESC hd = {};
-            hd.NumDescriptors = 31; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-            hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
-            if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&guardHeap_))))
-                FSR411_THROW(err, "create checker guard heap");
-        }
-    }
+    // V5 checkerboard mode 3 shells are created lazily by EnsureCheckerShells:
+    // here when mode 3 is active at create time, or from RecordFrameDispatch
+    // when a live UI/hot-reload change requests mode 3 later. The default and
+    // mode-1 init stay untouched.
+    if (checkerMode_ && !EnsureCheckerShells(maxUpW, maxUpH, err)) return false;
 #endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
     return true;
 }
+
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+bool Provider::EnsureCheckerShells(uint32_t maxUpW, uint32_t maxUpH, std::string* err) {
+    if (checkerShellsBuilt_) return true;
+    // Recurrent ping-pong spare + tiled-chain / POST_B / warp PSOs (two
+    // parities x all four seam variants so live feather changes need no PSO
+    // rebuild) + adaptive guard shells (always built so the guard can be
+    // toggled live).
+    if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, maxUpW, maxUpH, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &rec2Tex_, err)) return false;
+    auto makePso = [&](ID3D12RootSignature* rs, const struct fsr411_checker_blob& bl,
+                       ID3D12PipelineState** out, const char* what) -> bool {
+        if (!bl.dxbc || bl.size <= 4) { FSR411_THROW(err, std::string("empty checker blob: ") + what); return false; }
+        D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
+        psd.pRootSignature = rs;
+        psd.CS.pShaderBytecode = bl.dxbc;
+        psd.CS.BytecodeLength = bl.size;
+        psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+        if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(out))))
+            FSR411_THROW(err, std::string("create checker PSO: ") + what);
+        return true;
+    };
+    const struct fsr411_checker_blob* passBlobs[5] = {
+        fsr411_checker_pass1, fsr411_checker_pass2, fsr411_checker_pass3a,
+        fsr411_checker_pass3b, fsr411_checker_posta,
+    };
+    ID3D12RootSignature* passRoots[5] = {
+        rootNoCbv_, rootCompute_, rootCompute_, rootCompute_, rootPost_,
+    };
+    for (int i = 0; i < 5; ++i)
+        for (int p = 0; p < 2; ++p)
+            if (!makePso(passRoots[i], passBlobs[i][p], &checkerPSO_[i][p], "pass")) return false;
+    for (int cs = 0; cs < 4; ++cs) {
+        for (int p = 0; p < 2; ++p) {
+            if (!makePso(rootPost_, fsr411_checker_postb_blobs[cs][p],
+                         &checkerPostPSO_[cs][p], "postb")) return false;
+            for (int s = 0; s < 4; ++s) {
+                if (!makePso(rootPost_, fsr411_checker_warp_blobs[cs][p][s],
+                             &checkerWarpPSO_[cs][p][s], "warp")) return false;
+            }
+        }
+    }
+    // V6 P6 adaptive guard shells: the 16-B result buffer (default heap, raw
+    // UAV) + its readback mirror, zero-seeded so a Map before the first
+    // completed copy never triggers.
+    {
+        D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC bd = {};
+        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        bd.Width = 64; bd.Height = 1; bd.DepthOrArraySize = 1; bd.MipLevels = 1;
+        bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        ComPtr<ID3D12Resource> gout;
+        if (FAILED(device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&gout))))
+            FSR411_THROW(err, "create checker guard result");
+        guardOut_ = gout.Detach();
+        hp.Type = D3D12_HEAP_TYPE_READBACK;
+        bd.Flags = D3D12_RESOURCE_FLAG_NONE;
+        ComPtr<ID3D12Resource> grb;
+        if (FAILED(device_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&grb))))
+            FSR411_THROW(err, "create checker guard readback");
+        guardRb_ = grb.Detach();
+        {
+            void* p = nullptr; D3D12_RANGE rr{0, 16};
+            if (SUCCEEDED(guardRb_->Map(0, &rr, &p))) {
+                memset(p, 0, 16);
+                D3D12_RANGE wr{0, 16};
+                guardRb_->Unmap(0, &wr);
+            }
+        }
+        if (!makePso(rootPost_, fsr411_checker_guard, &guardPSO_, "guard")) return false;
+        D3D12_DESCRIPTOR_HEAP_DESC hd = {};
+        hd.NumDescriptors = 31; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&guardHeap_))))
+            FSR411_THROW(err, "create checker guard heap");
+    }
+    checkerShellsBuilt_ = true;
+    return true;
+}
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
 
 bool Provider::CreateCasPso(const unsigned char* dxbc, uint32_t size, std::string* err) {
     if (!dxbc || size <= 4) FSR411_THROW(err, "empty CAS blob");
@@ -1093,9 +1103,10 @@ bool Provider::RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindi
         !b.depthTex || !b.colorTex || !b.expoTex || !b.outTex || !b.recTex)
         FSR411_THROW(err, "checker warp shells/bindings missing");
     const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
-    ID3D12PipelineState* pso = checkerWarpPSO_[cs][checkerParity_ & 1u]
-                                ? checkerWarpPSO_[cs][checkerParity_ & 1u]
-                                : checkerWarpPSO_[0][checkerParity_ & 1u];
+    const uint32_t seam = checkerFeather_ & 3u;
+    ID3D12PipelineState* pso = checkerWarpPSO_[cs][checkerParity_ & 1u][seam]
+                                ? checkerWarpPSO_[cs][checkerParity_ & 1u][seam]
+                                : checkerWarpPSO_[0][checkerParity_ & 1u][seam];
     if (!pso) FSR411_THROW(err, "checker warp PSO missing");
     ID3D12Resource* outRes = toCasTemp ? casTemp_ : b.outTex;
     const DXGI_FORMAT outFmt = toCasTemp ? DXGI_FORMAT_R16G16B16A16_FLOAT
@@ -1198,16 +1209,31 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
                                    float aePreExposure,
                                    uint32_t renderW, uint32_t renderH) {
     if (ring < 0 || ring > 2) FSR411_THROW(err, "ring out of range");
+    // Hot-reload hook: once per frame, poll the fsr4_lite.ini sidecar mtime
+    // (every 60 frames) and resolve env > UI > ini > defaults.
+    RuntimeConfig& runtimeCfg = RuntimeConfig::Instance();
+    runtimeCfg.Tick();
+    const RuntimeValues cfg = runtimeCfg.Values();
+#if FSR411_LITE_1080
+    reuseMode_ = (cfg.reuseMode == 1);
+#if FSR411_VEGA_FAST
+    checkerMode_ = (cfg.reuseMode == 3);
+    checkerAdapt_ = checkerMode_ && cfg.checkerAdapt;
+    checkerAdaptLog_ = checkerAdapt_ && cfg.checkerAdaptLog;
+    checkerAdaptThr_ = cfg.checkerAdaptThr;
+    checkerFeather_ = cfg.checkerFeather;
+    if (checkerMode_ && !checkerShellsBuilt_) {
+        if (!EnsureCheckerShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err)) return false;
+    }
+#endif
+#endif
     // V3 experiment (temporal frame skip, cf. zgauthier lossy / HelixSR
-    // DeepReuse): env FSR411_FRAME_SKIP=N skips the whole frame on every
-    // (N+1)-th dispatch, leaving the caller's output texture holding the
-    // previous frame's result (the oracle reuses one output texture).
+    // DeepReuse): frame_skip=N (env FSR411_FRAME_SKIP or fsr4_lite.ini) skips
+    // the whole frame on every (N+1)-th dispatch, leaving the caller's output
+    // texture holding the previous frame's result (the oracle reuses one
+    // output texture).
     {
-        static int skipN = -1;
-        if (skipN < 0) {
-            const char* e = getenv("FSR411_FRAME_SKIP");
-            skipN = e ? atoi(e) : 0;
-        }
+        const int skipN = cfg.frameSkip;
         if (skipN > 0) {
             const bool skip = (skipCount_ % (uint32_t)(skipN + 1)) != 0;
             ++skipCount_;
@@ -1220,7 +1246,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         }
     }
 #if FSR411_LITE_1080
-    // V4 temporal reuse (FSR411_REUSE_MODE=1, opt-in): odd frames (never the
+    // V4 temporal reuse (reuse_mode=1 / FSR411_REUSE_MODE=1, opt-in): odd frames (never the
     // reset frame) replace the whole chain with the single reuse pass; a
     // sharpened frame routes the result through the CAS temp like POST does.
     if (reuseMode_ && !lastReset_ && (reuseCount_ & 1u)) {
@@ -1240,7 +1266,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     ++reuseCount_;
 #endif  // FSR411_LITE_1080
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
-    // V5 checkerboard mode 3 (FSR411_REUSE_MODE=3, opt-in): active 50%
+    // V5 checkerboard mode 3 (reuse_mode=3 / FSR411_REUSE_MODE=3, opt-in): active 50%
     // 16x16-cell (half-res) tiles per frame; reset frames and non-standard
     // tables / odd tile-column widths run the untouched full chain.
     checkerActive_ = false;

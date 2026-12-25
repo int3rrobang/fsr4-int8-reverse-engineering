@@ -23,6 +23,7 @@
 | `evidence411/up/` | Proof records for the nine Ultra Performance kernels per output class: two 1080 records plus 18 per-kernel records for 2160 and 4320 | Yes |
 | `evidence411/411_public_dll_build.json` | What the public build compiled, carved and checked, and what it did not verify (GPU dispatch) | Yes |
 | [`FSR412_LITE_NOTES.md`](FSR412_LITE_NOTES.md) | How the 10-pass FSR 4.1.2 Lite reimplementation is built, verified and tuned (`fp32-exact` (alias `vega-opt`) / `vega-fast` targets) | Yes |
+| [`../provider/host/README.md`](../provider/host/README.md) | Provider host build, runtime config precedence (`fsr4_lite.ini`, env, plugin tab), and OptiScaler plugin/ASI install (`fsr4_reimpl.asi`) | Yes |
 | [`VEGA_FAST_RESEARCH.md`](VEGA_FAST_RESEARCH.md) | Vega 8 packed-FP16 research: per-pass design, RGA findings, measured speedups and traps | Yes |
 | [`VEGA_FAST_V6_SCORECARD.md`](VEGA_FAST_V6_SCORECARD.md) | V6 scorecard: 1080p timing + quality ladder (legacy/dev/real HDR-FLIP/held-out) for default, `MODE=3` and adaptive guard | Yes |
 | [`HELIXSR_VEGA_SCORE.md`](HELIXSR_VEGA_SCORE.md) | Head-to-head scoring of HelixSR 3.4.1 on Vega 8 against the same ladder and timing harness | Yes |

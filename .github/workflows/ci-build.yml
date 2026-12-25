@@ -152,6 +152,7 @@ jobs:
           for exe in \
             "$RUNNER_TEMP/host-tools/ffx_oracle.exe" \
             "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" \
+            "$RUNNER_TEMP/host-tools/fsr4_reimpl.asi" \
             "$RUNNER_TEMP/chain-bench/chain_bench.exe" \
             "$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe"; do
             test -f "$exe" || { echo "ERROR: missing built tool $exe"; exit 1; }
@@ -169,6 +170,7 @@ jobs:
           path: |
             ${{ runner.temp }}/host-tools/ffx_oracle.exe
             ${{ runner.temp }}/host-tools/ffx411_smoke.exe
+            ${{ runner.temp }}/host-tools/fsr4_reimpl.asi
           retention-days: 1
 
   build-lite-target:
@@ -251,7 +253,7 @@ jobs:
           fi
           test -f "$dll" || { echo "ERROR: missing built DLL for ${{ matrix.target }}"; exit 1; }
           dump="$(x86_64-w64-mingw32-objdump -p "$dll")"
-          for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery; do
+          for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery OptiPluginInit; do
             if ! grep -qE "[[:space:]]$sym\$" <<< "$dump"; then
               echo "ERROR: ${{ matrix.target }} DLL is missing export $sym"
               exit 1

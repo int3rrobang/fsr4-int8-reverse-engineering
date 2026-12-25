@@ -373,6 +373,11 @@ public:
     // frame when the previous frame was a rapid pan / cut.
     bool RecordCheckerGuard(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                             int ring, std::string* err);
+    // Lazily creates the mode-3 checkerboard shells (rec2Tex_, tiled/POST_B/
+    // warp PSOs for all 4 seam variants, adaptive guard shells). Called from
+    // CreateFrameShells when mode 3 is active at create time and from
+    // RecordFrameDispatch when a live UI/hot-reload change selects it.
+    bool EnsureCheckerShells(uint32_t maxUpW, uint32_t maxUpH, std::string* err);
 #endif
     // CPU mirror of stock FsrRcasCon (+preExposure row): fills the 32-B
     // RcasConstants block. Bit-exact vs stock: con[0] is exp2f of the
@@ -586,7 +591,9 @@ private:
                                                  // shares reuseHeap_ in-frame)
     ID3D12PipelineState* checkerPSO_[5][2] = {};
     ID3D12PipelineState* checkerPostPSO_[4][2] = {};
-    ID3D12PipelineState* checkerWarpPSO_[4][2] = {};
+    // [colorspace][parity][seam variant 0..3]; selected by checkerFeather_ & 3.
+    ID3D12PipelineState* checkerWarpPSO_[4][2][4] = {};
+    bool checkerShellsBuilt_ = false;
 #endif
     // immediate-execution support
     ID3D12CommandQueue* queue_ = nullptr;

@@ -29,6 +29,70 @@ The output is `provider/host/build/Release/amd_fidelityfx_upscaler_dx12.dll`.
 The filename must stay as it is, because games find the provider by name. The
 DLL is gitignored. Never commit it.
 
+The same CMake project also builds `fsr4_reimpl.asi` (an OptiScaler ASI loader)
+by default for both MSVC and MinGW, including with
+`-DFSR411_BUILD_PROVIDER=OFF` (host tools only). It has no FFX SDK or codegen
+dependency and links the MinGW runtime statically (MSVC static CRT).
+
+## Runtime configuration
+
+`runtime_config.h` / `runtime_config.cpp` centralize every runtime knob
+(`reuseMode`, `checkerAdapt`, `checkerAdaptLog`, `checkerAdaptThr`,
+`checkerFeather`, `frameSkip`) with a fixed precedence:
+
+1. `FSR411_*` environment variables (always win): `FSR411_REUSE_MODE`,
+   `FSR411_CHECKER_ADAPT`, `FSR411_CHECKER_ADAPT_LOG`,
+   `FSR411_CHECKER_ADAPT_THR`, `FSR411_CHECKER_FEATHER`, `FSR411_FRAME_SKIP`.
+2. Live in-memory UI overrides from the OptiScaler **FSR4 Reimpl** tab.
+3. Sidecar `fsr4_lite.ini` next to the provider DLL (resolved via
+   `GetModuleHandleExW(FROM_ADDRESS)` + `GetModuleFileNameW`, no `DllMain`; never
+   auto-created). Its last-write time is checked with
+   `GetFileAttributesExW` once every 60 frames and reloaded between frames;
+   env/UI overrides still win, so a reload never clobbers them.
+4. Defaults: `default` preset, all lossy modes off.
+
+Presets: `default`, `reuse` (mode 1), `checkerboard` (mode 3),
+`adaptive_checkerboard` (mode 3 + `checker_adapt=1` + `checker_feather=2`).
+Per-knob keys (`reuse_mode`, `checker_adapt`, `checker_adapt_log`,
+`checker_feather`, `checker_adapt_thr`, `frame_skip`) override the preset.
+See [`fsr4_lite.ini.example`](fsr4_lite.ini.example) for all keys, clamping,
+and precedence comments. Values are clamped (`reuse_mode` in `{0,1,3}`,
+`checker_feather` 0..4, `frame_skip >= 0`, `checker_adapt_thr > 0`).
+
+Checkerboard blobs are only compiled for `FSR411_LITE_1080 && FSR411_VEGA_FAST`
+(`vega-fast`). Requesting mode 3 or `adaptive_checkerboard` on any other Lite
+target falls back to the untouched full chain (mode 0) instead of dispatching
+missing blobs; MV reuse (mode 1) is compiled for every Lite target. Full 4.1.1
+builds compile the same unit but disable reuse/checkerboard (only `frame_skip`
+applies), with zero warnings.
+
+## OptiScaler plugin and ASI
+
+- **Plugin tab:** `optiscaler_plugin.cpp` is compiled into Lite provider DLLs
+  only and exports `OptiPluginInit` at ordinal `@6` (`ffx411.def`). It registers
+  the **FSR4 Reimpl** tab under PLUGINS (Preset, Adaptive guard, Feather, Adapt
+  threshold, Frame skip, Reset), persists settings in OptiScaler.ini under
+  `[Plugin.<name>]`, and drives the RuntimeConfig UI layer live. Checkerboard
+  widgets are greyed out when the target does not compile checkerboard blobs.
+  Full 4.1.1 uses `ffx411_full.def` and keeps its historical exports `@1..@5`
+  unchanged.
+- **ASI loader:** `asi_loader.cpp` builds `fsr4_reimpl.asi` (exports only
+  `OptiPluginInit`, matching the OptiScaler sample; no `InitializeASI` needed).
+  It resolves its own directory via `GetModuleFileNameW`, loads
+  `<asi_dir>\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` with fallback
+  `<asi_dir>\amd_fidelityfx_upscaler_dx12.dll`, registers `FSR4 Reimpl` as an
+  `OptiProvider_Ffx` provider (guarded with `OPTI_API_HAS(api, RegisterProvider)`;
+  FFX exports resolved by name with ordinal 1..5 fallback), and forwards
+  `OptiPluginInit` to the loaded DLL so the tab code is not duplicated. The DLL
+  module handle is kept alive for the process lifetime.
+- **Install:** for the custom-folder route copy the DLL to
+  `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`; for the ASI route
+  copy `fsr4_reimpl.asi` to `plugins\` (with `LoadAsiPlugins=true`) and the DLL
+  to `plugins\fsr4_reimpl\` or next to the `.asi`. Copy
+  `fsr4_lite.ini.example` next to the DLL as `fsr4_lite.ini` for sidecar config.
+- **Vendored SDK header:** [`third_party/optiscaler_plugin.h`](third_party/optiscaler_plugin.h)
+  (MIT, API v3, upstream commit in [`third_party/README.md`](third_party/README.md)).
+
 ## What goes into the DLL
 
 | Piece | Where it comes from |

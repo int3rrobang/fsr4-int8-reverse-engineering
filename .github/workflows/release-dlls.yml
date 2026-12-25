@@ -163,7 +163,7 @@ jobs:
             fi
             test -f "$dll" || { echo "ERROR: missing built DLL for $target"; exit 1; }
             dump="$(x86_64-w64-mingw32-objdump -p "$dll")"
-            for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery; do
+            for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery OptiPluginInit; do
               if ! grep -qE "[[:space:]]$sym\$" <<< "$dump"; then
                 echo "ERROR: $target DLL is missing export $sym"
                 exit 1
@@ -179,6 +179,17 @@ jobs:
           dump="$(x86_64-w64-mingw32-objdump -p "$vk_exe")"
           if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
             echo "ERROR: vk_shader_stats.exe depends on a MinGW runtime DLL"
+            exit 1
+          fi
+          asi="$RUNNER_TEMP/host-tools/fsr4_reimpl.asi"
+          test -f "$asi" || { echo "ERROR: missing fsr4_reimpl.asi"; exit 1; }
+          dump="$(x86_64-w64-mingw32-objdump -p "$asi")"
+          if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$dump"; then
+            echo "ERROR: fsr4_reimpl.asi depends on a MinGW runtime DLL"
+            exit 1
+          fi
+          if ! grep -qE "[[:space:]]OptiPluginInit\$" <<< "$dump"; then
+            echo "ERROR: fsr4_reimpl.asi is missing export OptiPluginInit"
             exit 1
           fi
 
@@ -216,6 +227,8 @@ jobs:
               pkg = stage / f"lite_{name}"
               pkg.mkdir(parents=True, exist_ok=True)
               shutil.copy2(dll, pkg / "amd_fidelityfx_upscaler_dx12.dll")
+              shutil.copy2(tmp / "host-tools" / "fsr4_reimpl.asi", pkg / "fsr4_reimpl.asi")
+              shutil.copy2("provider/host/fsr4_lite.ini.example", pkg / "fsr4_lite.ini.example")
               shutil.copy2("LICENSE", pkg / "LICENSE")
               shutil.copy2("NOTICE.md", pkg / "NOTICE.md")
               (pkg / "README_INSTALL.txt").write_text(
@@ -225,6 +238,14 @@ jobs:
                   "Install:\n"
                   "  * Drop amd_fidelityfx_upscaler_dx12.dll next to the game executable,\n"
                   "    or point OptiScaler at it as the FSR 4 provider DLL.\n"
+                  "  * OptiScaler custom folder: copy the DLL to\n"
+                  "    custom\\fsr4-reimpl\\ffx\\amd_fidelityfx_upscaler_dx12.dll.\n"
+                  "  * OptiScaler ASI plugin: copy fsr4_reimpl.asi to plugins\\ and the DLL to\n"
+                  "    plugins\\fsr4_reimpl\\amd_fidelityfx_upscaler_dx12.dll (or next to the .asi),\n"
+                  "    and set LoadAsiPlugins=true in OptiScaler.ini. The ASI registers the\n"
+                  "    \"FSR4 Reimpl\" FFX provider and the plugin tab.\n"
+                  "  * Optional runtime config: copy fsr4_lite.ini.example next to the DLL as\n"
+                  "    fsr4_lite.ini (env vars FSR411_* > plugin tab > fsr4_lite.ini > defaults).\n"
                   "  * Linux / Steam Deck: run the game through Proton + vkd3d-proton\n"
                   "    and use the same drop-in path inside the prefix (see docs/LINUX.md).\n\n"
                   "Notes:\n"
@@ -243,6 +264,8 @@ jobs:
           mkdir -p "$tools"
           cp "$RUNNER_TEMP/host-tools/ffx_oracle.exe" "$tools/"
           cp "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" "$tools/"
+          cp "$RUNNER_TEMP/host-tools/fsr4_reimpl.asi" "$tools/"
+          cp provider/host/fsr4_lite.ini.example "$tools/"
           cp "$RUNNER_TEMP/chain-bench/chain_bench.exe" "$tools/"
           cp "$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe" "$tools/"
           cp provider/scripts/verify_dll.py "$tools/"

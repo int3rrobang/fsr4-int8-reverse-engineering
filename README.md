@@ -132,6 +132,48 @@ targets scaffold with `release_default: false` until verified.
 
 ---
 
+## Runtime Configuration & OptiScaler Plugin
+
+The Lite provider reads runtime settings from four layers, highest priority first:
+
+1. **`FSR411_*` environment variables** — always win deterministically:
+   `FSR411_REUSE_MODE` (`0`/`1`/`3`), `FSR411_CHECKER_ADAPT`,
+   `FSR411_CHECKER_ADAPT_LOG`, `FSR411_CHECKER_ADAPT_THR`,
+   `FSR411_CHECKER_FEATHER`, `FSR411_FRAME_SKIP`.
+2. **OptiScaler plugin tab** (`FSR4 Reimpl`, live in-memory overrides).
+3. **`fsr4_lite.ini`** next to `amd_fidelityfx_upscaler_dx12.dll` (optional
+   sidecar; never auto-created; last-write time polled every 60 frames and
+   reloaded between frames).
+4. **Defaults** — `default` preset, all lossy modes off.
+
+Copy [`provider/host/fsr4_lite.ini.example`](provider/host/fsr4_lite.ini.example)
+next to the DLL as `fsr4_lite.ini` to use it. Presets:
+`default`, `reuse` (MV reuse, mode 1), `checkerboard` (mode 3), and
+`adaptive_checkerboard` (mode 3 + adaptive guard + feather 2). Per-knob keys
+(`reuse_mode`, `checker_adapt`, `checker_feather`, `checker_adapt_thr`,
+`frame_skip`) override the preset. Checkerboard blobs are only compiled for
+`vega-fast`; other targets fall back safely to the full chain if mode 3 is
+requested.
+
+### OptiScaler install
+
+- **Custom provider folder:** copy the DLL to
+  `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` and select
+  `FSR4 Reimpl` as the upscaler. The DLL also exports `OptiPluginInit`, so its
+  **FSR4 Reimpl** tab appears under **PLUGINS** in the OptiScaler menu.
+- **ASI plugin:** copy `fsr4_reimpl.asi` (built alongside the host tools or
+  included in release archives) to OptiScaler's `plugins\` folder, set
+  `LoadAsiPlugins=true` in `OptiScaler.ini`, and place
+  `amd_fidelityfx_upscaler_dx12.dll` in `plugins\fsr4_reimpl\` or directly next
+  to the `.asi`. The ASI registers `FSR4 Reimpl` as an FFX provider and
+  forwards `OptiPluginInit` to the DLL for the plugin tab.
+- The **FSR4 Reimpl** tab exposes Preset, Adaptive guard, Feather, Adapt
+  threshold, Frame skip, and Reset (back to `fsr4_lite.ini` / env / defaults).
+  Checkerboard options are greyed out on targets that do not compile them, and
+  active `FSR411_*` environment variables are shown as locks.
+
+---
+
 ## Quick Start
 
 **Prerequisites:** Windows 10/11, Visual Studio (2019 / 2022 / 2026 Build Tools),
