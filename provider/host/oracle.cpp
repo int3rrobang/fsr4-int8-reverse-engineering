@@ -31,6 +31,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -159,6 +161,10 @@ struct Options {
     bool hasSharpen = false;
     float sharpen = 0.0f;
     float mvx = 0.0f, mvy = 0.0f;
+    uint32_t seed = 0;
+    std::string archetype = "stress";
+    std::string clipDir;
+    std::string dumpDir;
 };
 
 struct FrameResult {
@@ -169,6 +175,7 @@ struct FrameResult {
     double nz_ratio = 0.0;
     uint64_t badexp = 0;
     double d_temp = 0.0;
+    double wall_ms = 0.0;   // submit->GPU-complete wall time for this frame
     bool readback_ok = false;
     std::vector<uint8_t> bytes;
     std::vector<double> passes_us;
@@ -196,6 +203,12 @@ struct RefFrameCmp {
     double q_corr = 1.0;
     double q_resid = 0.0;
     double border_max_abs_diff = 0.0;
+    double border_p99_rel = 0.0;
+    double border_p99_mulaw = 0.0;
+    double border_rmse = 0.0;
+    double interior_rmse = 0.0;
+    double border_max_rel = 0.0;
+    uint64_t nan_inf_count = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -370,6 +383,10 @@ static void PrintUsage(FILE* f) {
         "  --colorspace 0|1|2|3  0=LINEAR 1=NON_LINEAR 2=SRGB 3=PQ\n"
         "  --sharpen <float>     enable sharpening with the given sharpness\n"
         "  --mv x,y              constant motion vector (default 0,0)\n"
+        "  --seed <N>            seed for archetype \"random\" (default 0)\n"
+        "  --archetype <name>    stress|0..5|random (default stress)\n"
+        "  --clip-dir <dir>      read fNN_color/depth/mv.bin per frame from dir\n"
+        "  --dump-dir <dir>      write primary_fNN.bin / ref_fNN.bin raw outputs\n"
         "  --adapter <substr>    case-insensitive adapter description filter\n"
         "  --warp                use the Microsoft WARP software D3D12 adapter\n"
         "  --stages              read per-pass GPU timestamps on the last frame\n"
@@ -436,9 +453,353 @@ static Res MakeRes(ID3D12Resource* r, uint32_t fmt, uint32_t w, uint32_t h,
     return x;
 }
 
-static RunResult RunProvider(const Options& o, const std::string& dllPath) {
+static uint64_t SplitMix64(uint64_t& s) {
+    uint64_t z = (s += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+
+static double Rand01(uint64_t& s) {
+    return (double)(SplitMix64(s) >> 11) * (1.0 / 9007199254740992.0);
+}
+
+static uint64_t MixHash(uint64_t a, uint64_t b) {
+    uint64_t z = a ^ (b + 0x9E3779B97F4A7C15ull + (a << 6) + (a >> 2));
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31);
+}
+
+static float ClampColor(float v) {
+    if (!(v >= 0.01f)) return 0.01f;
+    if (v > 4.0f) return 4.0f;
+    return v;
+}
+
+// Generate deterministic per-frame color (R11G11B10), inverted depth (R32F),
+// and motion vectors (R16G16F, prev_uv - curr_uv in [0,1] screen units).
+static void GenFrameInputs(const Options& o, int frame, uint32_t rw, uint32_t rh,
+                           std::vector<uint8_t>& colorBytes,
+                           std::vector<uint8_t>& depthBytes,
+                           std::vector<uint8_t>& mvBytes) {
+    const size_t npix = (size_t)rw * (size_t)rh;
+    colorBytes.assign(npix * 4, 0);
+    depthBytes.assign(npix * 4, 0);
+    mvBytes.assign(npix * 4, 0);
+
+    if (!o.clipDir.empty()) {
+        auto readOne = [&](const char* kind, std::vector<uint8_t>& dst) {
+            char name[64];
+            snprintf(name, sizeof name, "f%02d_%s.bin", frame, kind);
+            std::ifstream in(std::filesystem::path(o.clipDir) / name, std::ios::binary);
+            if (!in) return;
+            in.read((char*)dst.data(), (std::streamsize)dst.size());
+        };
+        readOne("color", colorBytes);
+        readOne("depth", depthBytes);
+        readOne("mv", mvBytes);
+        return;
+    }
+
+    const uint16_t mvHalfX = FloatToHalf(o.mvx);
+    const uint16_t mvHalfY = FloatToHalf(o.mvy);
+    const bool constMv = (o.mvx != 0.0f || o.mvy != 0.0f);
+
+    const bool isStress = (o.archetype.empty() || o.archetype == "stress");
+    const bool isRandom = (o.archetype == "random");
+    int arch = 0;
+    if (!isStress && !isRandom) arch = atoi(o.archetype.c_str());
+
+    if (isStress) {
+        // Legacy static gradient + checkerboard + bars + speculars.
+        for (uint32_t y = 0; y < rh; ++y) {
+            for (uint32_t x = 0; x < rw; ++x) {
+                const double u = ((double)x + 0.5) / (double)rw;
+                const double v = ((double)y + 0.5) / (double)rh;
+                float cr = (float)(0.05 + 1.50 * u + 0.35 * v);
+                float cg = (float)(0.05 + 1.20 * v + 0.25 * (1.0 - u));
+                float cb = (float)(0.10 + 0.80 * 0.5 * (u + v));
+                if ((((x >> 2) + (y >> 2)) & 1u) != 0) {
+                    cr += 0.40f;
+                    cg += 0.25f;
+                    cb += 0.15f;
+                } else {
+                    cr += 0.05f;
+                    cg += 0.05f;
+                    cb += 0.05f;
+                }
+                if ((x % 37u) < 3u) cr += 0.60f;
+                if ((y % 53u) < 3u) cg += 0.50f;
+                {
+                    const double dx = u - 0.73, dy = v - 0.31;
+                    if (dx * dx + dy * dy < 0.0009) {
+                        cr += 2.0f;
+                        cg += 2.0f;
+                        cb += 2.0f;
+                    }
+                }
+                {
+                    const double dx = u - 0.21, dy = v - 0.77;
+                    if (dx * dx + dy * dy < 0.0004) {
+                        cr += 1.5f;
+                        cg += 1.8f;
+                        cb += 2.0f;
+                    }
+                }
+                cr = cr < 0.01f ? 0.01f : (cr > 4.0f ? 4.0f : cr);
+                cg = cg < 0.01f ? 0.01f : (cg > 4.0f ? 4.0f : cg);
+                cb = cb < 0.01f ? 0.01f : (cb > 4.0f ? 4.0f : cb);
+                const uint32_t packed = EncodeR11G11B10(cr, cg, cb);
+                const size_t idx = ((size_t)y * rw + x) * 4;
+                memcpy(colorBytes.data() + idx, &packed, 4);
+
+                const bool fg = x >= rw / 4 && x < (3u * rw) / 4 &&
+                                y >= rh / 4 && y < (3u * rh) / 4;
+                const float dep = fg ? 0.85f : 0.5f;
+                memcpy(depthBytes.data() + idx, &dep, 4);
+
+                memcpy(mvBytes.data() + idx, &mvHalfX, 2);
+                memcpy(mvBytes.data() + idx + 2, &mvHalfY, 2);
+            }
+        }
+        return;
+    }
+
+    // Dev archetypes 0..5 (optionally randomized from seed).
+    double angle = 0.0, speed = 0.25, lo = 0.01, hi = 4.0, exposure = 1.0;
+    uint64_t noiseSeed = o.seed;
+    if (isRandom) {
+        uint64_t st = (uint64_t)o.seed ^ 0xD1B54A32D192ED03ull;
+        arch = (int)(o.seed % 6u);
+        const double r1 = Rand01(st), r2 = Rand01(st), r3 = Rand01(st), r4 = Rand01(st);
+        angle = r1 * 6.283185307179586;
+        if (arch == 2) {
+            speed = 5.0 + 35.0 * r2;
+            lo = 0.01 + 0.04 * r3;
+            hi = 2.0 + 2.0 * r4;
+        } else if (arch == 5) {
+            speed = 0.1 + 0.5 * r2;
+            lo = 0.01 + 0.01 * r3;
+            hi = 0.08 + 0.10 * r4;
+        } else {
+            speed = 0.1 + 0.5 * r2;
+            lo = 0.01 + 0.04 * r3;
+            hi = 1.5 + 2.5 * r4;
+        }
+        exposure = 0.75 + 0.5 * Rand01(st);
+        noiseSeed = SplitMix64(st) ^ ((uint64_t)o.seed * 0x9E3779B97F4A7C15ull);
+    } else {
+        if (arch == 0) speed = 0.25;
+        else if (arch == 2) speed = 24.0;
+        else if (arch == 3) speed = 0.3;
+        else speed = 0.25;
+        if (arch == 5) hi = 0.15;
+    }
+
+    double dxPx = 0.0, dyPx = 0.0;
+    double objW = std::max(8.0, (double)rw * 0.25);
+    double objH = std::max(8.0, (double)rh * 0.35);
+    double objBaseX = (double)rw * 0.72;
+    double objBaseY = (double)rh * 0.32;
+    if (arch == 2) {
+        if (isRandom) {
+            dxPx = speed * std::cos(angle);
+            dyPx = speed * std::sin(angle);
+            objBaseX = (double)rw * 0.5 - objW * 0.5;
+            objBaseY = (double)rh * 0.5 - objH * 0.5;
+        } else {
+            dxPx = 24.0;
+            dyPx = 0.0;
+        }
+    }
+    const uint16_t objMvHX = FloatToHalf((float)(-dxPx / (double)rw));
+    const uint16_t objMvHY = FloatToHalf((float)(-dyPx / (double)rh));
+
+    static const double kAngles[3] = {0.7853981634, 0.5235987756, -1.0471975512};
+    static const double kSpecX[3] = {0.25, 0.55, 0.80};
+    static const double kSpecY[3] = {0.30, 0.68, 0.42};
+    const uint16_t mvZero = FloatToHalf(0.0f);
+
+    for (uint32_t y = 0; y < rh; ++y) {
+        for (uint32_t x = 0; x < rw; ++x) {
+            const double u = ((double)x + 0.5) / (double)rw;
+            const double v = ((double)y + 0.5) / (double)rh;
+            float cr = 0.5f, cg = 0.5f, cb = 0.5f;
+            float dep = 0.5f;
+            uint16_t mx = mvZero, my = mvZero;
+
+            switch (arch) {
+                case 0: {
+                    const double drift = (double)frame * speed;
+                    const int ix = (int)std::floor((double)x + drift);
+                    const int iy = (int)std::floor((double)y + drift * 0.5);
+                    const bool chk = ((((ix >> 1) + (iy >> 1)) & 1) != 0);
+                    const double base = (chk ? 1.1 : 0.03) * exposure;
+                    cr = cg = cb = (float)base;
+                    for (int k = 0; k < 3; ++k) {
+                        const double a = kAngles[k] + (isRandom ? angle : 0.0);
+                        const double dist = (double)x * std::cos(a) + (double)y * std::sin(a) +
+                                            drift * (double)(k + 1);
+                        double ph = std::fmod(dist, 29.0);
+                        if (ph < 0.0) ph += 29.0;
+                        if (ph < 1.0) {
+                            cr = 3.0f;
+                            cg = 2.2f;
+                            cb = 1.4f;
+                            break;
+                        }
+                    }
+                    break;
+                }
+                case 1: {
+                    const double g = 0.35 + 0.45 * u + 0.2 * v;
+                    cr = (float)(g * 0.9);
+                    cg = (float)g;
+                    cb = (float)(g * 1.1);
+                    const double t = (double)frame * speed * 0.5;
+                    for (int k = 0; k < 3; ++k) {
+                        const double ox = kSpecX[k] + 0.02 * std::sin(t * 0.7 + k) + 0.001 * frame;
+                        const double oy = kSpecY[k] + 0.02 * std::cos(t * 0.5 + k);
+                        const double ddx = u - ox;
+                        const double ddy = v - oy;
+                        const double dist = std::sqrt(ddx * ddx + ddy * ddy);
+                        const double r = 0.06;
+                        if (dist < r) {
+                            const double f = 1.0 - dist / r;
+                            const float hv = (float)(hi * (0.6 + 0.4 * f));
+                            cr = hv;
+                            cg = hv * 0.95f;
+                            cb = hv * 0.85f;
+                        } else {
+                            const double sdx = u - (ox + 0.09), sdy = v - (oy + 0.04);
+                            if (sdx * sdx + sdy * sdy < 0.0025) {
+                                const float lv = (float)(lo * (1.0 + 2.0 * (double)k));
+                                cr = lv;
+                                cg = lv;
+                                cb = lv * 1.2f;
+                            }
+                        }
+                    }
+                    break;
+                }
+                case 2: {
+                    const double px0 = objBaseX + (double)frame * dxPx;
+                    const double py0 = objBaseY + (double)frame * dyPx;
+                    const bool fg = ((double)x >= px0 && (double)x < px0 + objW &&
+                                     (double)y >= py0 && (double)y < py0 + objH);
+                    const double g = 0.10 + 0.55 * u + 0.25 * v;
+                    cr = (float)(g * 0.8);
+                    cg = (float)g;
+                    cb = (float)(g * 1.2);
+                    if (fg) {
+                        cr = (float)std::min(hi, 3.0);
+                        cg = (float)std::min(hi, 2.2);
+                        cb = (float)std::min(hi, 1.1);
+                        if (((x / 4u) & 1u) != 0) {
+                            cr *= 0.6f;
+                            cg *= 0.6f;
+                            cb *= 0.6f;
+                        }
+                        dep = 0.85f;
+                        mx = objMvHX;
+                        my = objMvHY;
+                    }
+                    break;
+                }
+                case 3: {
+                    const double sx = (double)x + (double)frame * speed;
+                    const double sy = (double)y;
+                    const double p = std::fmod(sx, 8.0);
+                    const double py = std::fmod(sy, 10.0);
+                    bool white;
+                    if (p < 1.5) white = true;
+                    else if (p >= 4.0 && p < 5.5) white = true;
+                    else if (py < 2.0) white = true;
+                    else if (py >= 6.0 && py < 7.5) white = false;
+                    else white = (((int)std::floor(sx / 8.0) + (int)std::floor(sy / 10.0)) & 1) != 0;
+                    const float v0 = white ? (float)std::min(hi, 1.0 * exposure) : (float)lo;
+                    cr = v0;
+                    cg = v0;
+                    cb = v0;
+                    break;
+                }
+                case 4: {
+                    const double ramp = std::pow(10.0, std::log10(lo) +
+                                                         (std::log10(hi) - std::log10(lo)) * u);
+                    double val = ramp;
+                    const uint32_t bx = x % 64u;
+                    if (bx < 6u) val = hi;
+                    else if (bx >= 32u && bx < 38u) val = lo;
+                    val *= 0.85 + 0.15 * std::sin(v * 6.2831853 + (double)frame * 0.1);
+                    cr = (float)val;
+                    cg = (float)(val * 0.98);
+                    cb = (float)(val * 1.02);
+                    break;
+                }
+                case 5: {
+                    const double g = lo + (hi - lo) * (0.35 * u + 0.65 * v);
+                    const uint64_t h = MixHash(noiseSeed,
+                        ((uint64_t)(uint32_t)frame << 32) ^ ((uint64_t)y * 0x9E3779B1ull) ^ (uint64_t)x);
+                    const double n = ((double)(h >> 11) * (1.0 / 9007199254740992.0) - 0.5) * 0.01;
+                    const float fv = (float)(g + n);
+                    cr = fv;
+                    cg = fv;
+                    cb = fv * 1.03f;
+                    break;
+                }
+                default:
+                    break;
+            }
+
+            cr = ClampColor(cr);
+            cg = ClampColor(cg);
+            cb = ClampColor(cb);
+            if (constMv) {
+                mx = mvHalfX;
+                my = mvHalfY;
+            }
+            const uint32_t packed = EncodeR11G11B10(cr, cg, cb);
+            const size_t idx = ((size_t)y * rw + x) * 4;
+            memcpy(colorBytes.data() + idx, &packed, 4);
+            memcpy(depthBytes.data() + idx, &dep, 4);
+            memcpy(mvBytes.data() + idx, &mx, 2);
+            memcpy(mvBytes.data() + idx + 2, &my, 2);
+        }
+    }
+}
+
+static RunResult RunProvider(const Options& o, const std::string& dllPath,
+                             const char* dumpTag) {
     RunResult r;
     r.dll_name = BaseName(dllPath);
+
+    if (!o.clipDir.empty()) {
+        const size_t expected = (size_t)o.renderW * (size_t)o.renderH * 4;
+        for (int f = 0; f < o.frames; ++f) {
+            for (const char* kind : {"color", "depth", "mv"}) {
+                char name[64];
+                snprintf(name, sizeof name, "f%02d_%s.bin", f, kind);
+                std::filesystem::path p = std::filesystem::path(o.clipDir) / name;
+                std::error_code ec;
+                if (!std::filesystem::exists(p, ec) ||
+                    std::filesystem::file_size(p, ec) != expected) {
+                    r.setup_error = true;
+                    r.error = "clip-dir: missing or wrong-size file " + p.string();
+                    return r;
+                }
+            }
+        }
+    }
+    if (!o.dumpDir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(o.dumpDir), ec);
+        if (ec) {
+            r.setup_error = true;
+            r.error = "dump-dir: cannot create directory " + o.dumpDir;
+            return r;
+        }
+    }
 
     HMODULE h = LoadLibraryA(dllPath.c_str());
     if (!h) {
@@ -512,7 +873,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
     r.adapter = adapterName;
 
     ComPtr<ID3D12Device> device;
-    const D3D_FEATURE_LEVEL fls[3] = {D3D_FEATURE_LEVEL_12_2, D3D_FEATURE_LEVEL_12_1,
+    const D3D_FEATURE_LEVEL fls[3] = {static_cast<D3D_FEATURE_LEVEL>(0xc200), D3D_FEATURE_LEVEL_12_1,
                                       D3D_FEATURE_LEVEL_12_0};
     HRESULT dhr = E_FAIL;
     for (int i = 0; i < 3 && FAILED(dhr); ++i)
@@ -638,77 +999,12 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
 
     const UINT rw = o.renderW, rh = o.renderH, ow = o.outputW, oh = o.outputH;
 
-    // Deterministic synthetic inputs.
-    std::vector<uint8_t> colorBytes((size_t)rw * rh * 4);
-    std::vector<uint8_t> depthBytes((size_t)rw * rh * 4);
-    std::vector<uint8_t> mvBytes((size_t)rw * rh * 4);
-    const uint16_t mvHalfX = FloatToHalf(o.mvx);
-    const uint16_t mvHalfY = FloatToHalf(o.mvy);
-    for (UINT y = 0; y < rh; ++y) {
-        for (UINT x = 0; x < rw; ++x) {
-            const double u = ((double)x + 0.5) / (double)rw;
-            const double v = ((double)y + 0.5) / (double)rh;
-            float cr = (float)(0.05 + 1.50 * u + 0.35 * v);
-            float cg = (float)(0.05 + 1.20 * v + 0.25 * (1.0 - u));
-            float cb = (float)(0.10 + 0.80 * 0.5 * (u + v));
-            // High-frequency checkerboard.
-            if ((((x >> 2) + (y >> 2)) & 1u) != 0) {
-                cr += 0.40f;
-                cg += 0.25f;
-                cb += 0.15f;
-            } else {
-                cr += 0.05f;
-                cg += 0.05f;
-                cb += 0.05f;
-            }
-            // Sharp vertical/horizontal edge bars.
-            if ((x % 37u) < 3u) cr += 0.60f;
-            if ((y % 53u) < 3u) cg += 0.50f;
-            // Bright specular highlights.
-            {
-                const double dx = u - 0.73, dy = v - 0.31;
-                if (dx * dx + dy * dy < 0.0009) {
-                    cr += 2.0f;
-                    cg += 2.0f;
-                    cb += 2.0f;
-                }
-            }
-            {
-                const double dx = u - 0.21, dy = v - 0.77;
-                if (dx * dx + dy * dy < 0.0004) {
-                    cr += 1.5f;
-                    cg += 1.8f;
-                    cb += 2.0f;
-                }
-            }
-            cr = cr < 0.01f ? 0.01f : (cr > 4.0f ? 4.0f : cr);
-            cg = cg < 0.01f ? 0.01f : (cg > 4.0f ? 4.0f : cg);
-            cb = cb < 0.01f ? 0.01f : (cb > 4.0f ? 4.0f : cb);
-            const uint32_t packed = EncodeR11G11B10(cr, cg, cb);
-            const size_t idx = ((size_t)y * rw + x) * 4;
-            memcpy(colorBytes.data() + idx, &packed, 4);
-
-            // Inverted depth: 0.5 plane with a 0.85 foreground step rectangle.
-            const bool fg = x >= rw / 4 && x < (3u * rw) / 4 &&
-                            y >= rh / 4 && y < (3u * rh) / 4;
-            const float dep = fg ? 0.85f : 0.5f;
-            memcpy(depthBytes.data() + idx, &dep, 4);
-
-            memcpy(mvBytes.data() + idx, &mvHalfX, 2);
-            memcpy(mvBytes.data() + idx + 2, &mvHalfY, 2);
-        }
-    }
-
-    ComPtr<ID3D12Resource> colorTex = MakeTex(DXGI_FORMAT_R11G11B10_FLOAT, rw, rh, false,
-                                              colorBytes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ComPtr<ID3D12Resource> depthTex = MakeTex(DXGI_FORMAT_R32_FLOAT, rw, rh, false,
-                                              depthBytes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ComPtr<ID3D12Resource> mvTex = MakeTex(DXGI_FORMAT_R16G16_FLOAT, rw, rh, false,
-                                           mvBytes, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    // Per-frame synthetic inputs are generated and uploaded inside the loop.
+    std::vector<uint8_t> colorBytes, depthBytes, mvBytes;
     std::vector<uint8_t> zeroOut((size_t)ow * oh * 4, 0);
     ComPtr<ID3D12Resource> outTex = MakeTex(DXGI_FORMAT_R11G11B10_FLOAT, ow, oh, true,
                                             zeroOut, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    if (!colorTex || !depthTex || !mvTex || !outTex) {
+    if (!outTex) {
         r.setup_error = true;
         r.error = "texture creation failed";
         CloseHandle(fenceEvent);
@@ -746,6 +1042,10 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
 
     // Optional per-pass timestamp export.
     auto PTs = (int(*)(uint64_t*))GetProcAddress(h, "fsr411_debug_ts");
+    auto PSaveStage = (int(*)(int, const char*))GetProcAddress(h, "fsr411_debug_save_stage");
+    auto PSavePlane = (int(*)(int, const char*))GetProcAddress(h, "fsr411_debug_save_plane");
+    const char* dumpStageDir = getenv("ORACLE_DUMPSTAGE");
+    const char* dumpPlaneDir = getenv("ORACLE_DUMPPLANE");
     if (o.stages && PTs)
         _putenv("ORACLE_STAGES=1");
     else
@@ -783,9 +1083,26 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
         return r;
     }
 
+    const int jitterPhase = (o.archetype == "random") ? (int)(o.seed % 16u) : 0;
     for (int f = 0; f < o.frames; ++f) {
         FrameResult fr;
         fr.frame = f;
+
+        GenFrameInputs(o, f, rw, rh, colorBytes, depthBytes, mvBytes);
+        ComPtr<ID3D12Resource> colorTex = MakeTex(
+            DXGI_FORMAT_R11G11B10_FLOAT, rw, rh, false, colorBytes,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        ComPtr<ID3D12Resource> depthTex = MakeTex(
+            DXGI_FORMAT_R32_FLOAT, rw, rh, false, depthBytes,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        ComPtr<ID3D12Resource> mvTex = MakeTex(
+            DXGI_FORMAT_R16G16_FLOAT, rw, rh, false, mvBytes,
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!colorTex || !depthTex || !mvTex) {
+            r.setup_error = true;
+            r.error = "texture creation failed";
+            break;
+        }
 
         DispU dd{};
         dd.h.type = kDispatchUpscale;
@@ -799,7 +1116,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
         dd.output = MakeRes(outTex.Get(), kFormatR11G11B10Float, ow, oh, kStateUnorderedAccess);
         dd.renderSize = {rw, rh};
         dd.upscaleSize = {ow, oh};
-        const int jitterIndex = f + 1;
+        const int jitterIndex = f + 1 + jitterPhase;
         dd.jitterOffset = {-(Halton(jitterIndex, 2) - 0.5f),
                            -(Halton(jitterIndex, 3) - 0.5f)};
         dd.motionVectorScale = {(float)rw, (float)rh};
@@ -824,12 +1141,17 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
         }
         list->Close();
         ID3D12CommandList* ll[] = {list.Get()};
+        LARGE_INTEGER qpf, qp0, qp1;
+        QueryPerformanceFrequency(&qpf);
+        QueryPerformanceCounter(&qp0);
         queue->ExecuteCommandLists(1, ll);
         if (!WaitGpu()) {
             r.setup_error = true;
             r.error = "GPU fence wait failed";
             break;
         }
+        QueryPerformanceCounter(&qp1);
+        fr.wall_ms = (double)(qp1.QuadPart - qp0.QuadPart) * 1000.0 / (double)qpf.QuadPart;
         fr.removed = (uint32_t)device->GetDeviceRemovedReason();
 
         if (fr.removed == 0) {
@@ -875,6 +1197,15 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
                 rb->Unmap(0, &w0);
                 fr.readback_ok = true;
                 fr.fnv = Fnv1a(fr.bytes.data(), fr.bytes.size());
+                if (!o.dumpDir.empty()) {
+                    char dname[64];
+                    snprintf(dname, sizeof dname, "%s_f%02d.bin", dumpTag, f);
+                    std::ofstream out(std::filesystem::path(o.dumpDir) / dname,
+                                      std::ios::binary);
+                    if (out)
+                        out.write((const char*)fr.bytes.data(),
+                                  (std::streamsize)fr.bytes.size());
+                }
                 const size_t npix = (size_t)ow * oh;
                 uint64_t nzc = 0, badc = 0;
                 for (size_t i = 0; i < npix; ++i) {
@@ -888,6 +1219,21 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath) {
                 }
                 fr.nz_ratio = (double)nzc / (double)npix;
                 fr.badexp = badc;
+            }
+        }
+
+        if (dumpStageDir && *dumpStageDir && PSaveStage && fr.removed == 0) {
+            for (int st = 0; st <= 10; ++st) {
+                char sname[160];
+                snprintf(sname, sizeof sname, "%s/stage%d_f%02d.bin", dumpStageDir, st, f);
+                PSaveStage(st, sname);
+            }
+        }
+        if (dumpPlaneDir && *dumpPlaneDir && PSavePlane && fr.removed == 0) {
+            for (int w = 0; w < 3; ++w) {
+                char pname[160];
+                snprintf(pname, sizeof pname, "%s/plane%d_f%02d.bin", dumpPlaneDir, w, f);
+                PSavePlane(w, pname);
             }
         }
 
@@ -1017,6 +1363,28 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "[fatal] bad --mv (want x,y)\n");
                 return 2;
             }
+        } else if (a == "--seed") {
+            const char* sv = need("--seed");
+            char* end = nullptr;
+            const unsigned long long longV = strtoull(sv, &end, 10);
+            if (sv[0] == '-' || !end || *end || longV > 0xFFFFFFFFull) {
+                fprintf(stderr, "[fatal] bad --seed (want uint32)\n");
+                return 2;
+            }
+            o.seed = (uint32_t)longV;
+        } else if (a == "--archetype") {
+            const std::string av = need("--archetype");
+            bool okArch = (av == "stress" || av == "random");
+            if (!okArch && av.size() == 1 && av[0] >= '0' && av[0] <= '5') okArch = true;
+            if (!okArch) {
+                fprintf(stderr, "[fatal] bad --archetype (want stress|0..5|random)\n");
+                return 2;
+            }
+            o.archetype = av;
+        } else if (a == "--clip-dir") {
+            o.clipDir = need("--clip-dir");
+        } else if (a == "--dump-dir") {
+            o.dumpDir = need("--dump-dir");
         } else if (a == "--adapter") {
             o.adapter = need("--adapter");
         } else if (a == "--warp") {
@@ -1046,7 +1414,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    RunResult primary = RunProvider(o, o.dll);
+    RunResult primary = RunProvider(o, o.dll, "primary");
     if (primary.setup_error) {
         fprintf(stderr, "[fatal] %s: %s\n", primary.dll_name.c_str(), primary.error.c_str());
         return 2;
@@ -1055,7 +1423,7 @@ int main(int argc, char** argv) {
     RunResult ref;
     bool haveRef = !o.ref.empty();
     if (haveRef) {
-        ref = RunProvider(o, o.ref);
+        ref = RunProvider(o, o.ref, "ref");
         if (ref.setup_error) {
             fprintf(stderr, "[fatal] %s: %s\n", ref.dll_name.c_str(), ref.error.c_str());
             return 2;
@@ -1100,12 +1468,33 @@ int main(int argc, char** argv) {
                 double maxd = 0.0, border_max = 0.0;
                 double sq = 0.0, signed_sum = 0.0, ref_peak = 0.0;
                 uint64_t channel_count = 0;
+                std::vector<double> border_rel;
+                std::vector<double> border_mulaw;
+                double border_sq = 0.0, interior_sq = 0.0, border_max_rel = 0.0;
+                auto mulawCh = [](float v) {
+                    const double x = std::isfinite((double)v) ? std::min(std::max((double)v, 0.0), 10.0) : 0.0;
+                    return std::log1p(150.0 * x) / std::log1p(150.0 * 4.0);
+                };
+                uint64_t border_n = 0, interior_n = 0, nan_inf = 0;
+                auto relCh = [](float av, float bv) {
+                    const double aD = (double)av, bD = (double)bv;
+                    if (!std::isfinite(aD) || !std::isfinite(bD)) return 1e30;
+                    const double d = std::fabs(aD - bD);
+                    if (!std::isfinite(d)) return 1e30;
+                    return d / (std::fabs(bD) + 0.25);
+                };
                 for (size_t j = 0; j < npix; ++j) {
                     uint32_t wa, wb;
                     memcpy(&wa, a.data() + j * 4, 4);
                     memcpy(&wb, b.data() + j * 4, 4);
                     RGB ca = DecodeR11G11B10(wa);
                     RGB cb = DecodeR11G11B10(wb);
+                    if (!std::isfinite(ca.r)) ++nan_inf;
+                    if (!std::isfinite(ca.g)) ++nan_inf;
+                    if (!std::isfinite(ca.b)) ++nan_inf;
+                    if (!std::isfinite(cb.r)) ++nan_inf;
+                    if (!std::isfinite(cb.g)) ++nan_inf;
+                    if (!std::isfinite(cb.b)) ++nan_inf;
                     const double la = lumOf(ca);
                     const double lb = lumOf(cb);
                     lum_a.push_back(la);
@@ -1114,13 +1503,37 @@ int main(int argc, char** argv) {
                     if (std::isfinite(cb.g)) ref_peak = std::max(ref_peak, (double)cb.g);
                     if (std::isfinite(cb.b)) ref_peak = std::max(ref_peak, (double)cb.b);
                     channel_count += 3;
+
+                    const double dr = fabsdiff(ca.r, cb.r);
+                    const double dg = fabsdiff(ca.g, cb.g);
+                    const double db = fabsdiff(ca.b, cb.b);
+                    double rel = std::max(relCh(ca.r, cb.r),
+                                          std::max(relCh(ca.g, cb.g), relCh(ca.b, cb.b)));
+                    if (!std::isfinite(rel)) rel = 1e30;
+                    const size_t x = j % ow;
+                    const size_t y = j / ow;
+                    const bool isBorder = (x < 4 || x + 4 >= ow || y < 4 || y + 4 >= oh);
+                    const double d2 = dr * dr + dg * dg + db * db;
+                    if (isBorder) {
+                        border_rel.push_back(relCh(ca.r, cb.r));
+                        border_rel.push_back(relCh(ca.g, cb.g));
+                        border_rel.push_back(relCh(ca.b, cb.b));
+                        const double mrel = std::max(std::fabs(mulawCh(ca.r) - mulawCh(cb.r)),
+                                                     std::max(std::fabs(mulawCh(ca.g) - mulawCh(cb.g)),
+                                                              std::fabs(mulawCh(ca.b) - mulawCh(cb.b))));
+                        border_mulaw.push_back(std::isfinite(mrel) ? mrel : 1e30);
+                        if (rel > border_max_rel) border_max_rel = rel;
+                        border_sq += d2;
+                        ++border_n;
+                    } else {
+                        interior_sq += d2;
+                        ++interior_n;
+                    }
+
                     if (wa == wb) {
                         abs_diffs.push_back(0.0);
                         continue;
                     }
-                    const double dr = fabsdiff(ca.r, cb.r);
-                    const double dg = fabsdiff(ca.g, cb.g);
-                    const double db = fabsdiff(ca.b, cb.b);
                     const double dp = std::max(dr, std::max(dg, db));
                     if (dp > maxd) maxd = dp;
                     sq += dr * dr + dg * dg + db * db;
@@ -1129,9 +1542,7 @@ int main(int argc, char** argv) {
                     const double sb = std::isfinite((double)ca.b - (double)cb.b) ? (double)ca.b - (double)cb.b : 1e30;
                     signed_sum += sr + sg + sb;
                     abs_diffs.push_back(dp);
-                    const size_t x = j % ow;
-                    const size_t y = j / ow;
-                    if (x < 4 || x + 4 >= ow || y < 4 || y + 4 >= oh) {
+                    if (isBorder) {
                         if (dp > border_max) border_max = dp;
                     }
                 }
@@ -1142,6 +1553,22 @@ int main(int argc, char** argv) {
                                 : 999.0;
                 c.signed_bias = channel_count ? signed_sum / (double)channel_count : 0.0;
                 c.border_max_abs_diff = border_max;
+                c.nan_inf_count = nan_inf;
+                c.border_max_rel = std::isfinite(border_max_rel) ? border_max_rel : 1e30;
+                c.border_rmse = border_n ? std::sqrt(border_sq / (3.0 * (double)border_n)) : 0.0;
+                c.interior_rmse = interior_n ? std::sqrt(interior_sq / (3.0 * (double)interior_n)) : 0.0;
+                if (!border_rel.empty()) {
+                    std::sort(border_rel.begin(), border_rel.end());
+                    size_t idx = (size_t)std::floor(0.99 * (double)(border_rel.size() - 1));
+                    if (idx >= border_rel.size()) idx = border_rel.size() - 1;
+                    c.border_p99_rel = border_rel[idx];
+                }
+                if (!border_mulaw.empty()) {
+                    std::sort(border_mulaw.begin(), border_mulaw.end());
+                    size_t idx = (size_t)std::floor(0.99 * (double)(border_mulaw.size() - 1));
+                    if (idx >= border_mulaw.size()) idx = border_mulaw.size() - 1;
+                    c.border_p99_mulaw = border_mulaw[idx];
+                }
                 if (!abs_diffs.empty()) {
                     std::sort(abs_diffs.begin(), abs_diffs.end());
                     size_t idx = (size_t)std::floor(0.999 * (double)(abs_diffs.size() - 1));
@@ -1227,10 +1654,10 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < primary.frames.size(); ++i) {
             const FrameResult& fr = primary.frames[i];
             fprintf(f, "    {\"frame\": %d, \"reset\": %s, \"rc\": %u, \"removed\": %u, "
-                       "\"fnv\": \"%016llx\", \"nz_ratio\": %.6f, \"badexp\": %llu, \"d_temp\": %.9g, \"passes_us\": ",
+                       "\"fnv\": \"%016llx\", \"nz_ratio\": %.6f, \"badexp\": %llu, \"d_temp\": %.9g, \"wall_ms\": %.5f, \"passes_us\": ",
                     fr.frame, fr.frame == 0 ? "true" : "false", fr.rc, fr.removed,
                     (unsigned long long)fr.fnv, FiniteOrZero(fr.nz_ratio),
-                    (unsigned long long)fr.badexp, FiniteOrZero(fr.d_temp));
+                    (unsigned long long)fr.badexp, FiniteOrZero(fr.d_temp), FiniteOrZero(fr.wall_ms));
             JsonPassArray(f, fr.passes_us);
             fprintf(f, "}%s\n", i + 1 < primary.frames.size() ? "," : "");
         }
@@ -1252,7 +1679,11 @@ int main(int argc, char** argv) {
                            "\"badexp\": %llu, \"mismatch_bytes\": %llu, \"exact\": %s, "
                            "\"max_abs_diff\": %.9g, \"rmse\": %.9g, \"psnr_db\": %.9g, "
                            "\"signed_bias\": %.9g, \"p999_abs_diff\": %.9g, \"q_corr\": %.9g, "
-                           "\"q_resid\": %.9g, \"border_max_abs_diff\": %.9g}%s\n",
+                           "\"q_resid\": %.9g, \"border_max_abs_diff\": %.9g, "
+                           "\"border_p99_rel\": %.9g, \"border_p99_mulaw\": %.9g, "
+                           "\"border_rmse\": %.9g, "
+                           "\"interior_rmse\": %.9g, \"border_max_rel\": %.9g, "
+                           "\"nan_inf_count\": %llu}%s\n",
                         i,
                         haveRefFrame ? ref.frames[i].rc : 0,
                         haveRefFrame ? ref.frames[i].removed : 0,
@@ -1268,6 +1699,12 @@ int main(int argc, char** argv) {
                         FiniteOrZero(c.q_corr),
                         FiniteOrZero(c.q_resid),
                         FiniteOrZero(c.border_max_abs_diff),
+                        FiniteOrZero(c.border_p99_rel),
+                        FiniteOrZero(c.border_p99_mulaw),
+                        FiniteOrZero(c.border_rmse),
+                        FiniteOrZero(c.interior_rmse),
+                        FiniteOrZero(c.border_max_rel),
+                        (unsigned long long)c.nan_inf_count,
                         i + 1 < cmp.size() ? "," : "");
             }
             fprintf(f, "    ]\n  }\n");
@@ -1297,13 +1734,19 @@ int main(int argc, char** argv) {
                 const uint64_t rfnv = i < ref.frames.size() ? ref.frames[i].fnv : 0;
                 printf("ref frame %zu: fnv=%016llx mismatch_bytes=%llu exact=%s max_abs_diff=%.9g "
                        "rmse=%.9g psnr_db=%.9g signed_bias=%.9g p999_abs_diff=%.9g "
-                       "q_corr=%.9g q_resid=%.9g border_max_abs_diff=%.9g\n",
+                       "q_corr=%.9g q_resid=%.9g border_max_abs_diff=%.9g "
+                       "border_p99_rel=%.9g border_p99_mulaw=%.9g border_rmse=%.9g interior_rmse=%.9g "
+                       "border_max_rel=%.9g nan_inf_count=%llu\n",
                        i, (unsigned long long)rfnv, (unsigned long long)c.mismatch_bytes,
                        c.exact ? "yes" : "no", FiniteOrZero(c.max_abs_diff),
                        FiniteOrZero(c.rmse), FiniteOrZero(c.psnr_db),
                        FiniteOrZero(c.signed_bias), FiniteOrZero(c.p999_abs_diff),
                        FiniteOrZero(c.q_corr), FiniteOrZero(c.q_resid),
-                       FiniteOrZero(c.border_max_abs_diff));
+                       FiniteOrZero(c.border_max_abs_diff),
+                       FiniteOrZero(c.border_p99_rel), FiniteOrZero(c.border_p99_mulaw),
+                       FiniteOrZero(c.border_rmse),
+                       FiniteOrZero(c.interior_rmse), FiniteOrZero(c.border_max_rel),
+                       (unsigned long long)c.nan_inf_count);
             }
         }
         printf("result: %s\n", ok ? "PASS" : "FAIL");

@@ -46,6 +46,8 @@ if(FSR411_BUILD_PROVIDER)
       "${FSR411_GEN_DIR}/shader_blobs.cpp"
       "${FSR411_GEN_DIR}/cas_variants.cpp"
       "${FSR411_GEN_DIR}/prepost_colorspace_blobs.cpp"
+      "${FSR411_GEN_DIR}/reuse_blobs.cpp"
+      "${FSR411_GEN_DIR}/checker_blobs.cpp"
   )
   target_include_directories(fsr411_ffx PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}
@@ -58,10 +60,14 @@ if(FSR411_BUILD_PROVIDER)
   target_link_libraries(fsr411_ffx PRIVATE d3d12 dxgi)
   option(FSR411_LITE_1080 "Build FSR 4.1.2 Lite lanes" OFF)
   option(FSR411_VEGA_OPT "Build Vega/GCN5 FP32-matmul optimized Lite target (294912 B t18)" OFF)
+  option(FSR411_VEGA_FAST "Build Vega/GCN5 packed-FP16 approximate Lite target (12-pass, 131072 B t18)" OFF)
   if(FSR411_LITE_1080)
       target_compile_definitions(fsr411_ffx PRIVATE FSR411_LITE_1080=1 FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)
       if(FSR411_VEGA_OPT)
           target_compile_definitions(fsr411_ffx PRIVATE FSR411_VEGA_OPT=1)
+      endif()
+      if(FSR411_VEGA_FAST)
+          target_compile_definitions(fsr411_ffx PRIVATE FSR411_VEGA_FAST=1)
       endif()
   else()
       target_compile_definitions(fsr411_ffx PRIVATE FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)

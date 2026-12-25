@@ -1,5 +1,5 @@
 {
-  "shader_a": "D:\\projects\\amd-fsr\\public\\provider\\shaders\\reimpl411\\pre_rev_411.hlsl",
+  "shader_a": "provider\\shaders\\reimpl411\\pre_rev_411.hlsl",
   "shader_b": "pre_rev_411_opt.hlsl",
   "defines_a": "",
   "defines_b": "",

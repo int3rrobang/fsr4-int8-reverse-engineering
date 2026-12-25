@@ -107,6 +107,275 @@ def expand_t18_vega_opt(raw: bytes) -> bytes:
         struct.pack_into(f"<{count}f", out, _VEGA_T18_B32 + a, *(float(v) for v in vals))
     return bytes(out)
 
+
+def _pack_f16_le(val: float) -> bytes:
+    return struct.pack("<e", val)
+
+
+def _pack_dup_f16_le(val: float) -> bytes:
+    h = struct.unpack("<H", struct.pack("<e", val))[0]
+    return struct.pack("<I", h | (h << 16))
+
+
+def _pack_f16x2_le(a: float, b: float) -> bytes:
+    ha = struct.unpack("<H", struct.pack("<e", a))[0]
+    hb = struct.unpack("<H", struct.pack("<e", b))[0]
+    return struct.pack("<I", ha | (hb << 16))
+
+
+def _compute_rdrop_order(raw: bytes, is_up: bool = False) -> tuple[list[int], list[int]]:
+    """Compute activation-weighted robust channel rankings (rdrop) for pass2 & pass3.
+
+    Deterministic calibration on both spatially-correlated natural-like and uniform
+    synthetic 64x64 inputs through exact int8 pass1 -> pass2 -> pass3.
+    """
+    import numpy as np
+
+    def i8(off, n): return np.frombuffer(raw, np.int8, n, off).copy()
+    def i32(off, n): return np.frombuffer(raw, np.int32, n, off).astype(np.int64)
+    def mm(x, w): return np.rint(x.astype(np.float32) @ w.astype(np.float32).T).astype(np.int64)
+    def rq(v, s):
+        hm1 = (1 << (s - 1)) - 1
+        return np.clip((v + hm1 + ((v >> s) & 1)) >> s, -128, 127).astype(np.int8)
+    def rqr(v, s):
+        hm1 = (1 << (s - 1)) - 1
+        return np.clip(np.maximum(((v + hm1 + ((v >> s) & 1)) >> s), 0), 0, 127).astype(np.int8)
+
+    rng = np.random.default_rng(42)
+    H, W = 64, 64
+    H2, W2 = H // 2, W // 2
+
+    z = rng.normal(0.0, 34.0, (H + 4, W + 4, 16))
+    x_nat = np.clip(np.rint(0.5 * z[1:-1, 1:-1] + 0.125 * (
+        z[:-2, 1:-1] + z[2:, 1:-1] + z[1:-1, :-2] + z[1:-1, 2:])), -128, 127).astype(np.int8)
+    x_syn = rng.integers(-64, 65, (H + 2, W + 2, 16), dtype=np.int8)
+    for arr in (x_nat, x_syn):
+        arr[0, :, :] = 0; arr[-1, :, :] = 0; arr[:, 0, :] = 0; arr[:, -1, :] = 0
+
+    w1_dw = i8(1152, 9 * 16 * 16).reshape(9, 16, 16); b1_dw = i32(3456, 16)
+    w1_p1 = i8(3584, 32 * 16).reshape(32, 16); b1_p1 = i32(4096, 32)
+    w1_p2 = i8(4224, 16 * 32).reshape(16, 32); b1_p2 = i32(4736, 16)
+    w1_ds = i8(4864, 4 * 32 * 16).reshape(4, 32, 16); b1_ds = i32(6912, 32)
+    w2_s1 = i8(7040, 9 * 16 * 16).reshape(9, 16, 16); b2_s1 = i32(9344, 16)
+    w2_p1 = i8(9472, 64 * 32).reshape(64, 32); b2_p1 = i32(11520, 64)
+    w2_p2 = i8(11776, 32 * 64).reshape(32, 64); b2_p2 = i32(13824, 32)
+    w3_s1 = i8(13952, 9 * 16 * 16).reshape(9, 16, 16); b3_s1 = i32(16256, 16)
+    w3_p1 = i8(16384, 64 * 32).reshape(64, 32); b3_p1 = i32(18432, 64)
+    w3_p2 = i8(18688, 32 * 64).reshape(32, 64)
+
+    p2_acts, p3_acts = [], []
+    for p0 in (x_nat, x_syn):
+        acc = np.zeros((H, W, 16), np.int64) + b1_dw
+        for dy in range(3):
+            for dx in range(3):
+                acc += mm(p0[dy:dy + H, dx:dx + W].reshape(-1, 16), w1_dw[dy * 3 + dx]).reshape(H, W, 16)
+        dw_o = rq(acc, 8 if is_up else 7)
+        h1 = rqr(mm(dw_o.reshape(-1, 16), w1_p1).reshape(H, W, 32) + b1_p1, 8 if is_up else 9)
+        c1 = mm(h1.reshape(-1, 32), w1_p2).reshape(H, W, 16) + b1_p2
+        pw2_o = rq((p0[1:H + 1, 1:W + 1].astype(np.int64) << 5) + c1, 6)
+        cols = [pw2_o[ty::2, tx::2].reshape(H2 * W2, 16) for ty in range(2) for tx in range(2)]
+        acc = mm(np.concatenate(cols, axis=1), np.concatenate([w1_ds[t] for t in range(4)], axis=1)).reshape(H2, W2, 32) + b1_ds
+        s2 = np.zeros((H2 + 2, W2 + 2, 16), np.int8)
+        s3 = np.zeros((H2 + 2, W2 + 2, 16), np.int8)
+        s2[1:H2 + 1, 1:W2 + 1] = rq(acc[..., :16] << 1, 7)
+        s3[1:H2 + 1, 1:W2 + 1] = rq(acc[..., 16:], 7)
+
+        acc = np.zeros((H2, W2, 16), np.int64) + b2_s1
+        for dy in range(3):
+            for dx in range(3):
+                acc += mm(s2[dy:dy + H2, dx:dx + W2].reshape(-1, 16), w2_s1[dy * 3 + dx]).reshape(H2, W2, 16)
+        f2 = np.concatenate([rq(acc, 8), s3[1:H2 + 1, 1:W2 + 1]], axis=2)
+        h2 = rqr(mm(f2.reshape(-1, 32), w2_p1).reshape(H2, W2, 64) + b2_p1, 8)
+        p2_acts.append(h2)
+        c2 = mm(h2.reshape(-1, 64), w2_p2).reshape(H2, W2, 32) + b2_p2
+        r2 = np.concatenate([s2[1:H2 + 1, 1:W2 + 1], s3[1:H2 + 1, 1:W2 + 1]], axis=2).astype(np.int64)
+        p2_lo = np.zeros((H2 + 2, W2 + 2, 16), np.int8)
+        p2_hi = np.zeros((H2 + 2, W2 + 2, 16), np.int8)
+        p2_lo[1:H2 + 1, 1:W2 + 1] = rq((c2[..., :16] << 1) + (r2[..., :16] << 6), 7)
+        p2_hi[1:H2 + 1, 1:W2 + 1] = rq(c2[..., 16:] + (r2[..., 16:] << 6), 7)
+
+        acc = np.zeros((H2, W2, 16), np.int64) + b3_s1
+        for dy in range(3):
+            for dx in range(3):
+                acc += mm(p2_lo[dy:dy + H2, dx:dx + W2].reshape(-1, 16), w3_s1[dy * 3 + dx]).reshape(H2, W2, 16)
+        f3 = np.concatenate([rq(acc, 9 if is_up else 8), p2_hi[1:H2 + 1, 1:W2 + 1]], axis=2)
+        h3 = rqr(mm(f3.reshape(-1, 32), w3_p1).reshape(H2, W2, 64) + b3_p1, 7)
+        p3_acts.append(h3)
+
+    def rank(w2_mat, acts):
+        w2n = np.linalg.norm(w2_mat.astype(np.float64), axis=0)
+        imps = []
+        for a in acts:
+            rms = np.sqrt((a.reshape(-1, 64).astype(np.float64) ** 2).mean(axis=0))
+            im = w2n * rms
+            imps.append(im / max(float(im.max()), 1e-12))
+        return [int(i) for i in np.argsort(-np.maximum.reduce(imps))]
+
+    return rank(w2_p2, p2_acts), rank(w3_p2, p3_acts)
+
+
+def expand_t18_vega_fast(raw: bytes, p2_hidden: int = 64, p3_hidden: int = 64,
+                         is_up: bool = False) -> bytes:
+    """Expand 27,392 B Lite t18 into the unified 131,072 B vega-fast layout.
+
+    Non-overlapping layout (118,032 B used, fits stock 131,072 B kInitializerSize):
+      [0,       27392) original carved int8/fp16/int32 initializer verbatim
+      [28672,   29728) PRE packed FP16 stem weights (x64) + biases (x64) -> 1,056 B
+      [30720,   31760) POST_B packed FP16 CT2D weights (/64) + biases (/64) -> 1,040 B
+      [32768,   43712) pass1 packed FP16 weights [tap][k][oc] + biases
+      [44032,  104384) pass2/3a/3b duplicated (w, w) f16x2 weights + biases (rdrop-compacted)
+      [104448, 118032) POST pass A duplicated (w, w) f16x2 weights + biases + shared consts
+      [120096, 129312) pass1 3x3 duplicated (w, w) f16x2 weights [tap][k][oc]
+    """
+    if len(raw) < 27392:
+        raise ValueError(f"t18 source too small: {len(raw)} < 27392")
+    out = bytearray(INIT_BUF_SIZE)
+    out[0:27392] = raw[:27392]
+
+    # 1. PRE packed FP16 stem weights at 28672..29696: [t][g][pair(0=01,1=23)][j(0..7)], scale 64.0
+    for t in range(4):
+        for g in range(4):
+            base = 28672 + (t * 4 + g) * 64
+            for pair in range(2):
+                ch0 = g * 4 + pair * 2
+                ch1 = ch0 + 1
+                for j in range(8):
+                    h0 = j | ((t & 1) << 3) | (ch0 << 4) | (((t >> 1) & 1) << 8)
+                    h1 = j | ((t & 1) << 3) | (ch1 << 4) | (((t >> 1) & 1) << 8)
+                    w0 = float(struct.unpack_from("<e", raw, 2 * h0)[0]) * 64.0 if j < 7 else 0.0
+                    w1 = float(struct.unpack_from("<e", raw, 2 * h1)[0]) * 64.0 if j < 7 else 0.0
+                    pos = base + pair * 32 + j * 4
+                    out[pos:pos + 4] = _pack_f16x2_le(w0, w1)
+    # PRE packed FP16 stem biases at 29696..29728: 16 biases -> 8 f16x2 dwords, scale 64.0
+    pre_b = struct.unpack_from("<16f", raw, 1024)
+    for p_idx in range(8):
+        pos = 29696 + p_idx * 4
+        out[pos:pos + 4] = _pack_f16x2_le(pre_b[p_idx * 2] * 64.0, pre_b[p_idx * 2 + 1] * 64.0)
+
+    # 2. POST_B packed FP16 CT2D weights at 30720..31744: [pk][pair(0..3)][k(0..15)], scale 1/64
+    ct_vals = struct.unpack_from("<512b", raw, 26752)
+    for pk in range(4):
+        for pair in range(4):
+            r0 = pair * 2
+            r1 = r0 + 1
+            base = 30720 + pk * 256 + pair * 64
+            for k in range(16):
+                v0 = float(ct_vals[pk * 128 + r0 * 16 + k]) / 64.0
+                v1 = float(ct_vals[pk * 128 + r1 * 16 + k]) / 64.0
+                out[base + k * 4:base + k * 4 + 4] = _pack_f16x2_le(v0, v1)
+    # POST_B packed FP16 CT2D biases at 31744..31760: 8 int32 biases -> 4 f16x2 dwords, scale 1/64
+    ct_b = struct.unpack_from("<8i", raw, 27264)
+    for pair in range(4):
+        pos = 31744 + pair * 4
+        out[pos:pos + 4] = _pack_f16x2_le(float(ct_b[pair * 2]) / 64.0, float(ct_b[pair * 2 + 1]) / 64.0)
+
+    # 3. pass1 packed FP16 weights [tap][k][oc] + biases
+    p1_w_specs = (
+        (1152, 9, 16, 16, 32768, 1.0 / 64.0),
+        (3584, 1, 32, 16, 37376, 1.0 / 32.0),
+        (4224, 1, 16, 32, 38400, 1.0 / 32.0),
+        (4864, 4, 32, 16, 39424, 1.0 / 32.0),
+    )
+    for src, taps, oc, ic, dst, scale in p1_w_specs:
+        w = struct.unpack_from(f"<{taps * oc * ic}b", raw, src)
+        pos = dst
+        for tap in range(taps):
+            base_tap = tap * oc * ic
+            for k in range(ic):
+                for c in range(oc):
+                    val = float(w[base_tap + c * ic + k]) * scale
+                    out[pos:pos + 2] = _pack_f16_le(val)
+                    pos += 2
+
+    # 3b. pass1 3x3 duplicated (w, w) f16x2 weights [tap][k][oc] at 120096 (scale 1/64)
+    dw = struct.unpack_from("<2304b", raw, 1152)
+    for tap in range(9):
+        base_tap = tap * 16 * 16
+        for k in range(16):
+            for oc in range(16):
+                val = float(dw[base_tap + oc * 16 + k]) / 64.0
+                pos = 120096 + ((tap * 16 + k) * 16 + oc) * 4
+                out[pos:pos + 4] = _pack_dup_f16_le(val)
+
+    p1_b_specs = (
+        (3456, 16, 43520, 1.0 / 64.0),
+        (4096, 32, 43552, 1.0 / 32.0),
+        (4736, 16, 43616, 1.0 / 32.0),
+        (6912, 32, 43648, 1.0 / 32.0),
+    )
+    for src, count, dst, scale in p1_b_specs:
+        bi = struct.unpack_from(f"<{count}i", raw, src)
+        pos = dst
+        for v in bi:
+            out[pos:pos + 2] = _pack_f16_le(float(v) * scale)
+            pos += 2
+
+    # 4. pass2 + pass3a + pass3b duplicated (w, w) f16x2 weights + biases (with optional rdrop pruning)
+    if p2_hidden < 64 or p3_hidden < 64:
+        r2_order, r3_order = _compute_rdrop_order(raw, is_up=is_up)
+    else:
+        r2_order = list(range(64))
+        r3_order = list(range(64))
+    p2_keep = r2_order[:p2_hidden] if p2_hidden < 64 else list(range(64))
+    p3_keep = r3_order[:p3_hidden] if p3_hidden < 64 else list(range(64))
+
+    def pack_dup_mat(src, taps, oc, ic, dst, scale, oc_idx=None, ic_idx=None):
+        w = struct.unpack_from(f"<{taps * oc * ic}b", raw, src)
+        ocs = oc_idx if oc_idx is not None else range(oc)
+        ics = ic_idx if ic_idx is not None else range(ic)
+        pos = dst
+        for tap in range(taps):
+            base_tap = tap * oc * ic
+            for k in ics:
+                for c in ocs:
+                    val = float(w[base_tap + c * ic + k]) * scale
+                    out[pos:pos + 4] = _pack_dup_f16_le(val)
+                    pos += 4
+
+    def pack_dup_bias(src, count, dst, scale, idx=None):
+        bi = struct.unpack_from(f"<{count}i", raw, src)
+        sel = idx if idx is not None else range(count)
+        pos = dst
+        for i in sel:
+            out[pos:pos + 4] = _pack_dup_f16_le(float(bi[i]) * scale)
+            pos += 4
+
+    pack_dup_mat( 7040, 9, 16, 16,  44032, 1.0 / 256.0)
+    pack_dup_mat( 9472, 1, 64, 32,  53248, 1.0 / 256.0, oc_idx=p2_keep)
+    pack_dup_mat(11776, 1, 32, 64,  61440, 1.0 /  32.0, ic_idx=p2_keep)
+    pack_dup_mat(13952, 9, 16, 16,  69632, 1.0 / 256.0)
+    pack_dup_mat(16384, 1, 64, 32,  78848, 1.0 / 128.0, oc_idx=p3_keep)
+    pack_dup_mat(18688, 1, 32, 64,  87040, 1.0 /  32.0, ic_idx=p3_keep)
+    pack_dup_mat(20864, 4, 16, 32,  95232, 1.0 /  32.0)
+
+    pack_dup_bias( 9344, 16, 103424, 1.0 / 256.0)
+    pack_dup_bias(11520, 64, 103488, 1.0 / 256.0, idx=p2_keep)
+    pack_dup_bias(13824, 32, 103744, 1.0 /  32.0)
+    pack_dup_bias(16256, 16, 103872, 1.0 / 256.0)
+    pack_dup_bias(18432, 64, 103936, 1.0 / 128.0, idx=p3_keep)
+    pack_dup_bias(20736, 32, 104192, 1.0 /  32.0)
+    pack_dup_bias(22912, 16, 104320, 1.0 /  32.0)
+
+    # 5. POST pass A duplicated (w, w) f16x2 weights + biases + shared clamp constants
+    pack_dup_mat(23040, 9, 16, 16, 104448, 1.0 / 64.0)
+    pack_dup_mat(25472, 1, 32, 16, 113664, 1.0 / 32.0)
+    pack_dup_mat(26112, 1, 16, 32, 115712, 1.0 / 32.0)
+
+    pack_dup_bias(25344, 16, 117760, 1.0 / 64.0)
+    pack_dup_bias(25984, 32, 117824, 1.0 / 32.0)
+    pack_dup_bias(26624, 16, 117952, 1.0 / 32.0)
+
+    # Shared runtime-loaded clamp/round constants at 118016 (16 B): [1024h, -128h, 127h, 0h]
+    for idx, val in enumerate((1024.0, -128.0, 127.0, 0.0)):
+        out[118016 + idx * 4:118016 + idx * 4 + 4] = _pack_dup_f16_le(val)
+
+    # 6. Exact FP32 CT2D weights at 118048 (4*8*16 floats = 2048 B) for FP32-CT POST_B.
+    ct_raw = struct.unpack_from("<512b", raw, 26752)
+    for i, v in enumerate(ct_raw):
+        out[118048 + i * 4:118048 + i * 4 + 4] = struct.pack("<f", float(v))
+
+    return bytes(out)
+
 ROOT_ENUM = {
     "pre (26176)": "FSR411_ROOT_PRE",
     "epi (26033)": "FSR411_ROOT_EPI",
@@ -395,9 +664,10 @@ def main():
     dxbc_dir.mkdir(parents=True, exist_ok=True)
     cache_dir = None if args.no_cache else Path(args.cache_dir).resolve()
 
-    manifest = json.loads(LITE_MANIFEST.read_text(encoding="utf8"))
+    manifest_path = (PUBLIC_ROOT / plugin_spec["manifest"]) if (plugin_spec and plugin_spec.get("manifest")) else LITE_MANIFEST
+    manifest = json.loads(manifest_path.read_text(encoding="utf8"))
 
-    # 1. Carve t21_lite_std / t21_lite_up (and expand FP32 regions if target requests vega_fp32)
+    # 1. Carve t21_lite_std / t21_lite_up (and expand regions if target requests vega_fp32 or vega_fast)
     print("== step 1/4: carve t21_lite_std/t21_lite_up from official 4.1.2 Lite DLL ==")
     raw_t18 = carve_lite_t18(Path(args.dll), manifest["t18_size"], manifest["t18_sha256"],
                              "t21_lite_std", 0xc04a00)
@@ -407,6 +677,13 @@ def main():
         t18 = expand_t18_vega_opt(raw_t18)
         t18_up = expand_t18_vega_opt(raw_t18_up)
         print(f"  expanded {target} unified t18 buffers to {len(t18)} B (int8 + POST FP32 + pass1..3 FP32)")
+    elif t18_layout == "vega_fast":
+        rdrop = (plugin_spec or {}).get("rdrop_hidden", {})
+        p2_h = int(rdrop.get("p2", 64))
+        p3_h = int(rdrop.get("p3", 64))
+        t18 = expand_t18_vega_fast(raw_t18, p2_hidden=p2_h, p3_hidden=p3_h, is_up=False)
+        t18_up = expand_t18_vega_fast(raw_t18_up, p2_hidden=p2_h, p3_hidden=p3_h, is_up=True)
+        print(f"  expanded {target} unified t18 buffers to {len(t18)} B (FP16 PRE/CT + p1/p23/POST, rdrop p2={p2_h}/p3={p3_h})")
     else:
         t18 = raw_t18 + bytes(INIT_BUF_SIZE - len(raw_t18))
         t18_up = raw_t18_up + bytes(INIT_BUF_SIZE - len(raw_t18_up))
@@ -435,6 +712,8 @@ def main():
             args += ["-I", str(fsr4_dx12)]
         # Last so a full FSR 4 SDK checkout still takes precedence.
         args += ["-I", str(SHADER_SHIM_DIR)]
+        if plugin_spec and plugin_spec.get("pre_extra_defines"):
+            args += list(plugin_spec["pre_extra_defines"])
         return args
 
     sdk_inc: list[str] = []
@@ -485,6 +764,10 @@ def main():
             cargs += ["-no-warnings", "-DFFX_MLSR_COLORSPACE=0"] + pre_defines_for(1)
         elif pix == "FFX_FSR4_PASS_1":
             cargs += ["-DLITE_K=1"]
+        elif pix in ("FFX_FSR4_PASS_25", "FFX_FSR4_PASS_26"):
+            cargs += ["-I", str(SHADERS)]
+        if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get(pix):
+            cargs += list(plugin_spec["pass_extra_defines"][pix])
         if has_dot4_for(p):
             cargs += vega_flags
         jobs.append(dxc_cache.CompileJob(
@@ -507,11 +790,16 @@ def main():
         }
     post_rel = kernel_for("FFX_FSR4_PASS_26", "provider/shaders/reimpl412_lite/lite_postpass.hlsl")
     lite_rows = {p["pix_pass"]: p for p in manifest["passes"]}
-    custom_pix = [f"FFX_FSR4_PASS_{n}" for n in (0, 1, 2, 3, 4, 5, 6, 7, 26)]
+    custom_pix = [p["pix_pass"] for p in manifest["passes"] if p["pix_pass"].startswith("FFX_FSR4_PASS_")]
+    up_pix_set = (
+        {"FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_7", "FFX_FSR4_PASS_25", "FFX_FSR4_PASS_26"}
+        if "FFX_FSR4_PASS_25" in lite_rows
+        else {"FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26"}
+    )
     for scale in (1, 2, 4):
         for pix in custom_pix:
             p = lite_rows[pix]
-            ups = (False, True) if pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26") else (False,)
+            ups = (False, True) if pix in up_pix_set else (False,)
             for up in ups:
                 if scale == 1 and not up:
                     continue
@@ -537,8 +825,12 @@ def main():
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}{'_up' if up else ''}.dxbc"
                     cargs = ["-T", p["profile"], "-E", p["entry"], "-O3",
                              f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
+                    if pix in ("FFX_FSR4_PASS_25", "FFX_FSR4_PASS_26"):
+                        cargs += ["-I", str(SHADERS)]
                     if p.get("enable_16bit_types"):
                         cargs.append("-enable-16bit-types")
+                    if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get(pix):
+                        cargs += list(plugin_spec["pass_extra_defines"][pix])
                     if has_dot4_for(p):
                         cargs += vega_flags
                     jobs.append(dxc_cache.CompileJob(
@@ -582,7 +874,9 @@ def main():
             if stem.startswith("pre_lite"):
                 cargs += pre_defines_for(scale)
             else:
-                cargs += [f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
+                cargs += [f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}", "-I", str(SHADERS)]
+                if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
+                    cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
             if has_dot4:
                 cargs += vega_flags
             jobs.append(dxc_cache.CompileJob(
@@ -602,6 +896,83 @@ def main():
             key=("cas", name), src=CAS_HLSL, args=tuple(cargs), out=out,
             verify_vega=False, label=f"cas_{name}",
         ))
+
+    # V4 temporal-reuse pass (FSR411_REUSE_MODE=1): one blob per colorspace.
+    for cs in (0, 1, 2, 3):
+        out = dxbc_dir / f"reuse_cs{cs}.dxbc"
+        cargs = ["-T", "cs_6_6", "-E", "fsr4_reuse_pass", "-O3", "-no-warnings",
+                 f"-DFFX_MLSR_COLORSPACE={cs}", "-enable-16bit-types",
+                 "-I", str(SHADERS)]
+        jobs.append(dxc_cache.CompileJob(
+            key=("reuse", cs), src=SHADERS / "targets/vega_fast/reuse_vega_fast.hlsl",
+            args=tuple(cargs), out=out, verify_vega=False, label=f"reuse_cs{cs}",
+        ))
+
+    # V5 checkerboard (FSR411_REUSE_MODE=3, opt-in): tile-mapped pass1..POST_B
+    # (k1 standard path) + the inactive-tile warp, two PSO parities each.
+    checker_passes = [
+        ("pass1", "lite_pass1_checker_vega_fast.hlsl",
+         "fsr4_model_v07_fp8_no_scale_pass1", ["-DLITE_K=1", "-DLITE_UP=0"]),
+        ("pass2", "lite_pass2_checker_vega_fast.hlsl",
+         "fsr4_model_v07_fp8_no_scale_pass2",
+         ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P2_HIDDEN_G=8"]),
+        ("pass3a", "lite_pass3a_checker_vega_fast.hlsl",
+         "fsr4_model_v07_fp8_no_scale_pass3a",
+         ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P3_HIDDEN_G=8"]),
+        ("pass3b", "lite_pass3b_checker_vega_fast.hlsl",
+         "fsr4_model_v07_fp8_no_scale_pass3b", ["-DLITE_K=1", "-DLITE_UP=0"]),
+        ("posta", "lite_postpass_a_checker_vega_fast.hlsl",
+         "fsr4_model_v07_fp8_no_scale_postpass", ["-DLITE_K=1", "-DLITE_UP=0"]),
+    ]
+    for cname, cfn, centry, cdefs in checker_passes:
+        for par in (0, 1):
+            out = dxbc_dir / f"checker_{cname}_p{par}.dxbc"
+            cargs = ["-T", "cs_6_6", "-E", centry, "-O3", "-no-warnings",
+                     "-enable-16bit-types", f"-DCHECKER_PARITY={par}", *cdefs,
+                     "-I", str(SHADERS)]
+            jobs.append(dxc_cache.CompileJob(
+                key=("checker", cname, par),
+                src=SHADERS / "targets/vega_fast" / cfn,
+                args=tuple(cargs), out=out, verify_vega=False,
+                label=f"checker_{cname}_p{par}",
+            ))
+    for cs in (0, 1, 2, 3):
+        for par in (0, 1):
+            out = dxbc_dir / f"checker_postb_cs{cs}_p{par}.dxbc"
+            cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
+                     "-O3", "-no-warnings", "-enable-16bit-types",
+                     f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
+                     "-DLITE_K=1", "-DLITE_UP=0", "-I", str(SHADERS)]
+            if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
+                cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
+            jobs.append(dxc_cache.CompileJob(
+                key=("checker_postb", cs, par),
+                src=SHADERS / "targets/vega_fast/lite_postpass_b_checker_vega_fast.hlsl",
+                args=tuple(cargs), out=out, verify_vega=False,
+                label=f"checker_postb_cs{cs}_p{par}",
+            ))
+            for seam in (0, 1, 2, 3):
+                out = dxbc_dir / f"checker_warp_cs{cs}_p{par}_s{seam}.dxbc"
+                cargs = ["-T", "cs_6_6", "-E", "fsr4_reuse_pass", "-O3", "-no-warnings",
+                         f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
+                         f"-DCHECKER_SEAM={seam}", "-enable-16bit-types",
+                         "-I", str(SHADERS)]
+                jobs.append(dxc_cache.CompileJob(
+                    key=("checker_warp", cs, par, seam),
+                    src=SHADERS / "targets/vega_fast/checker_warp_vega_fast.hlsl",
+                    args=tuple(cargs), out=out, verify_vega=False,
+                    label=f"checker_warp_cs{cs}_p{par}_s{seam}",
+                ))
+    # V6 P6 adaptive checker guard (mode 3 + FSR411_CHECKER_ADAPT=1): tiny
+    # single-group MV-magnitude reduce, one blob.
+    out = dxbc_dir / "checker_guard.dxbc"
+    cargs = ["-T", "cs_6_6", "-E", "fsr4_checker_guard", "-O3", "-no-warnings",
+             "-enable-16bit-types", "-I", str(SHADERS)]
+    jobs.append(dxc_cache.CompileJob(
+        key=("checker_guard", 0),
+        src=SHADERS / "targets/vega_fast/checker_guard_vega_fast.hlsl",
+        args=tuple(cargs), out=out, verify_vega=False, label="checker_guard",
+    ))
 
     try:
         blobs_by_key, n_hits, n_compiled = dxc_cache.compile_batch(
@@ -624,7 +995,7 @@ def main():
     lite_variants = {}
     for scale in (1, 2, 4):
         for pix in custom_pix:
-            ups = (False, True) if pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26") else (False,)
+            ups = (False, True) if pix in up_pix_set else (False,)
             for up in ups:
                 if scale == 1 and not up:
                     lite_variants[(scale, pix, up)] = compiled[pix]
@@ -642,6 +1013,7 @@ def main():
         out = dxbc_dir / f"cas_{name}.dxbc"
         srv = probe_exposure_srv(dxc, out)
         cas[name] = (blobs_by_key[("cas", name)], srv)
+    reuse = {cs: blobs_by_key[("reuse", cs)] for cs in (0, 1, 2, 3)}
     print(f"  compiled {len(jobs)} shaders in {time.perf_counter() - t_compile0:.2f}s "
           f"(cache hits: {n_hits}, freshly compiled: {n_compiled})")
 
@@ -730,7 +1102,7 @@ def main():
         is_up = suffix.startswith("_up")
         for pix, role, classification, root, dispatch, sym, sha, kernel in table_entries:
             if pix in custom_pix:
-                selected_up = is_up and pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_6", "FFX_FSR4_PASS_26")
+                selected_up = is_up and pix in up_pix_set
                 sym = variant_symbols[(scale, pix, selected_up)]
                 sha = hashlib.sha256(lite_variants[(scale, pix, selected_up)]).hexdigest()
                 if pix == "FFX_FSR4_PASS_0":
@@ -815,6 +1187,99 @@ def main():
     emit_c_array("kCasDxbc", cas["ae0"][0], "static const unsigned char", cas_inc)
     cas_inc.append(f"static const unsigned kCasDxbcSize = {len(cas['ae0'][0])}u;")
     (gen / "cas_blob.inc").write_text("\n".join(cas_inc) + "\n", encoding="utf8")
+
+    # V4 temporal-reuse blobs (per colorspace)
+    reuse_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
+                 '#include "reuse_blobs.h"', ""]
+    for cs in (0, 1, 2, 3):
+        data = reuse[cs]
+        emit_c_array(f"fsr411_reuse_dxbc_cs{cs}", data, 'extern "C" const unsigned char', reuse_cpp)
+        reuse_cpp.append(f'extern "C" const unsigned int fsr411_reuse_size_cs{cs} = {len(data)};')
+        reuse_cpp.append("")
+    reuse_cpp += [
+        'extern "C" const struct fsr411_reuse_blob fsr411_reuse_blobs[4] = {',
+        *[f'    {{ fsr411_reuse_dxbc_cs{cs}, {len(reuse[cs])}u }},' for cs in (0, 1, 2, 3)],
+        '};', ""]
+    (gen / "reuse_blobs.cpp").write_text("\n".join(reuse_cpp), encoding="utf8")
+    (gen / "reuse_blobs.h").write_text(
+        "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.\n"
+        "#pragma once\n"
+        "struct fsr411_reuse_blob { const unsigned char* dxbc; unsigned int size; };\n"
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+        "extern const struct fsr411_reuse_blob fsr411_reuse_blobs[4];\n"
+        "#ifdef __cplusplus\n}\n#endif\n", encoding="utf8")
+
+    # V5 checkerboard blobs (passes [5][2], POST_B [4][2], warp [4][2])
+    checker_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
+                   '#include "checker_blobs.h"', ""]
+    def checker_entry(sym, data):
+        emit_c_array(sym, data, 'extern "C" const unsigned char', checker_cpp)
+        checker_cpp.append(f'extern "C" const unsigned int {sym}_size = {len(data)};')
+        return f"{{ {sym}, {sym}_size }}"
+    for cname, _cfn, _ce, _cd in checker_passes:
+        rows = []
+        for par in (0, 1):
+            rows.append("    " + checker_entry(
+                f"fsr411_checker_{cname}_p{par}",
+                blobs_by_key[("checker", cname, par)]) + ",")
+        checker_cpp.append(f'extern "C" const struct fsr411_checker_blob fsr411_checker_{cname}[2] = {{')
+        checker_cpp += rows
+        checker_cpp += ["};", ""]
+    for kind, key_name, arr_name in (
+            ("postb", "checker_postb", "fsr411_checker_postb_blobs"),):
+        cs_rows = []
+        for cs in (0, 1, 2, 3):
+            rows = []
+            for par in (0, 1):
+                rows.append("        " + checker_entry(
+                    f"fsr411_checker_{kind}_cs{cs}_p{par}",
+                    blobs_by_key[(key_name, cs, par)]) + ",")
+            cs_rows.append(rows)
+        checker_cpp.append(f'extern "C" const struct fsr411_checker_blob {arr_name}[4][2] = {{')
+        for rows in cs_rows:
+            checker_cpp.append("    {")
+            checker_cpp += rows
+            checker_cpp.append("    },")
+        checker_cpp += ["};", ""]
+    # warp: [cs][parity][seam 0..3]
+    cs_rows = []
+    for cs in (0, 1, 2, 3):
+        par_rows = []
+        for par in (0, 1):
+            rows = []
+            for seam in (0, 1, 2, 3):
+                rows.append("        " + checker_entry(
+                    f"fsr411_checker_warp_cs{cs}_p{par}_s{seam}",
+                    blobs_by_key[("checker_warp", cs, par, seam)]) + ",")
+            par_rows.append(rows)
+        cs_rows.append(par_rows)
+    checker_cpp.append('extern "C" const struct fsr411_checker_blob fsr411_checker_warp_blobs[4][2][4] = {')
+    for par_rows in cs_rows:
+        checker_cpp.append("    {")
+        for rows in par_rows:
+            checker_cpp.append("        {")
+            checker_cpp += ["    " + r for r in rows]
+            checker_cpp.append("        },")
+        checker_cpp.append("    },")
+    checker_cpp += ["};", ""]
+    checker_cpp.append("extern \"C\" const struct fsr411_checker_blob fsr411_checker_guard = " +
+                       checker_entry("fsr411_checker_guard_dxbc",
+                                     blobs_by_key[("checker_guard", 0)]) + ";")
+    (gen / "checker_blobs.cpp").write_text("\n".join(checker_cpp), encoding="utf8")
+    (gen / "checker_blobs.h").write_text("\n".join([
+        "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
+        "#pragma once",
+        "struct fsr411_checker_blob { const unsigned char* dxbc; unsigned int size; };",
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif",
+        "extern const struct fsr411_checker_blob fsr411_checker_pass1[2];",
+        "extern const struct fsr411_checker_blob fsr411_checker_pass2[2];",
+        "extern const struct fsr411_checker_blob fsr411_checker_pass3a[2];",
+        "extern const struct fsr411_checker_blob fsr411_checker_pass3b[2];",
+        "extern const struct fsr411_checker_blob fsr411_checker_posta[2];",
+        "extern const struct fsr411_checker_blob fsr411_checker_postb_blobs[4][2];",
+        "extern const struct fsr411_checker_blob fsr411_checker_warp_blobs[4][2][4];",
+        "extern const struct fsr411_checker_blob fsr411_checker_guard;",
+        "#ifdef __cplusplus\n}\n#endif", ""]), encoding="utf8")
 
     # CBV + Tensor slices
     cbv = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit."]

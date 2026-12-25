@@ -33,6 +33,9 @@
 #ifndef FSR411_VEGA_OPT
 #define FSR411_VEGA_OPT 0
 #endif
+#ifndef FSR411_VEGA_FAST
+#define FSR411_VEGA_FAST 0
+#endif
 
 struct ID3D12Device;
 struct ID3D12RootSignature;
@@ -81,7 +84,11 @@ constexpr uint32_t kUltraPerformance2160W = 2560, kUltraPerformance2160H = 1440;
 constexpr uint32_t kUltraPerformance4kW = 3840, kUltraPerformance4kH = 2160;
 constexpr uint32_t kMaxUpscale2160W = 3840, kMaxUpscale2160H = 2160;
 constexpr uint32_t kMaxUpscale4320W = 7680, kMaxUpscale4320H = 4320;
+#if FSR411_VEGA_FAST
+constexpr int kPassCountLite = 12;      // AE + PRE + middle passes 1..8 (pass3a+3b) + POST a/b
+#else
 constexpr int kPassCountLite = 10;      // AE + PRE + numeric middle passes 1..7 + POST
+#endif
 constexpr int kPassCount2160Full = 27;  // PRE + 12 neurals + 13 epis + POST
 constexpr int kPassCount4320Full = 27;  // PRE + 12 neurals + 13 epis + POST
 
@@ -336,6 +343,30 @@ public:
     // When never called, the frame path is bit-identical to the no-CAS build.
     bool RecordCasSharpen(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                           float sharpness, float preExposure, std::string* err);
+    // V4 temporal reuse (FSR411_REUSE_MODE=1, opt-in, default off): on odd
+    // frames (never the reset frame) the chain is replaced by one lightweight
+    // pass that warps the previous history with the depth-dilated motion
+    // vector, clamps it to the local 3x3 low-res neighbourhood and falls back
+    // to a 4-tap Gaussian upscale of the current colour off-screen.
+    bool RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                     int ring, bool toCasTemp, std::string* err);
+    // V5 checkerboard mode 3 (FSR411_REUSE_MODE=3, opt-in, default off): every
+    // frame refreshes the active 50% 16x16-cell (half-res) checkerboard tiles
+    // through the tiled chain and fills the inactive tiles with an MV-warped
+    // previous history/recurrent (RGB + recurrent warp, same math as mode 1).
+    bool RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                           int ring, bool toCasTemp, std::string* err);
+    // Active-tile dispatch geometry for the tiled passes (pass 2/4/6/7 = pass1,
+    // pass2, pass3a, pass3b; 25 = POST_A; 26 = POST_B). False if the output
+    // width does not give an even tile-column count (mode 3 falls back).
+    bool CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
+                             uint32_t dx[3]) const;
+    // V6 P6 adaptive checker guard (mode 3 + env FSR411_CHECKER_ADAPT=1): tiny
+    // MV-magnitude reduce pass; the host reads its 16-B readback (non-blocking
+    // Map, one frame delayed) and runs the untouched full chain on the next
+    // frame when the previous frame was a rapid pan / cut.
+    bool RecordCheckerGuard(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
+                            int ring, std::string* err);
     // CPU mirror of stock FsrRcasCon (+preExposure row): fills the 32-B
     // RcasConstants block. Bit-exact vs stock: con[0] is exp2f of the
     // remapped stops (same CRT), con[1] RNE half-pack (shader-dead: the
@@ -507,6 +538,45 @@ private:
     ID3D12Resource* casCbv_ = nullptr;
     bool BuildCasHeap(const FrameBindings& b, std::string* err);
     bool StageCasCb(float sharpness, float preExposure, std::string* err);
+    // V4 temporal reuse: PSO per colourspace, 31-desc heap, ping-pong history
+    // (histTex_ <-> hist2Tex_ after a reuse frame), env-gated parity counter.
+    ID3D12PipelineState* reusePSO_[4] = {};
+    ID3D12DescriptorHeap* reuseHeap_ = nullptr;
+    ID3D12Resource* hist2Tex_ = nullptr;
+    uint32_t reuseCount_ = 0;
+    bool reuseMode_ = false;
+    bool lastReset_ = false;
+    // V5 checkerboard mode 3 (env FSR411_REUSE_MODE=3): PSOs for the tiled
+    // neural passes (index 0..4 = pass1, pass2, pass3a, pass3b, POST_A) and
+    // POST_B / warp per coloursource, each x2 parity; rec2Tex_ is the
+    // RGBA8 recurrent ping-pong spare (mode 1 never touches it).
+    bool checkerMode_ = false;
+    bool checkerActive_ = false;
+    uint32_t checkerParity_ = 0;
+    uint32_t checkerFrame_ = 0;
+    ID3D12Resource* rec2Tex_ = nullptr;
+    // V6 P6 adaptive checker guard + warp seam experiment (env-gated, mode 3):
+    // checkerAdapt_ = FSR411_CHECKER_ADAPT (guard active), checkerAdaptThr_ =
+    // mean |vel|_uv threshold (FSR411_CHECKER_ADAPT_THR, default 0.0125),
+    // checkerFeather_ = FSR411_CHECKER_FEATHER bitmask patched into the POST CB
+    // pad word (+100): 1 = 1-px boundary feather, 2 = motion/depth disocclusion
+    // confidence. guardOut_ (default heap raw UAV) + guardRb_ (readback) hold
+    // the 16-B guard result; guardHave_ = at least one guard dispatch recorded.
+    bool checkerAdapt_ = false;
+    bool checkerAdaptLog_ = false;
+    float checkerAdaptThr_ = 0.0125f;
+    uint32_t checkerFeather_ = 0;
+    bool guardHave_ = false;
+    uint32_t checkerFullCount_ = 0;
+    uint32_t checkerFrames_ = 0;
+    ID3D12PipelineState* guardPSO_ = nullptr;
+    ID3D12Resource* guardOut_ = nullptr;
+    ID3D12Resource* guardRb_ = nullptr;
+    ID3D12DescriptorHeap* guardHeap_ = nullptr;  // own 31-desc heap (the warp
+                                                 // shares reuseHeap_ in-frame)
+    ID3D12PipelineState* checkerPSO_[5][2] = {};
+    ID3D12PipelineState* checkerPostPSO_[4][2] = {};
+    ID3D12PipelineState* checkerWarpPSO_[4][2] = {};
     // immediate-execution support
     ID3D12CommandQueue* queue_ = nullptr;
     ID3D12CommandAllocator* alloc_ = nullptr;
@@ -518,10 +588,12 @@ private:
     D3D12_RESOURCE_STATES initializerState_ = D3D12_RESOURCE_STATE_COMMON;
     ID3D12Fence* fence_ = nullptr;
     void* fenceEvent_ = nullptr;
-    // ORACLE_STAGES debug: per-frame scratch snapshots (post-PRE/MID/POST),
-    // recorded inline on the caller list, hashed by the caller after its fence.
+    // ORACLE_STAGES debug: per-frame scratch snapshots (0=post-PRE,
+    // 1..8=after middle pass N, 9=post-POST_A, 10=post-POST_B), recorded
+    // inline on the caller list, hashed/read by the caller after its fence.
     bool dbgStages_ = false;
-    ID3D12Resource* dbgRb_[3] = {};
+    uint32_t skipCount_ = 0;  // V3 experiment: frame-skip parity counter
+    ID3D12Resource* dbgRb_[16] = {};
     bool RecordStageCopy(ID3D12GraphicsCommandList* cl, int idx, std::string* err);
     // ORACLE_STAGES: GPU timestamp pairs around every pass (prove execution).
     ID3D12QueryHeap* tsHeap_ = nullptr;

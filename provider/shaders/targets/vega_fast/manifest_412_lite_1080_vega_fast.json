@@ -1,0 +1,153 @@
+{
+  "schema": "fsr412_lite_1080_manifest_v1",
+  "description": "FSR 4.1.2 Lite 1080p Standard 12-pass Vega-8 packed-FP16 chain (AE + PRE + pass0_post + pass1 + pass1_post + pass2 + pass2_post + pass3a + pass3b + pass3_post + POST a + POST b). Uses unified 131,072 B vega_fast t18 layout.",
+  "t18_size": 27392,
+  "t18_sha256": "4b9898da719dc2dca5dc45fd71dec5f80bdb9886a580fe3038af59efe637d55e",
+  "scratch_size": 25027392,
+  "passes": [
+    {
+      "pix_pass": "FFX_FSR4_SPD_AUTOEXPOSURE_PASS",
+      "role": "AutoExposure SPD",
+      "classification": "EXACT_411",
+      "root": "compute (26039)",
+      "dispatch": [20, 12, 1],
+      "kernel": "provider/shaders/candidates/ae_411_ours/ae_ours.hlsl",
+      "entry": "main",
+      "profile": "cs_6_4",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_0",
+      "role": "PRE 1080p (Vega-fast)",
+      "classification": "EXACT_411",
+      "root": "pre (26176)",
+      "dispatch": [120, 68, 1],
+      "kernel": "provider/shaders/targets/vega_fast/pre_rev_411_vega_fast.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_prepass",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_1",
+      "role": "pass0_post epilogue (960x540 base 0)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [94, 1, 1],
+      "kernel": "provider/shaders/reimpl412_lite/lite_pass0_post.hlsl",
+      "entry": "main",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_2",
+      "role": "Lite pass1 (Vega-fast FP16 16ch + 2x2 downsample -> 32ch)",
+      "classification": "EXACT_411",
+      "root": "nocbv (26044)",
+      "dispatch": [15, 68, 1],
+      "kernel": "provider/shaders/targets/vega_fast/lite_pass1_vega_fast.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass1",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_3",
+      "role": "Lite pass1_post epilogue (480x270x32ch base 16684928)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [47, 1, 1],
+      "kernel": "provider/shaders/reimpl412_lite/lite_pass1_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass1_post",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_4",
+      "role": "Lite pass2 (Vega-fast FP16 FasterNet 32ch @ 480x270)",
+      "classification": "EXACT_411",
+      "root": "compute (26039)",
+      "dispatch": [30, 34, 1],
+      "kernel": "provider/shaders/targets/vega_fast/lite_pass2_vega_fast.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass2",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_5",
+      "role": "Lite pass2_post epilogue (480x270x32ch base 0)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [47, 1, 1],
+      "kernel": "provider/shaders/reimpl412_lite/lite_pass2_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass2_post",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_6",
+      "role": "Lite pass3a (Vega-fast FP16 FasterNet 32ch stages 1-3)",
+      "classification": "EXACT_411",
+      "root": "compute (26039)",
+      "dispatch": [30, 34, 1],
+      "kernel": "provider/shaders/targets/vega_fast/lite_pass3a_vega_fast.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass3a",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_7",
+      "role": "Lite pass3b (Vega-fast FP16 2x2 CT2D upsample + skip)",
+      "classification": "EXACT_411",
+      "root": "compute (26039)",
+      "dispatch": [15, 68, 1],
+      "kernel": "provider/shaders/targets/vega_fast/lite_pass3b_vega_fast.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass3b",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_8",
+      "role": "Lite pass3_post epilogue (960x540 base 16684928)",
+      "classification": "EXACT_411",
+      "root": "epi (26033)",
+      "dispatch": [94, 1, 1],
+      "kernel": "provider/shaders/reimpl412_lite/lite_pass3_post.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_pass3_post",
+      "profile": "cs_6_4",
+      "enable_16bit_types": false,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_25",
+      "role": "Lite POST pass A (Vega-fast FP16 ConvNeXt 16ch -> u11[0])",
+      "classification": "EXACT_411",
+      "root": "post (26065)",
+      "dispatch": [30, 68, 1],
+      "kernel": "provider/shaders/targets/vega_fast/lite_postpass_a_vega_fast.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_postpass",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    },
+    {
+      "pix_pass": "FFX_FSR4_PASS_26",
+      "role": "Lite POST pass B (Vega-fast FP32 CT2D + coalesced epilogue)",
+      "classification": "EXACT_411",
+      "root": "post (26065)",
+      "dispatch": [60, 34, 1],
+      "kernel": "provider/shaders/targets/vega_fast/lite_postpass_b_vega_fast.hlsl",
+      "entry": "fsr4_model_v07_fp8_no_scale_postpass",
+      "profile": "cs_6_6",
+      "enable_16bit_types": true,
+      "has_dot4": false
+    }
+  ]
+}

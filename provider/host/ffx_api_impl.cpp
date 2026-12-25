@@ -63,7 +63,12 @@ static const int kT18_DRS_PRESENT = 0;
 static const int kT18_UP_PRESENT = 0;
 #endif
 
-#if FSR411_LITE_1080 && FSR411_VEGA_OPT
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#define FSR411_VER_MAJOR 4
+#define FSR411_VER_MINOR 1
+#define FSR411_VER_PATCH 2
+#define FSR411_PROVIDER_NAME "4.1.2-lite-vega-fast"
+#elif FSR411_LITE_1080 && FSR411_VEGA_OPT
 #define FSR411_VER_MAJOR 4
 #define FSR411_VER_MINOR 1
 #define FSR411_VER_PATCH 2
