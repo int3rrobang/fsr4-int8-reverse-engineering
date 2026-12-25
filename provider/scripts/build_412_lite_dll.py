@@ -779,7 +779,8 @@ def main():
             cargs += ["-no-warnings", "-DFFX_MLSR_COLORSPACE=0"] + pre_defines_for(1)
         elif pix == "FFX_FSR4_PASS_1":
             cargs += ["-DLITE_K=1"]
-        elif pix in ("FFX_FSR4_PASS_25", "FFX_FSR4_PASS_26"):
+        elif pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_4", "FFX_FSR4_PASS_6",
+                     "FFX_FSR4_PASS_7", "FFX_FSR4_PASS_25", "FFX_FSR4_PASS_26"):
             cargs += ["-I", str(SHADERS)]
         if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get(pix):
             cargs += list(plugin_spec["pass_extra_defines"][pix])
@@ -840,7 +841,8 @@ def main():
                     out = dxbc_dir / f"{sym_for(pix)}_k{scale}{'_up' if up else ''}.dxbc"
                     cargs = ["-T", p["profile"], "-E", p["entry"], "-O3",
                              f"-DLITE_K={scale}", f"-DLITE_UP={1 if up else 0}"]
-                    if pix in ("FFX_FSR4_PASS_25", "FFX_FSR4_PASS_26"):
+                    if pix in ("FFX_FSR4_PASS_2", "FFX_FSR4_PASS_4", "FFX_FSR4_PASS_6",
+                               "FFX_FSR4_PASS_7", "FFX_FSR4_PASS_25", "FFX_FSR4_PASS_26"):
                         cargs += ["-I", str(SHADERS)]
                     if p.get("enable_16bit_types"):
                         cargs.append("-enable-16bit-types")
@@ -925,32 +927,33 @@ def main():
 
     # V5 checkerboard (FSR411_REUSE_MODE=3, opt-in): tile-mapped passes on the
     # active 50% checkerboard tiles + the inactive-tile warp, two PSO parities
-    # each. vega_fast keeps its packed-FP16 shaders; generic / fp32-exact
-    # compile their own tile-mapped passes from the target's real t18 layout.
-    # The warp/guard shaders are t18-layout independent and shared.
+    # each. vega_fast compiles its packed-FP16 shaders with -DCHECKER_TILE;
+    # generic / fp32-exact compile their own tile-mapped passes from the
+    # target's real t18 layout. The warp/guard shaders are t18-layout
+    # independent and shared (reimpl412_lite/checker_{warp,guard}.hlsl).
     checker_passes = []
     if checker_enabled:
         if vega_fast:
             checker_passes = [
-                ("pass1", SHADERS / "targets/vega_fast/lite_pass1_checker_vega_fast.hlsl",
+                ("pass1", SHADERS / "targets/vega_fast/lite_pass1_vega_fast.hlsl",
                  "fsr4_model_v07_fp8_no_scale_pass1", ["-DLITE_K=1", "-DLITE_UP=0"]),
-                ("pass2", SHADERS / "targets/vega_fast/lite_pass2_checker_vega_fast.hlsl",
+                ("pass2", SHADERS / "targets/vega_fast/lite_pass2_vega_fast.hlsl",
                  "fsr4_model_v07_fp8_no_scale_pass2",
                  ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P2_HIDDEN_G=8"]),
-                ("pass3a", SHADERS / "targets/vega_fast/lite_pass3a_checker_vega_fast.hlsl",
+                ("pass3a", SHADERS / "targets/vega_fast/lite_pass3a_vega_fast.hlsl",
                  "fsr4_model_v07_fp8_no_scale_pass3a",
                  ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P3_HIDDEN_G=8"]),
-                ("pass3b", SHADERS / "targets/vega_fast/lite_pass3b_checker_vega_fast.hlsl",
+                ("pass3b", SHADERS / "targets/vega_fast/lite_pass3b_vega_fast.hlsl",
                  "fsr4_model_v07_fp8_no_scale_pass3b", ["-DLITE_K=1", "-DLITE_UP=0"]),
-                ("posta", SHADERS / "targets/vega_fast/lite_postpass_a_checker_vega_fast.hlsl",
+                ("posta", SHADERS / "targets/vega_fast/lite_postpass_a_vega_fast.hlsl",
                  "fsr4_model_v07_fp8_no_scale_postpass", ["-DLITE_K=1", "-DLITE_UP=0"]),
             ]
             for cname, csrc, centry, cdefs in checker_passes:
                 for par in (0, 1):
                     out = dxbc_dir / f"checker_{cname}_p{par}.dxbc"
                     cargs = ["-T", "cs_6_6", "-E", centry, "-O3", "-no-warnings",
-                             "-enable-16bit-types", f"-DCHECKER_PARITY={par}", *cdefs,
-                             "-I", str(SHADERS)]
+                             "-enable-16bit-types", f"-DCHECKER_PARITY={par}",
+                             "-DCHECKER_TILE", *cdefs, "-I", str(SHADERS)]
                     jobs.append(dxc_cache.CompileJob(
                         key=("checker", cname, par), src=csrc,
                         args=tuple(cargs), out=out, verify_vega=False,
@@ -962,12 +965,13 @@ def main():
                     cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
                              "-O3", "-no-warnings", "-enable-16bit-types",
                              f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
-                             "-DLITE_K=1", "-DLITE_UP=0", "-I", str(SHADERS)]
+                             "-DCHECKER_TILE", "-DLITE_K=1", "-DLITE_UP=0",
+                             "-I", str(SHADERS)]
                     if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
                         cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
                     jobs.append(dxc_cache.CompileJob(
                         key=("checker_postb", cs, par),
-                        src=SHADERS / "targets/vega_fast/lite_postpass_b_checker_vega_fast.hlsl",
+                        src=SHADERS / "targets/vega_fast/lite_postpass_b_ct32.hlsl",
                         args=tuple(cargs), out=out, verify_vega=False,
                         label=f"checker_postb_cs{cs}_p{par}",
                     ))
@@ -1026,7 +1030,7 @@ def main():
                              "-I", str(SHADERS)]
                     jobs.append(dxc_cache.CompileJob(
                         key=("checker_warp", cs, par, seam),
-                        src=SHADERS / "targets/vega_fast/checker_warp_vega_fast.hlsl",
+                        src=SHADERS / "reimpl412_lite/checker_warp.hlsl",
                         args=tuple(cargs), out=out, verify_vega=False,
                         label=f"checker_warp_cs{cs}_p{par}_s{seam}",
                     ))
@@ -1037,7 +1041,7 @@ def main():
                  "-enable-16bit-types", "-I", str(SHADERS)]
         jobs.append(dxc_cache.CompileJob(
             key=("checker_guard", 0),
-            src=SHADERS / "targets/vega_fast/checker_guard_vega_fast.hlsl",
+            src=SHADERS / "reimpl412_lite/checker_guard.hlsl",
             args=tuple(cargs), out=out, verify_vega=False, label="checker_guard",
         ))
 

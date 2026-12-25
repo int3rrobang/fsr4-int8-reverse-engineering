@@ -22,7 +22,7 @@
 #ifndef LITE_UP
 #define LITE_UP 0
 #endif
-
+#include "reimpl412_lite/checker_tile.hlsli"
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_OFF_S1 (LITE_STRIDE_16 * (540u * LITE_K + 2u))
 
@@ -120,9 +120,21 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
     uint tid = GTID.x;
     uint lx = tid & 15u;
     uint ly = tid >> 4;
+#ifdef CHECKER_TILE
+    // Checkerboard tile mapping: GID.y = tile row, GID.x = k*4 + sub (2x2).
+    uint crow = GID.y;
+    uint ck = GID.x >> 2;
+    uint csub = GID.x & 3u;
+    uint ctilex = checker_tile_x(ck, crow);
+    uint ix_min_u = (ctilex << 5) + ((csub & 1u) << 4);
+    uint iy_min_u = (crow << 5) + (((csub >> 1) & 1u) << 4);
+    int ix = (int)(ix_min_u + lx);
+    int iy = (int)(iy_min_u + ly);
+#else
     uint gx = GID.x, gy = GID.y;
     int ix = (int)(gx * 16u + lx);
     int iy = (int)(gy * 16u + ly);
+#endif
     int w2 = (int)width / 2, h2 = (int)height / 2;
     bool active = (ix < w2 && iy < h2);
 
@@ -137,11 +149,19 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
     int2 lr_i0 = (int2)round(lr_f0);
 
     {
+#ifdef CHECKER_TILE
+        int ox = (int)(ix_min_u * 2u) + (int)(tid & 31u);
+#else
         int ox = (int)(gx * 32u) + (int)(tid & 31u);
+#endif
         int ry = (int)(tid >> 5);
         [unroll] for (uint rr = 0; rr < 4; rr++)
         {
+#ifdef CHECKER_TILE
+            int oy = (int)(iy_min_u * 2u) + ry + (int)(rr * 8u);
+#else
             int oy = (int)(gy * 32u) + ry + (int)(rr * 8u);
+#endif
             uint2 r2 = uint2(0, 0);
             if (ox < (int)width && oy < (int)height)
             {
@@ -154,8 +174,13 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
 
     bool useTile = false;
 #if !LITE_UP
+#ifdef CHECKER_TILE
+    int ix_min = (int)ix_min_u;
+    int iy_min = (int)iy_min_u;
+#else
     int ix_min = (int)(gx * 16u);
     int iy_min = (int)(gy * 16u);
+#endif
     precise float2 fmin = lr_base + inv_scale * float2((float)(uint)(ix_min * 2), (float)(uint)(iy_min * 2));
     int2 i0_min = (int2)round(fmin);
     int bx0 = i0_min.x - 1, by0 = i0_min.y - 1;

@@ -11,14 +11,12 @@
 //   - Drops redundant clamp() in rq_*_s (pack_clamp_s8 already saturates).
 
 #include "../vega_dot4_fix.hlsli"
+#include "reimpl412_lite/checker_tile.hlsli"
 #ifndef LITE_K
 #define LITE_K 1
 #endif
 #ifndef LITE_UP
 #define LITE_UP 0
-#endif
-#ifndef CHECKER_PARITY
-#define CHECKER_PARITY 0
 #endif
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
@@ -127,7 +125,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
     uint csuby = GID.y & 1u;
     uint ck = GID.x >> 1;
     uint csubx = GID.x & 1u;
-    uint ctilex = (ck << 1) + ((CHECKER_PARITY ^ (crow & 1u)) & 1u);
+    uint ctilex = checker_tile_x(ck, crow);
     uint gx = (ctilex << 1) + csubx;
     uint gy = (crow << 1) + csuby;
 #else

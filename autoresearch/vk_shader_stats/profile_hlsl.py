@@ -84,6 +84,7 @@ def main() -> int:
             dxc_cmd.append(f"-D{d}")
         for inc in args.include_dir:
             dxc_cmd += ["-I", inc]
+        dxc_cmd += ["-I", str(PUBLIC_ROOT / "provider" / "shaders")]
 
         comp = subprocess.run(dxc_cmd, capture_output=True, text=True)
         if comp.returncode != 0:

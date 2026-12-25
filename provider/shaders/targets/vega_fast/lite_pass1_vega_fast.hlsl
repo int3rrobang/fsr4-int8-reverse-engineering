@@ -12,6 +12,7 @@
 #ifndef LITE_UP
 #define LITE_UP 0
 #endif
+#include "reimpl412_lite/checker_tile.hlsli"
 
 #define IMG_W (960u * LITE_K)
 #define IMG_H (540u * LITE_K)
@@ -37,7 +38,11 @@
 ByteAddressBuffer InitializerBuffer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);
 
+#ifdef CHECKER_TILE
+groupshared uint sLds[4096];
+#else
 groupshared uint sLds[2048];
+#endif
 
 float16_t h_lo(uint u) { return asfloat16((uint16_t)(u & 0xFFFFu)); }
 float16_t h_hi(uint u) { return asfloat16((uint16_t)(u >> 16)); }
@@ -79,11 +84,24 @@ void unpack_pair(uint4 da, uint4 db, out float16_t2 a[16])
 void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_GroupThreadID)
 {
     uint tid = GTID.x;
+#ifdef CHECKER_TILE
+    uint tx = tid & 15u;
+    uint ty = tid >> 4;
+
+    // Checkerboard tile mapping: GID.y = tile row, GID.x = k*2 + sub.
+    uint crow = GID.y;
+    uint ck = GID.x >> 1;
+    uint csub = GID.x & 1u;
+    uint ctilex = checker_tile_x(ck, crow);
+    uint x = (ctilex << 5) + (tx << 1);
+    uint y_raw = (crow << 5) + (csub << 4) + ty;
+#else
     uint tx = tid & 31u;
     uint ty = tid >> 5;
 
     uint x = (GID.x << 6) + (tx << 1);
     uint y_raw = (GID.y << 3) + ty;
+#endif
     bool valid_y = y_raw < IMG_H;
     uint y = min(y_raw, IMG_H - 1u);
     uint4 c4 = InitializerBuffer.Load4(T18_POST_CONSTS);
@@ -251,8 +269,13 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
     // ---- Stage 4: 2x2 downsample (16->32) ----
     uint h = WaveReadLaneFirst(tid >> 6);
     uint lane = tid & 63u;
+#ifdef CHECKER_TILE
+    uint pair_x = lane & 7u;
+    uint pair_y = lane >> 3;
+#else
     uint pair_x = lane & 15u;
     uint pair_y = lane >> 4;
+#endif
 
     float16_t2 acc4[8];
     {
@@ -294,8 +317,13 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
         ? (LITE_UP ? (float16_t)0.25h : (float16_t)0.5h)
         : (LITE_UP ? (float16_t)0.125h : (float16_t)0.25h);
     float16_t2 scl2 = float16_t2(scl, scl);
+#ifdef CHECKER_TILE
+    uint dy_g = (crow << 4) + (csub << 3) + pair_y;
+    uint dx_g = (ctilex << 4) + (pair_x << 1);
+#else
     uint dy_g = (GID.y << 2) + pair_y;
     uint dx_g = (GID.x << 5) + (pair_x << 1);
+#endif
     if (dy_g < 270u * LITE_K)
     {
         uint2 oA, oB;

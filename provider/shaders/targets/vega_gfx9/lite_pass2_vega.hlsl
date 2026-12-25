@@ -3,14 +3,13 @@
 // Reads u11[LITE_OFF_S2] (ch 0..15) & u11[LITE_OFF_S3] (ch 16..31), writes u11[0] & u11[LITE_HALF_16].
 // Zero dot4AddPacked calls; uses host-expanded FP32 t18 weights (T18_F32=131072, T18_B32=262144).
 
+#include "reimpl412_lite/checker_tile.hlsli"
+
 #ifndef LITE_K
 #define LITE_K 1
 #endif
 #ifndef LITE_UP
 #define LITE_UP 0
-#endif
-#ifndef CHECKER_PARITY
-#define CHECKER_PARITY 0
 #endif
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
@@ -68,7 +67,7 @@ void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 g
     // GID.y = tile row * 4 + sub-row (4 groups of 4 rows cover one tile row).
     uint crow = gid.y >> 2;
     uint csub = gid.y & 3u;
-    uint ctilex = (gid.x << 1) + ((CHECKER_PARITY ^ (crow & 1u)) & 1u);
+    uint ctilex = checker_tile_x(gid.x, crow);
     uint x = (ctilex << 4) + gtid.x;
     uint y = (crow << 4) + (csub << 2) + gtid.y;
 #else

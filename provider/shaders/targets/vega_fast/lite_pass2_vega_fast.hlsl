@@ -10,6 +10,7 @@
 // supports rdrop hidden-channel pruning via LITE_P2_HIDDEN_G (8=64, 7=56, 6=48).
 
 #include "vega_fast_common.hlsli"
+#include "reimpl412_lite/checker_tile.hlsli"
 
 cbuffer CsTensorSizes : register(b0)
 {
@@ -23,8 +24,18 @@ groupshared uint4 s_res[64u * 4u];
 [numthreads(16, 4, 1)]
 void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 {
+#ifdef CHECKER_TILE
+    // Checkerboard tile mapping: GID.y = tile row, GID.x = k*2 + sub.
+    uint crow = gid.y;
+    uint ck = gid.x >> 1;
+    uint csub = gid.x & 1u;
+    uint ctilex = checker_tile_x(ck, crow);
+    uint x = (ctilex << 4) + gtid.x;
+    uint y2 = (crow << 4) + (csub << 3) + (gtid.y << 1);
+#else
     uint x = dtid.x;
     uint y2 = dtid.y * 2u;
+#endif
     uint sx = tensorSizes[4].x;
     uint sy = tensorSizes[4].y;
     if (x >= 480u * LITE_K || y2 >= 270u * LITE_K || x >= sx || y2 >= sy)

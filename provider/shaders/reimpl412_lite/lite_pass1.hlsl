@@ -8,14 +8,12 @@
 //   - unconditional Stage 1 3x3 loads (lite_pass0_post zero-pads the 1-px border + corner).
 
 #include "../vega_dot4_fix.hlsli"
+#include "reimpl412_lite/checker_tile.hlsli"
 #ifndef LITE_K
 #define LITE_K 1
 #endif
 #ifndef LITE_UP
 #define LITE_UP 0
-#endif
-#ifndef CHECKER_PARITY
-#define CHECKER_PARITY 0
 #endif
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
@@ -60,7 +58,7 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
     // * 8 + sub-row (8 groups of 4 rows cover one tile row).
     uint crow = GID.y >> 3;
     uint csub = GID.y & 7u;
-    uint ctilex = (GID.x << 1) + ((CHECKER_PARITY ^ (crow & 1u)) & 1u);
+    uint ctilex = checker_tile_x(GID.x, crow);
     uint x = (ctilex << 5) + (quad_x << 1) + sub_x;
     uint y = (crow << 5) + (csub << 2) + (GTID.y << 1) + sub_y;
     if (y >= 540u * LITE_K) return;

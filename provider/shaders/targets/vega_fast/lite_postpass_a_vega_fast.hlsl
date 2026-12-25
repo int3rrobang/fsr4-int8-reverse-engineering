@@ -31,7 +31,7 @@
 #ifndef LITE_UP
 #define LITE_UP 0
 #endif
-
+#include "reimpl412_lite/checker_tile.hlsli"
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_OFF_S1 (LITE_STRIDE_16 * (540u * LITE_K + 2u))
 #define LITE_OFF_S2 (2u * LITE_OFF_S1)
@@ -90,8 +90,18 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
     uint tid = GTID.x;
     uint lx = tid & 15u;
     uint ly = tid >> 4;
+#ifdef CHECKER_TILE
+    // Checkerboard tile mapping: GID.y = tile row, GID.x = k*4 + sub.
+    uint crow = GID.y;
+    uint ck = GID.x >> 2;
+    uint csub = GID.x & 3u;
+    uint ctilex = checker_tile_x(ck, crow);
+    int ix0 = (int)((ctilex << 5) + (lx << 1));
+    int iy = (int)((crow << 5) + (csub << 3) + ly);
+#else
     int ix0 = (int)(GID.x * 32u + lx * 2u);
     int iy = (int)(GID.y * 8u + ly);
+#endif
     int w2 = (int)width / 2, h2 = (int)height / 2;
     if (!(ix0 < w2 && iy < h2))
         return;

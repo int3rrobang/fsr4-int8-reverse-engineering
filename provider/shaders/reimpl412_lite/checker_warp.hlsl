@@ -23,9 +23,6 @@
 #ifndef FFX_MLSR_COLORSPACE
 #define FFX_MLSR_COLORSPACE 0
 #endif
-#ifndef CHECKER_PARITY
-#define CHECKER_PARITY 0
-#endif
 // V6 P6 seam experiment (env FSR411_CHECKER_FEATHER, compile-time variants so
 // the shipped CHECKER_SEAM=0 blob is untouched): bit 1 = 1-px boundary feather
 // toward the 4-tap upscale on the inactive ring touching active tiles; bit 2 =
@@ -35,6 +32,7 @@
 #endif
 
 #include "reimpl411/ffx_fsr4_gpu_colorspace_common.h"
+#include "reimpl412_lite/checker_tile.hlsli"
 
 cbuffer MLSR_Optimized_Constants : register(b1)
 {
@@ -107,7 +105,7 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
         return;
     // Inactive tiles only: the active half was written by the tiled chain.
     // Tile = 16 half-res cells = 64 output pixels.
-    if ((((uint(x) >> 6) ^ (uint(y) >> 6)) & 1u) == (uint)CHECKER_PARITY)
+    if (checker_is_active_pixel(x, y))
         return;
 
     float exposure = 1.0f;

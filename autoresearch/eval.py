@@ -91,7 +91,8 @@ def _compile_template(template_path: Path, dxc: str, cache_dir: Path, out_dir: P
         src = (PUBLIC_ROOT / item["hlsl"]).resolve()
         if not src.is_file():
             raise ValueError(f"shader source does not exist: {item['hlsl']}")
-        args = ["-T", str(item["profile"]), "-E", str(item["entry"]), "-O3"]
+        args = ["-T", str(item["profile"]), "-E", str(item["entry"]), "-O3",
+                "-I", str(PUBLIC_ROOT / "provider/shaders")]
         for define in item.get("defines", []):
             args.append("-D" + str(define))
         if item.get("enable_16bit_types"):

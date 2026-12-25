@@ -10,6 +10,7 @@
 // both the skip reads and the output stores 100% line-coalesced.
 
 #include "vega_fast_common.hlsli"
+#include "reimpl412_lite/checker_tile.hlsli"
 
 cbuffer CsTensorSizes : register(b0)
 {
@@ -19,20 +20,35 @@ cbuffer CsTensorSizes : register(b0)
 ByteAddressBuffer InitializerBuffer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);
 
+#ifdef CHECKER_TILE
+[numthreads(16, 4, 1)]
+void fsr4_model_v07_fp8_no_scale_pass3b(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
+#else
 [numthreads(32, 2, 1)]
 void fsr4_model_v07_fp8_no_scale_pass3b(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
+#endif
 {
+#ifdef CHECKER_TILE
+    // Checkerboard tile mapping: GID.y = tile row, GID.x = k*2 + sub.
+    uint crow = gid.y;
+    uint ck = gid.x >> 1;
+    uint csub = gid.x & 1u;
+    uint ctilex = checker_tile_x(ck, crow);
+    uint x = (ctilex << 4) + gtid.x;
+    uint y2 = (crow << 4) + (csub << 3) + (gtid.y << 1);
+#else
     uint x = dtid.x;
     uint y2 = dtid.y * 2u;
+#endif
     uint sx = tensorSizes[4].x;
     uint sy = tensorSizes[4].y;
     if (x >= 480u * LITE_K || y2 >= 270u * LITE_K || x >= sx || y2 >= sy)
         return;
 
-    uint gtid = (y2 >> 1) * (480u * LITE_K) + x;
+    uint gcell = (y2 >> 1) * (480u * LITE_K) + x;
     uint nthreads = 64800u * LITE_K * LITE_K;
-    uint gap = 2u * LITE_HALF_16 + gtid * 64u;
-    if (gtid == nthreads - 1u)
+    uint gap = 2u * LITE_HALF_16 + gcell * 64u;
+    if (gcell == nthreads - 1u)
         gap = LITE_OFF_S2;
     uint offA = gap;
     uint offB = gap + 32u;
