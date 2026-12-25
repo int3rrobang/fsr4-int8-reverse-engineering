@@ -28,6 +28,19 @@ int main(int argc, char** argv) {
         printf("[%s] %s @%d (name=%p ord=%p)\n", (p && q) ? "ok" : "FAIL", names[i], i + 1, p, q);
         if (!p || !q) return 2;
     }
+    // Lite builds also export the OptiScaler plugin entry point at @6.
+    // Full 4.1.1 keeps its historical @1..@5 FFX export table only.
+    {
+        FARPROC opti = GetProcAddress(h, "OptiPluginInit");
+        if (opti) {
+            FARPROC opti6 = GetProcAddress(h, (LPCSTR)(uintptr_t)6);
+            printf("[%s] OptiPluginInit @6 (name=%p ord=%p)\n",
+                   (opti && opti6 && opti == opti6) ? "ok" : "FAIL", opti, opti6);
+            if (!opti6 || opti != opti6) return 2;
+        } else {
+            printf("[info] OptiPluginInit not exported (Full 4.1.1 build)\n");
+        }
+    }
     auto PffxQuery = (ffxReturnCode_t(*)(ffxContext*, Hdr*))GetProcAddress(h, "ffxQuery");
     // GET_VERSIONS (type 4), count-only
     struct QV { Hdr h; uint64_t createDescType; void* device; uint64_t* outputCount; uint64_t* versionIds; const char** versionNames; };

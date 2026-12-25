@@ -266,12 +266,11 @@ jobs:
           cp "$RUNNER_TEMP/host-tools/ffx411_smoke.exe" "$tools/"
           cp "$RUNNER_TEMP/host-tools/fsr4_reimpl.asi" "$tools/"
           cp provider/host/fsr4_lite.ini.example "$tools/"
+          cp provider/host/fsr4_lite.ini.example "$DIST/"
           cp "$RUNNER_TEMP/chain-bench/chain_bench.exe" "$tools/"
           cp "$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe" "$tools/"
           cp provider/scripts/verify_dll.py "$tools/"
           cp provider/scripts/validate_report.py "$tools/"
-          cp provider/scripts/fsr4_lite.ini.example "$tools/"
-          cp provider/scripts/fsr4_lite.ini.example "$DIST/"
 
           # Optional ASI plugin (built by the host CMake project once the
           # fsr4_reimpl_asi target exists). Additive: never fail when absent.
@@ -291,7 +290,7 @@ jobs:
           cp "$RUNNER_TEMP/host-tools/ffx_oracle.exe" "$BENCH/"
           cp provider/scripts/run_report.bat provider/scripts/run_report.ps1 "$BENCH/"
           cp provider/scripts/fsr4-bench-README.txt "$BENCH/README.txt"
-          cp provider/scripts/fsr4_lite.ini.example "$BENCH/fsr4_lite.ini.example"
+          cp provider/host/fsr4_lite.ini.example "$BENCH/fsr4_lite.ini.example"
           cp LICENSE NOTICE.md "$BENCH/"
 
           copy_shipping_dll() {
