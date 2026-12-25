@@ -12,7 +12,8 @@ env:
   FFX_SDK_TAG: v2.4.0
 
 jobs:
-  release:
+  build-lite:
+    name: Build Lite 4.1.2 DLLs (Linux cross-compile)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -192,7 +193,7 @@ jobs:
             exit 1
           fi
 
-      - name: Package DLL archives + tools + checksums
+      - name: Package DLL archives + tools
         run: |
           set -euo pipefail
           DIST="$RUNNER_TEMP/dist"
@@ -319,20 +320,176 @@ jobs:
             BENCH_TAG="dev"
           fi
           (cd "$STAGE" && zip -q -r "$DIST/fsr4-bench-${BENCH_TAG}.zip" fsr4-bench)
+          ls -l "$DIST"
 
-          cd "$DIST"
+      - name: Upload Lite intermediate artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-lite
+          path: ${{ runner.temp }}/dist
+          retention-days: 1
+
+  build-full-411:
+    name: Build Full 4.1.1 (Windows MSVC, pinned DXC)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # kernel_pins.json is pinned to DXC 1.9.2602.17 (Windows build). The Linux
+      # build of the same revision embeds a different compiler stamp, so the
+      # byte-exact pin check requires the Windows DXC binary.
+      - name: Install pinned Microsoft DXC 1.9.2602.17
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "dxc"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP "dxc.zip"
+          curl.exe -fsSL "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2602/dxc_2026_02_20.zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw "dxc download failed ($LASTEXITCODE)" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $dxc = Join-Path $dir "bin/x64/dxc.exe"
+          if (-not (Test-Path $dxc)) { throw "missing $dxc" }
+          & $dxc --version
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache Full 4.1.1 DXBC outputs
+        uses: actions/cache@v4
+        with:
+          path: .dxbc_cache
+          key: dxbc-full411-win-${{ hashFiles('provider/shaders/reimpl411/**', 'provider/shaders/candidates/ae_411_ours/**') }}
+          restore-keys: |
+            dxbc-full411-win-
+
+      - name: Checkout FidelityFX-SDK (sparse)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdk = Join-Path $env:RUNNER_TEMP "ffx-sdk"
+          git clone --depth 1 --branch $env:FFX_SDK_TAG --filter=blob:none --sparse `
+            https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $sdk
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed ($LASTEXITCODE)" }
+          Push-Location $sdk
+          try {
+            git sparse-checkout set --no-cone `
+              "/Kits/FidelityFX/api/include/" `
+              "/Kits/FidelityFX/api/internal/" `
+              "/Kits/FidelityFX/upscalers/include/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr1/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/spd/" `
+              "/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+            if ($LASTEXITCODE -ne 0) { throw "git sparse-checkout failed ($LASTEXITCODE)" }
+          } finally { Pop-Location }
+          $dll = Join-Path $sdk "Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+          if (-not (Test-Path $dll)) { throw "missing $dll" }
+          "FFX_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OFFICIAL_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build Full 4.1.1 generic DLL + smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python provider/scripts/build_411_dll.py `
+            --target generic `
+            --dll $env:OFFICIAL_DLL `
+            --ffx-sdk-root $env:FFX_SDK_ROOT `
+            --dxc $env:DXC `
+            --generator Ninja `
+            --jobs 4 `
+            --smoke `
+            --build-dir "$env:RUNNER_TEMP/build_411" `
+            --gen-dir "$env:RUNNER_TEMP/build_411/gen"
+          if ($LASTEXITCODE -ne 0) { throw "Full 4.1.1 build/smoke failed ($LASTEXITCODE)" }
+          $dll = Get-ChildItem -Path "$env:RUNNER_TEMP/build_411" -Recurse -Filter amd_fidelityfx_upscaler_dx12.dll | Select-Object -First 1
+          if (-not $dll) { throw "missing built Full 4.1.1 DLL" }
+          Write-Host "Built Full 4.1.1 DLL: $($dll.FullName) ($($dll.Length) bytes)"
+
+      - name: Package Full 4.1.1 DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          import os, zipfile
+          from pathlib import Path
+
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          dlls = sorted((tmp / "build_411").rglob("amd_fidelityfx_upscaler_dx12.dll"))
+          if not dlls:
+              raise SystemExit("missing built Full 4.1.1 DLL")
+          dll = dlls[0]
+
+          dist = tmp / "dist-full"
+          dist.mkdir(parents=True, exist_ok=True)
+
+          readme = (
+              "FSR 4.1.1 Full (28-pass) provider DLL — exact-only, built & tuned on GTX 1650 / Turing (DP4A).\n"
+              "Works on NVIDIA GTX 16xx / RTX 20xx–50xx, AMD RDNA 2/3, and Intel Arc.\n\n"
+              "Notes:\n"
+              "  * Does NOT use fsr4_lite.ini and does NOT export OptiPluginInit (no OptiScaler plugin tab).\n"
+              "  * Install: drop amd_fidelityfx_upscaler_dx12.dll into OptiScaler's custom\\fsr4-reimpl\\ffx\\\n"
+              "    and select fsr4-reimpl, or place it next to the game executable.\n"
+              "  * Research software; offline / single-player testing only.\n"
+              "  * NEVER use in games with anti-cheat.\n"
+          )
+
+          out = dist / "fsr4-full-411-turing-dp4a.zip"
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+              zf.write(dll, "amd_fidelityfx_upscaler_dx12.dll")
+              for name in ("LICENSE", "NOTICE.md"):
+                  zf.write(name, name)
+              zf.writestr("README_INSTALL.txt", readme)
+          print(f"Packaged {out} ({out.stat().st_size} bytes)")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Full 4.1.1 packaging failed ($LASTEXITCODE)" }
+
+      - name: Upload Full 4.1.1 intermediate artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-full-411
+          path: ${{ runner.temp }}/dist-full/fsr4-full-411-turing-dp4a.zip
+          retention-days: 1
+
+  publish:
+    name: Publish Release
+    needs: [build-lite, build-full-411]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Lite intermediate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-lite
+          path: ${{ runner.temp }}/dist
+
+      - name: Download Full 4.1.1 intermediate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-full-411
+          path: ${{ runner.temp }}/dist
+
+      - name: Verify required archives + write combined SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dist"
+          test -f fsr4-lite-generic.zip || { echo "ERROR: missing fsr4-lite-generic.zip"; exit 1; }
+          test -f fsr4-full-411-turing-dp4a.zip || { echo "ERROR: missing fsr4-full-411-turing-dp4a.zip"; exit 1; }
           rm -f SHA256SUMS.txt
           sha256sum *.zip > SHA256SUMS.txt
           if [ -f fsr4_reimpl.asi ]; then sha256sum fsr4_reimpl.asi >> SHA256SUMS.txt; fi
           if [ -f fsr4_lite.ini.example ]; then sha256sum fsr4_lite.ini.example >> SHA256SUMS.txt; fi
-          ls -l "$DIST"
-          cat "$DIST/SHA256SUMS.txt"
+          ls -l
+          cat SHA256SUMS.txt
 
       - name: Upload workflow artifacts
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
         with:
-          name: fsr4-lite-win64-dlls
+          name: fsr4-win64-dlls
           path: |
             ${{ runner.temp }}/dist/*.zip
             ${{ runner.temp }}/dist/*.asi
@@ -350,21 +507,18 @@ jobs:
             ${{ runner.temp }}/dist/SHA256SUMS.txt
           generate_release_notes: true
           body: |
-            ## Which DLL do I download?
+            Prebuilt provider DLLs for both **FSR 4.1.2 Lite (10-pass)** and **FSR 4.1.1 Full (28-pass, TU117/Turing-tuned)**.
 
-            | GPU family | Download (shipping target) | OptiScaler custom provider path | OptiScaler ASI path |
-            | --- | --- | --- | --- |
-            | NVIDIA Turing+ (GTX 16xx, RTX 20xx–50xx), AMD RDNA 2/3/3.5, Intel Arc / Xe | `generic` — `fsr4-lite-generic.zip` (exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-            | AMD RDNA 1 / Polaris (no native DP4A) | `fp32-exact` — `fsr4-lite-fp32-exact.zip` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-            | AMD Vega / GCN5 — fastest | `vega-fast` — `fsr4-lite-vega-fast.zip` (approximate, fastest) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-            | AMD Vega / GCN5 — exact | `fp32-exact` — `fsr4-lite-fp32-exact.zip` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | GPU family | Archive | Accuracy / Notes |
+            | --- | --- | --- |
+            | **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3/3.5, **Intel** Arc / Xe (Lite) | `fsr4-lite-generic.zip` | 100% bit-exact (DP4A) |
+            | **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3, **Intel** Arc (Full 4.1.1) | `fsr4-full-411-turing-dp4a.zip` | 100% bit-exact, TU117/Turing-tuned (exact-only, no .ini/plugin tab) |
+            | **AMD** RDNA 1 (RX 5000), Polaris, or Vega exact (Lite) | `fsr4-lite-fp32-exact.zip` | Universal FP32 (no DP4A), 100% bit-exact |
+            | **AMD** Vega / GCN5 — fastest (Lite) | `fsr4-lite-vega-fast.zip` | Approximate (Grade A-/B+, fastest) |
 
-            **Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
-            for OptiScaler's custom provider, or use the ASI at `plugins\fsr4_reimpl.asi` with
-            the provider DLL at `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll`
-            (fallback: next to the ASI). `fsr4_lite.ini` goes next to the DLL.
-            `vega-fix` / `vega-fp16` are development targets and are not part of the shipping release.
+            **Install:** drop the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` and select `fsr4-reimpl`;
+            or use the ASI plugin at `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` and select `FSR4 Reimpl`;
+            `fsr4_lite.ini` goes next to the DLL (Lite builds only).
 
-            **No Python?** Download `fsr4-bench-${{ github.ref_name }}.zip`, unzip, run `run_report.bat`,
-            and paste the generated `gpu_report.md` into a new Issue:
+            **No Python?** Download `fsr4-bench-${{ github.ref_name }}.zip`, unzip, run `run_report.bat`, and paste the generated `gpu_report.md` into a new Issue:
             https://github.com/int3rrobang/fsr4-int8-reverse-engineering/issues
