@@ -132,6 +132,54 @@ def _windows_developer_mode() -> bool | None:
         return False
 
 
+def enable_windows_developer_mode() -> bool:
+    """Opt-in: enable Windows Developer Mode via an elevated registry write.
+
+    Launches a UAC prompt through PowerShell `Start-Process -Verb RunAs`.
+    Never raises: returns False when cancelled, denied, or not on Windows, so
+    callers can continue (probe/install must work with Dev Mode off).
+    """
+    if os.name != "nt":
+        print("[bootstrap] --enable-dev-mode is only applicable on Windows", file=sys.stderr)
+        return False
+    if _windows_developer_mode():
+        print("[bootstrap] Windows Developer Mode is already enabled", file=sys.stderr)
+        return True
+    reg_cmd = (
+        'reg add "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock" '
+        '/t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"'
+    )
+    ps_script = (
+        "Start-Process -Verb RunAs -Wait powershell "
+        "-ArgumentList '-NoProfile','-Command',"
+        f"'{reg_cmd}'"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True, text=True, timeout=180,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(
+            f"[bootstrap] warning: could not enable Windows Developer Mode ({exc}); "
+            "continuing with --stable-power unavailable",
+            file=sys.stderr,
+        )
+        return False
+    if proc.returncode != 0 or not _windows_developer_mode():
+        detail = (proc.stderr or proc.stdout or "").strip()
+        print(
+            "[bootstrap] warning: Windows Developer Mode was not enabled "
+            "(UAC cancelled/denied?)"
+            + (f": {detail.splitlines()[0]}" if detail else "")
+            + "; continuing — --stable-power will warn and run unlocked",
+            file=sys.stderr,
+        )
+        return False
+    print("[bootstrap] Windows Developer Mode enabled (--stable-power available)", file=sys.stderr)
+    return True
+
+
 def _find_tool(names: list[str], extra_paths: list[Path] | None = None) -> str | None:
     for name in names:
         hit = shutil.which(name)
@@ -233,7 +281,7 @@ def probe_environment(tools_dir: Path = TOOLS_DIR, fixtures_dir: Path = FIXTURES
             )
         elif not dev_mode:
             recommendations.append(
-                r'Enable Windows Developer Mode for --stable-power (`start ms-settings:developers`, or Admin PowerShell: `reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"`)'
+                r'Enable Windows Developer Mode for --stable-power (`python autoresearch/bootstrap.py --enable-dev-mode`, or `start ms-settings:developers`, or Admin PowerShell: `reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /t REG_DWORD /f /v "AllowDevelopmentWithoutDevLicense" /d "1"`)'
             )
         if "amd" in vendors and not rga:
             recommendations.append("Download portable AMD RGA (~250 MB zip, zero admin — pass --with-rga to bootstrap.py) for 1-second VGPR/SGPR/spill/ISA stats")
@@ -382,12 +430,22 @@ def main() -> int:
     ap.add_argument("--install", action="store_true", help="Download missing Level 1 tools + generate fixtures")
     ap.add_argument("--with-rga", action="store_true", help="Also download portable AMD RGA (Level 2 for AMD)")
     ap.add_argument("--expand-fp32", action="store_true", help="Also generate expanded FP32 t18 fixtures (Vega/RDNA1)")
+    ap.add_argument(
+        "--enable-dev-mode",
+        action="store_true",
+        help="Opt-in: enable Windows Developer Mode (elevated UAC prompt) so --stable-power "
+             "can lock GPU clocks; probe/install continue gracefully if declined",
+    )
     ap.add_argument("--fixtures-dir", type=Path, default=FIXTURES_DIR)
     ap.add_argument("--tools-dir", type=Path, default=TOOLS_DIR)
     args = ap.parse_args()
 
     tools_dir = args.tools_dir.expanduser().resolve()
     fixtures_dir = args.fixtures_dir.expanduser().resolve()
+
+    if args.enable_dev_mode:
+        # Best-effort: never fail probe/install if UAC is declined or Dev Mode is off.
+        enable_windows_developer_mode()
 
     if args.probe_only or not (args.install or args.with_rga):
         print(json.dumps(probe_environment(tools_dir, fixtures_dir), indent=2))

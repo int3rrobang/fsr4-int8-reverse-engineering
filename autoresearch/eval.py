@@ -177,6 +177,9 @@ def find_chain_bench(explicit: Path | None) -> Path:
     return candidates[0]
 
 
+_STABLE_POWER_WARNED = False
+
+
 def _bench(exe: Path, baseline: Path, candidate: Path | None,
            args: argparse.Namespace, lock_path: Path,
            correctness_only: bool | None = None) -> dict[str, Any]:
@@ -207,6 +210,14 @@ def _bench(exe: Path, baseline: Path, candidate: Path | None,
         raise RuntimeError(f"chain_bench did not emit JSON: {proc.stdout[-2000:]}") from exc
     if not isinstance(result, dict) or result.get("schema") != "chain_bench_v1":
         raise RuntimeError("chain_bench returned an unsupported JSON schema")
+    global _STABLE_POWER_WARNED
+    if args.stable_power and not result.get("stable_power_enabled") and not _STABLE_POWER_WARNED:
+        _STABLE_POWER_WARNED = True
+        print(
+            "[warn] --stable-power requested but unavailable (Developer Mode off?); "
+            "clocks unlocked, expect higher variance",
+            file=sys.stderr,
+        )
     return result
 
 
