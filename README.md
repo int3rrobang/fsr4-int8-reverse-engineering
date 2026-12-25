@@ -7,26 +7,25 @@ harness.
 
 The goal is simple: **run FSR 4 on almost any DirectX 12 GPU** (AMD, NVIDIA, or
 Intel — including older cards where AMD's file gives a black screen), and **make
-it as fast as your specific graphics card allows** without changing the picture.
+it as fast as your specific graphics card allows** — starting with exact wins
+(layout/LDS/wave/schedule) and freely exploring `inexact`/`approximate` wins
+(e.g. FP16 accumulators, algebraic reductions) whenever they unlock real speed
+and pass the V3 verification ladder.
 
 > [!TIP]
 > **Want to make FSR 4 faster on your own GPU? Just point a coding agent at this repo.**
 >
-> Clone the repo, open your AI coding agent (Claude Code, Codex, Antigravity,
-> Cursor, `omp`, etc.), and tell it:
+> Give your coding agent (Claude Code, Codex, Antigravity, Cursor, `omp`, etc.)
+> the repo URL — https://github.com/int3rrobang/fsr4-int8-reverse-engineering — and
+> ask it to optimize FSR 4.1.2 Lite for your GPU.
 >
-> *"Build and profile FSR 4.1.2 Lite on my GPU, then optimize it as hard as you can while staying 100% bit-exact."*
->
-> Everything it needs is already wired in: [`AGENTS.md`](AGENTS.md) orients the
-> agent, [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md)
-> teaches it how to profile and hill-climb all 10 passes (with zero game captures
-> needed), and `verify_dll.py` automatically rejects any change that alters even
-> a single byte. That exact workflow is how we achieved the **2× speedup on Vega 8**
-> below!
->
-> **Copy-paste AI-agent starter prompt:** [`autoresearch/README.md`](autoresearch/README.md#ai-agent-starter-prompt) —
-> one self-contained block (no manual clone or Python setup) that builds, profiles,
-> optimizes, and bit-exact-verifies FSR 4.1.2 Lite on your GPU.
+> Everything it needs is already wired in: [`AGENTS.md`](AGENTS.md) and
+> [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md)
+> carry the authoritative workflow — zero-VS bootstrap (`python autoresearch/bootstrap.py --install`),
+> profiling and hill-climbing all 10 passes (zero game captures needed), and the
+> V3 verification ladder (`verify_dll.py` across `legacy`/`dev`/`real`/`heldout`
+> + HDR-FLIP) that gates every candidate at its declared `accuracy_tier` in
+> `target.json`. That workflow is how we achieved the **2× speedup on Vega 8** below!
 
 ### Why this exists
 
@@ -132,24 +131,23 @@ Any DirectX 12 **Shader Model 6.6** GPU can run and optimize these shaders:
 ### Which DLL do I download? (OptiScaler install paths)
 
 Prebuilt DLLs are attached to [GitHub Releases](https://github.com/int3rrobang/fsr4-int8-reverse-engineering/releases).
-Pick the shipping target for your GPU family:
+Pick the archive for your GPU family:
 
-| GPU family | Download (shipping target) | OptiScaler custom provider path | OptiScaler ASI path |
-| --- | --- | --- | --- |
-| NVIDIA Turing+ (GTX 16xx, RTX 20xx–50xx), AMD RDNA 2/3/3.5, Intel Arc / Xe | `generic` (`fsr4-lite-generic.zip`, exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-| AMD RDNA 1 / Polaris (no native DP4A) | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-| AMD Vega / GCN5 — fastest | `vega-fast` (approximate, fastest) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
-| AMD Vega / GCN5 — exact | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+| GPU family | Archive | Accuracy / Notes |
+| --- | --- | --- |
+| **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3/3.5, **Intel** Arc / Xe (Lite) | `fsr4-lite-generic.zip` | 100% bit-exact (DP4A) |
+| **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3, **Intel** Arc (Full 4.1.1) | `fsr4-full-411-turing-dp4a.zip` | 100% bit-exact, TU117/Turing-tuned (exact-only, no .ini/plugin tab) |
+| **AMD** RDNA 1 (RX 5000), Polaris, or Vega exact (Lite) | `fsr4-lite-fp32-exact.zip` | Universal FP32 (no DP4A), 100% bit-exact |
+| **AMD** Vega / GCN5 — fastest (Lite) | `fsr4-lite-vega-fast.zip` | Approximate (Grade A-/B+, fastest) |
 
 **Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
-for OptiScaler's custom provider, or use the ASI at `plugins\fsr4_reimpl.asi` with
-the provider DLL at `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll`
-(fallback: next to the ASI). `fsr4_lite.ini` goes next to the DLL.
+and select `fsr4-reimpl`; or use the ASI at `plugins\fsr4_reimpl.asi` with the
+provider DLL at `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` and select
+`FSR4 Reimpl`. `fsr4_lite.ini` goes next to the DLL.
 
-Release builds ship the `release_default: true` targets (`generic`, `fp32-exact`,
-`vega-fast`). `vega-fix` (superseded) and `vega-fp16` (experimental) remain
-buildable in CI and from source but are not shipped by default; community
-targets scaffold with `release_default: false` until verified.
+**No Python? Run the standalone GPU report bundle:** grab `fsr4-bench-<tag>.zip`
+from the release, unzip, double-click `run_report.bat`, and paste the generated
+`gpu_report.md` into a new Issue.
 
 ---
 
@@ -227,7 +225,7 @@ python provider/scripts/build_412_lite_dll.py --target generic --dll <official_4
 python provider/scripts/build_412_lite_dll.py --target fp32-exact --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --smoke
 ```
 
-### 2. Verify bit-exactness & time every pass on your GPU
+### 2. Verify accuracy & time every pass on your GPU
 
 ```powershell
 python provider/scripts/verify_dll.py `
@@ -239,9 +237,10 @@ python provider/scripts/verify_dll.py `
 synthetic cases: `1080p` / `720p` / `1055p` / `1440p` × Quality / UP / NativeAA /
 DRS / AE / all 4 colourspaces), `dev` (6) and `heldout` (10) synthetic
 generalization cases, and `real` (4 HDR-FLIP clips) — 34 cases with
-`--suite all`. It checks `badexp=0` and exact hashes (optionally byte-comparing
-against `--ref`), reports the 3-verdict ladder (sanity / target / `--baseline`
-no-regression), and prints per-pass GPU timings in milliseconds. Reports carry
+`--suite all`. It checks `badexp=0` and grades each case against the declared
+tier (`--tier exact|inexact|approximate`; `exact` compares hashes/bytes,
+optionally against `--ref`), reports the 3-verdict ladder (sanity / target /
+`--baseline` no-regression), and prints per-pass GPU timings in milliseconds. Reports carry
 `report_schema_version: 1`, `git_sha`, `release_tag`, `target_id`, `pci_id`,
 `driver_version`, `vram_mb`, `uma`, `stable_power_active`, `warmup_frames`,
 `measured_frames`, and a deterministic `suite_hash` over the case list; pass
@@ -267,7 +266,10 @@ frames.)*
 
 Want to push FSR 4 even faster on your card — or let a coding agent do it for you?
 
-- **Human quickstart & AI-agent starter prompt:** [`autoresearch/README.md`](autoresearch/README.md) (works with **zero game captures** using built-in structured synthetic fixtures across all 10 passes; copy the [single starter prompt](autoresearch/README.md#ai-agent-starter-prompt) into Claude Code / Cursor / Codex / Antigravity).
+**Easiest path:** give your coding agent the repo URL (`https://github.com/int3rrobang/fsr4-int8-reverse-engineering`) and ask it to optimize FSR 4.1.2 Lite for your GPU — [`AGENTS.md`](AGENTS.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md) carry the authoritative workflow.
+
+- **Accuracy bar:** start with exact wins (layout/LDS/wave/schedule) and freely explore `inexact`/`approximate` wins (e.g. FP16 accumulators, algebraic reductions) whenever they unlock real speed and pass the V3 verification ladder (`verify_dll.py` across `legacy`/`dev`/`real`/`heldout` + HDR-FLIP); declare `accuracy_tier` honestly in `target.json`.
+- **Human quickstart:** [`autoresearch/README.md`](autoresearch/README.md) — works with **zero game captures** using built-in structured synthetic fixtures across all 10 passes, with zero-VS setup via `python autoresearch/bootstrap.py --install` and graceful `--stable-power` fallback when Windows Developer Mode is off.
 - **Coding agents:** Point your agent (Antigravity, Claude Code, Codex, `omp`, Cursor) at [`AGENTS.md`](AGENTS.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md) — includes `omp /autoresearch` hooks (`measure.sh`, `checks.sh`), cross-process GPU locking (`.gpu.lock`), and Windows/Linux clock-control guides for AMD, Intel Arc, and NVIDIA.
 - **Contribute your speedup or GPU report:** Drop a new plugin target into `provider/shaders/targets/<arch>/` (`target.json` + HLSL + `README.md`) — `build_412_lite_dll.py` auto-discovers it with zero build-script edits — or submit a `verify_dll.py` JSON report. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 

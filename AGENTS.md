@@ -40,7 +40,7 @@ Then recommend the best existing target (`--list-targets`) and offer to either:
 
 1. **Keep `reimpl412_lite/` hardware-agnostic.** Only promote optimizations that preserve standard `dot4add_i8packed` and the standard `t18` layout into `reimpl412_lite/`. Put architecture-specific rewrites (different `t18` layouts, non-DP4A math, vendor-specific scheduling) under `provider/shaders/targets/<arch>/` with a `target.json`.
 2. **Do not break Full 4.1.1 pins.** `build_411_dll.py` fails closed against `provider/shaders/kernel_pins.json`.
-3. **Three-tier accuracy policy (`exact` / `inexact` / `approximate`).** `exact` is the default shipping bar (`0` mismatched bytes, `badexp=0`); `inexact` targets are welcomed as first-class GPU targets when they pass the `psnr_db` / `max_abs_i8` / `signed_bias` / histogram gates and `badexp=0`; `approximate` targets require a `>=5%` speedup, the P1–P4 verification ladder, and mandatory visual side-by-side / real-scene proof in PRs. Declare the tier in `target.json` (`"accuracy_tier"`). Never ship a kernel that fails its declared tier (`ffx_oracle` / `verify_dll.py` / `eval.py`).
+3. **Three-tier accuracy policy (`exact` / `inexact` / `approximate`).** Start with exact wins (layout/LDS/wave/schedule), and freely explore `inexact`/`approximate` wins (e.g. FP16 accumulators, algebraic reductions) whenever they unlock real speed and pass the V3 verification ladder (`verify_dll.py` across `legacy`/`dev`/`real`/`heldout` + HDR-FLIP), declaring `accuracy_tier` honestly in `target.json`. `exact` means `0` mismatched bytes and `badexp=0`; `inexact` targets are first-class GPU targets when they pass the `psnr_db` / `max_abs_i8` / `signed_bias` / histogram gates and `badexp=0`; `approximate` targets require a `>=5%` speedup, the P1–P4 verification ladder, and mandatory visual side-by-side / real-scene proof in PRs. Never ship a kernel that fails its declared tier (`ffx_oracle` / `verify_dll.py` / `eval.py`).
 4. **Repo hygiene & licensing.** Never commit proprietary game captures, personal paths/usernames, or bulky compiled binaries (`*.dll`, `*.exe`, `*.pdb`, `*.dxbc`, `*.bin` outside explicitly tracked fixtures). Permissively licensed (MIT / CC0 / CC-BY) source code, scripts, and attributed assets are welcome; host large binary fixtures in Releases rather than git history.
 5. **Serialize live GPU runs.** Always acquire the cross-process lock (`autoresearch/.gpu.lock`, built into `eval.py` and `verify_dll.py`) before running GPU benchmarks or parallel subagents.
 
@@ -56,6 +56,9 @@ python provider/scripts/build_412_lite_dll.py --target generic --dll <official_l
 # Verify a built DLL on GPU across the V3/V6 suites (legacy 14 + dev 6 + real 4 HDR-FLIP + heldout 10) + per-pass timestamps
 python provider/scripts/verify_dll.py --dll <built.dll> [--ref <ref.dll>] [--adapter <substr>] [--json-out report.json]
 ```
+
+- **Graceful `--stable-power` fallback:** `--stable-power` never hard-fails. When Windows Developer Mode is off, `chain_bench` and `verify_dll.py` warn once and continue unlocked — lock a conservative clock with `nvidia-smi -lgc <MHz>` or use interleaved `--pairs 7` A/B instead.
+- **V3 verification ladder:** `verify_dll.py --tier <exact|inexact|approximate>` runs `legacy` / `dev` / `real` / `heldout` plus HDR-FLIP on the 4 real clips, and grades against the target's declared `accuracy_tier`.
 
 ## Skills
 

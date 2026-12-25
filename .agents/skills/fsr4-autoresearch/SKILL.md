@@ -78,8 +78,8 @@ Use these signals to classify *what* is limiting a pass, then reason from the ta
 You are not restricted to local syntax tweaks inside single passes. The harness grades end-to-end chain outputs, so you are free to:
 - **Reshape the pass graph:** fuse consecutive passes or fold epilogues (`barrier_after` is configurable per pass).
 - **Change per-target weight/bias layouts in `t18`** (e.g., expanded or repacked layouts declared via `target.json`).
-- **Switch numeric domains when exact (or within the declared tier):** e.g., INT8 dot products in Lite stay strictly `< 2^24`, so FP32 FMA reproduces integer `dot4` bit-for-bit on GPUs without fast DP4A.
-- **Redesign workgroup geometry, wave width, and LDS/register allocation** freely — `eval.py --all-fixtures` fails closed automatically on any single-byte mismatch.
+- **Switch numeric domains when exact (or within the declared tier):** e.g., INT8 dot products in Lite stay strictly `< 2^24`, so FP32 FMA reproduces integer `dot4` bit-for-bit on GPUs without fast DP4A. Start with exact wins (layout/LDS/wave/schedule); freely explore `inexact`/`approximate` wins (e.g. FP16 accumulators, algebraic reductions) whenever they unlock real speed and pass the V3 verification ladder (`verify_dll.py` across `legacy`/`dev`/`real`/`heldout` + HDR-FLIP), declaring `accuracy_tier` honestly in `target.json`.
+- **Redesign workgroup geometry, wave width, and LDS/register allocation** freely — `eval.py --all-fixtures` fails closed automatically on any mismatch beyond the declared tier.
 
 ## 1. One-Time Setup (Zero Game Captures Needed)
 
@@ -115,6 +115,7 @@ Always check `stable_power_enabled` in `chain_bench` JSON output (or verify lock
 | **Intel Arc / Xe (Linux)** | Pin a conservative `min_freq` == `max_freq` in `/sys/class/drm/card0/device/tile0/gt0/freq0/` (`xe`) or `gt/gt0/rps_{min,max}_freq_mhz` (`i915`) | Reset after benchmarking. |
 | **Fallback (no lock available)** | Interleaved A/B (`--pairs 5` to `7`, alternating `A→B` / `B→A`) + cooldown between runs | Cancels slow thermal/boost drift; never compare unlocked runs against locked runs. |
 
+- **Graceful `--stable-power` fallback:** if Windows Developer Mode is off, `--stable-power` warns once and continues unlocked (never hard-fails); use `nvidia-smi -lgc <MHz>` or interleaved `--pairs 7` A/B instead.
 - **Multi-GPU systems:** Always pass `--adapter <substring>` (or set `FSR411_ADAPTER`) so every leg targets the intended GPU.
 - **Acceptance bar:** Interleaved A/B (`--pairs 5`, `--warmup 30`, `--iters 100`), requiring `speedup_pct >= 1.0` AND `paired_t_stat <= -2.5` for `EXACT`/`INEXACT`, and `speedup_pct >= 5.0` AND `paired_t_stat <= -2.5` for `APPROXIMATE`. Never compare unlocked boost runs against locked-clock runs.
 - **Cold-cache confirmation:** Before promoting a memory/fusion win, confirm it holds under `--flush-mb 64` (or `128`) as well as `--flush-mb 0`.
@@ -148,9 +149,9 @@ Multiple parallel agents or worktrees may run independent loops concurrently acr
 
 ## 4. Three-Tier Accuracy Policy (`exact` / `inexact` / `approximate`)
 
-`eval.py --track` and `verify_dll.py --tier` share one three-tier accuracy system:
+`eval.py --track` and `verify_dll.py --tier` share one three-tier accuracy system. The bar is not bit-exact-by-default: start with exact wins (layout/LDS/wave/schedule), and freely explore `inexact`/`approximate` wins (e.g. FP16 accumulators, algebraic reductions) whenever they unlock real speed and pass the V3 verification ladder (`verify_dll.py` across `legacy`/`dev`/`real`/`heldout` + HDR-FLIP), declaring `accuracy_tier` honestly in `target.json`.
 
-- **`EXACT`** (`exact`): `mismatch_bytes == 0` across **all** available fixtures (`--all-fixtures`: structured, random, zero, plus real if present). Default shipping bar; `KEEP_EXACT`.
+- **`EXACT`** (`exact`): `mismatch_bytes == 0` across **all** available fixtures (`--all-fixtures`: structured, random, zero, plus real if present). Strictest tier and the usual starting point; `KEEP_EXACT`.
 - **`INEXACT`** (`inexact`): `psnr_db >= 50.0` (override with `--min-psnr-db`), `max_abs_i8 <= 2`, `hist_gt4 == 0`, `abs(signed_bias) <= 0.05`, `hist_d2 / total_bytes <= 0.005`. End-to-end `verify_dll.py --tier inexact` additionally gates on `psnr_db >= 48`, `abs(signed_bias) <= 0.005`, `q_corr >= 0.9999`, `p999_abs_diff <= 0.02`, `border_max_abs_diff <= 0.05`, and temporal stability on `temporal_mv_1080`. `KEEP` verdict is `KEEP_INEXACT` at the normal `>= 1%` A/B bar. **First-class GPU targets** — promote into `provider/shaders/targets/<arch>/` with `"accuracy_tier": "inexact"` and attach a `verify_dll.py --tier inexact` report.
 - **`APPROXIMATE`** (`approximate`): `psnr_db >= 40.0` (default when `--min-psnr-db` is unset), `abs(signed_bias) <= 0.5`; end-to-end gates `psnr_db >= 38`, `abs(signed_bias) <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, and a looser temporal-stability bound. Requires `speedup_pct >= 5.0` AND `paired_t_stat <= -2.5` (`KEEP_APPROX`) to justify the quality trade, **and** the P1–P4 ladder (synthetic → multi-scene → temporal/RCAS → visual side-by-side / real-scene verification). Mandatory visual proof must be attached to any PR promoting an `approximate` target. (`APPROX_FAST` is a deprecated alias for `APPROXIMATE`.)
 

@@ -1,47 +1,6 @@
 # FSR 4 Autoresearch (v2 — D3D12 HLSL & Pass-Graph Optimization)
 
-## AI-Agent Starter Prompt
-
-Copy the single block below into Claude Code / Cursor / Codex / Antigravity (or
-any coding agent). It is self-contained — you do **not** need to clone the repo
-or run Python scripts by hand first.
-
-```text
-You are helping me run and optimize the clean-room FSR 4 INT8 project at
-https://github.com/int3rrobang/fsr4-int8-reverse-engineering on my Windows GPU.
-Goal: build, profile, and optimize FSR 4.1.2 Lite (the 10-pass upscaler) on MY
-GPU, keeping output 100% bit-exact by default.
-
-1. Clone the repo (or use the current checkout) and read AGENTS.md plus
-   .agents/skills/fsr4-autoresearch/SKILL.md before changing anything.
-2. Probe my machine: run `python autoresearch/bootstrap.py --probe-only`.
-   If tools or fixtures are missing, run `python autoresearch/bootstrap.py --install`
-   (add `--with-rga` on AMD Windows; `--enable-dev-mode` is optional and only
-   enables --stable-power). Never hard-fail if Windows Developer Mode is off.
-3. Start hill-climbing immediately with `autoresearch/eval.py` against the
-   `.fixtures/` that Step 2 generated for `chain_bench.exe` (for example
-   `--baseline autoresearch/tracks/lite_1080_exact/chain.template.json --fixtures-dir .fixtures --all-fixtures --stable-power --pairs 5`).
-   No Visual Studio, `build_412_lite_dll.py`, or manually-sourced stock DLL is
-   needed to begin: `bootstrap.py --install` already fetched the official
-   `FidelityFX-SDK v2.4.0` signedbin DLL to
-   `.tools/ffx-sdk/amd_fidelityfx_upscaler_dx12.dll`.
-4. Enforce the bit-exact gate while iterating: keep the baseline chain template
-   bit-exact, and promote only verified wins into
-   `provider/shaders/targets/<arch>/`.
-5. Only at the end, when promoting a winner, pick my shipping target from the
-   README "Which DLL do I download?" table (`generic` for NVIDIA Turing+ /
-   AMD RDNA 2/3+ / Intel Arc; `fp32-exact` for AMD RDNA 1 / Polaris / Vega exact;
-   `vega-fast` for AMD Vega/GCN5 fastest) and build + verify it:
-   `python provider/scripts/build_412_lite_dll.py --target <target> --dll .tools/ffx-sdk/amd_fidelityfx_upscaler_dx12.dll --ffx-sdk-root <sparse FidelityFX-SDK v2.4.0 checkout> --smoke`
-   (or submit the HLSL PR and let CI build it). Then run
-   `python provider/scripts/verify_dll.py --dll <built dll> --target <target> --json-out gpu_report.json`
-   which must pass all 14 legacy cases with `--tier exact` (0 mismatched bytes)
-   unless I explicitly approve an approximate target; `--stable-power` is optional.
-   Validate with `python provider/scripts/validate_report.py gpu_report.json --markdown`.
-6. Report the final speedup, per-case pass counts, the validated gpu_report.json
-   summary table, and any blockers. Never use modified DLLs in games with
-   anti-cheat; this is research software for single-player/offline testing.
-```
+> **Coding agents:** start with [`AGENTS.md`](../AGENTS.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](../.agents/skills/fsr4-autoresearch/SKILL.md) — they carry the authoritative workflow (zero-VS bootstrap, profiling ladder, accuracy tiers, promotion and verification).
 
 Workspace for direct HLSL → DXC → D3D12 kernel and pass-graph optimization across
 FSR 4.1.2 Lite (and Full 4.1.1/4.1.2) on any DirectX 12 SM 6.6 GPU.

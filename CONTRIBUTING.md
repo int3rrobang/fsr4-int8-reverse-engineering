@@ -26,6 +26,8 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
 
 ## Track 2: Contribute a Kernel Optimization or New GPU Target
 
+Start with exact wins (layout/LDS/wave/schedule), and freely explore `inexact`/`approximate` wins (e.g. FP16 accumulators, algebraic reductions) whenever they unlock real speed and pass the V3 verification ladder (`verify_dll.py` across `legacy`/`dev`/`real`/`heldout` + HDR-FLIP); declare `accuracy_tier` honestly in `target.json`.
+
 1. **Scaffold a new architecture-specific target in one command** (zero edits needed to build scripts or CI workflows — both `build_412_lite_dll.py` and GitHub Actions auto-discover `provider/shaders/targets/*/target.json`):
    ```bash
    python3 provider/scripts/new_target.py \
