@@ -61,7 +61,7 @@ wave64/FP16-capable hardware) with two user-facing modes:
 ### Benchmark Spotlight: AMD Vega 8 (`gfx902`, 720p → 1080p)
 
 <p align="center">
-  <img src="docs/vega8_benchmark.svg" width="720" alt="FSR 4.1.2 Lite 1080p benchmark on AMD Vega 8: HelixSR 22.23 ms, Default 13.27 ms (1.68x faster), Performance MODE=3 10.35 ms (2.15x faster)">
+  <img src="docs/img/vega8-benchmark.svg" width="720" alt="FSR 4.1.2 Lite 1080p benchmark on AMD Vega 8: HelixSR 22.23 ms, Default 13.27 ms (1.68x faster), Performance MODE=3 10.35 ms (2.15x faster)">
 </p>
 
 <details>
@@ -116,7 +116,7 @@ Any DirectX 12 **Shader Model 6.6** GPU can run and optimize these shaders:
 
 | GPU Family | Recommended Target | Status | Notes |
 |---|---|---|---|
-| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-opt` *(or `--target vega-fix`)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). Replaces software-emulated `dot4` with exact FP32 FMA (`~2×` faster, `0` mismatches). See [`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md). |
+| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target vega-opt` / `--target vega-fix` *(exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `vega-opt` / `vega-fix`: exact FP32 FMA (`~2×` faster, `0` mismatches, [`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `10.35 ms` with `MODE=3`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). |
 | **AMD RDNA 1** (`RX 5600/5700 XT`) | `--target vega-opt` or `--target vega-fix` | **Ready to test** | Same lack of hardware `v_dot4_i32_i8` & Windows `amdxc64.dll` bug as Vega — reports & tuning PRs welcome! |
 | **AMD RDNA 2 / 3 / 3.5** (`RX 6000/7000`, `Steam Deck`, `780M/890M`) | `--target generic` | **Supported (reports welcome)** | Uses native hardware `dot4add_i8packed` + folded LDS/wave wins. Great candidate for dedicated `targets/rdna2` / `targets/rdna3` tuning! |
 | **NVIDIA GeForce** (`GTX 16xx`, `RTX 20xx–50xx`) | `--target generic` | **Supported** | Uses native hardware DP4A (`dot4add_i8packed`). Historical 4.1.1/4.0.2 GTX 1650 evidence is preserved in [`docs/evidence411/`](docs/evidence411/). |
@@ -137,7 +137,7 @@ checkout (`Kits/FidelityFX/api/include` + `Kits/FidelityFX/upscalers/fsr4/`).
 > **Linux / Steam Deck & prebuilt DLLs:** You can cross-compile everything on
 > Linux with `mingw-w64` and run it through Proton + `vkd3d-proton` — see
 > [`docs/LINUX.md`](docs/LINUX.md). Precompiled DLLs for the common targets are
-> published on [GitHub Releases](../../releases).
+> published on [GitHub Releases](https://github.com/int3rrobang/fsr4-int8-reverse-engineering/releases).
 
 ### 1. Build FSR 4.1.2 Lite (recommended — 10 passes, all 9 lanes)
 
@@ -160,10 +160,13 @@ python provider/scripts/verify_dll.py `
   --json-out gpu_report.json
 ```
 
-`verify_dll.py` drives `ffx_oracle.exe` across a 12-case matrix (`1080p` / `720p`
-/ `1055p` / `1440p` × Quality / UP / NativeAA / DRS / AE / all 4 colourspaces),
-checks `badexp=0` and exact hashes (optionally byte-comparing against `--ref`),
-and prints per-pass GPU timings in milliseconds.
+`verify_dll.py` drives `ffx_oracle.exe` across the V3/V6 suites: `legacy` (14
+synthetic cases: `1080p` / `720p` / `1055p` / `1440p` × Quality / UP / NativeAA /
+DRS / AE / all 4 colourspaces), `dev` (6) and `heldout` (10) synthetic
+generalization cases, and `real` (4 HDR-FLIP clips) — 34 cases with
+`--suite all`. It checks `badexp=0` and exact hashes (optionally byte-comparing
+against `--ref`), reports the 3-verdict ladder (sanity / target / `--baseline`
+no-regression), and prints per-pass GPU timings in milliseconds.
 
 ### 3. Build FSR 4.1.1 / 4.1.2 Full (28 passes, pinned)
 

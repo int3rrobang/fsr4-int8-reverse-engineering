@@ -8,8 +8,12 @@
 #include "pass_table.h"
 #include "ae_blob.inc"
 #include "cas_blob.inc"
+#if FSR411_LITE_1080
 #include "reuse_blobs.h"
+#endif
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
 #include "checker_blobs.h"
+#endif
 
 #include <d3d12.h>
 #include "com_ptr.h"
@@ -274,6 +278,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     }
     // CAS PSO for the selected colour space / AE axis (see RecreateCasPso).
     if (!RecreateCasPso(err)) return false;
+#if FSR411_LITE_1080
     // V4 temporal-reuse shells (FSR411_REUSE_MODE=1, opt-in, default off):
     // per-colourspace PSOs on the POST root (rootPost_: UAV12 + SRV19 + root
     // CBV b1), a 31-desc heap, and a second RGBA16F history for the ping-pong.
@@ -281,6 +286,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         const char* env = getenv("FSR411_REUSE_MODE");
         const int rm = env ? atoi(env) : 0;
         reuseMode_ = (rm == 1);
+#if FSR411_VEGA_FAST
         checkerMode_ = (rm == 3);
         // V6 P6 adaptive checker guard + warp seam experiment: both env-gated
         // on top of mode 3; default and mode 3 as shipped are untouched.
@@ -292,6 +298,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         if (at && atof(at) > 0.0) checkerAdaptThr_ = (float)atof(at);
         const char* fe = getenv("FSR411_CHECKER_FEATHER");
         checkerFeather_ = fe ? (uint32_t)strtoul(fe, nullptr, 0) : 0u;
+#endif
     }
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &hist2Tex_, err)) return false;
@@ -313,6 +320,8 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(&reusePSO_[cs]))))
             FSR411_THROW(err, "create reuse PSO");
     }
+#endif  // FSR411_LITE_1080
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
     // V5 checkerboard mode 3 shells (only created when env selects mode 3 so
     // the default/mode-1 init is untouched): recurrent ping-pong spare +
     // tiled-chain / POST_B / warp PSOs (two parities each).
@@ -388,6 +397,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
                 FSR411_THROW(err, "create checker guard heap");
         }
     }
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
     return true;
 }
 
@@ -464,7 +474,9 @@ bool Provider::PatchFrameCbvs(int ring, float jx, float jy, float mvx, float mvy
                               uint32_t uw, uint32_t uh) {
     if (ring < 0 || ring > 2) FSR411_THROW(err, "ring out of range");
     if (rw == 0 || rh == 0 || uw == 0 || uh == 0) FSR411_THROW(err, "zero render/upscale dims");
+#if FSR411_LITE_1080
     lastReset_ = (reset != 0);
+#endif
     // preExposure is written through unchanged: it is the app's value, and the
     // containers that consume it are the ones that declare it (see the exposure
     // rule in BuildFrameHeaps). No colours-space special case - that was the
@@ -736,15 +748,25 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             // u1 = history updated in place (mode 3: the ping-pong spare),
             // u2 = display output (or the CAS temp when sharpening),
             // u6 = recurrent (mode 3: the ping-pong spare).
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
             if (i == 1) WriteTexUAV(device_, hi,
                                     checkerActive_ ? hist2Tex_ : b.histTex,
                                     DXGI_FORMAT_R16G16B16A16_FLOAT);
+#else
+            if (i == 1) WriteTexUAV(device_, hi, b.histTex,
+                                    DXGI_FORMAT_R16G16B16A16_FLOAT);
+#endif
             else if (i == 2) WriteTexUAV(device_, hi, postOut,
                                          postOut == b.outTex ? DXGI_FORMAT_R11G11B10_FLOAT
                                                              : DXGI_FORMAT_R16G16B16A16_FLOAT);
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
             else if (i == 6) WriteTexUAV(device_, hi,
                                          checkerActive_ ? rec2Tex_ : b.recTex,
                                          DXGI_FORMAT_R8G8B8A8_UNORM);
+#else
+            else if (i == 6) WriteTexUAV(device_, hi, b.recTex,
+                                         DXGI_FORMAT_R8G8B8A8_UNORM);
+#endif
             else WriteRawUAV(device_, hi, scratch_);
         }
         // POST's exposure is read only by the LINEAR variants (the non-linear
@@ -982,6 +1004,7 @@ bool Provider::RecordCasSharpen(ID3D12GraphicsCommandList* cl, const FrameBindin
     return true;
 }
 
+#if FSR411_LITE_1080
 bool Provider::RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                            int ring, bool toCasTemp, std::string* err) {
     if (!reuseHeap_ || !reusePSO_[0] || !hist2Tex_ || !b.histTex || !b.velTex ||
@@ -1043,7 +1066,9 @@ bool Provider::RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b
     if (histTex_ == b.histTex) { histTex_ = hist2Tex_; hist2Tex_ = b.histTex; }
     return true;
 }
+#endif  // FSR411_LITE_1080
 
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
 bool Provider::CheckerTileDispatch(int passNum, uint32_t outW, uint32_t outH,
                                    uint32_t dx[3]) const {
     const uint32_t aw = (outW + 7u) & ~7u, ah = (outH + 7u) & ~7u;
@@ -1163,6 +1188,7 @@ bool Provider::RecordCheckerGuard(ID3D12GraphicsCommandList* cl, const FrameBind
                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     return true;
 }
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
 
 bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                                    int ring, std::vector<PassReport>* reports, std::string* err,
@@ -1193,6 +1219,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
             ++skipCount_;
         }
     }
+#if FSR411_LITE_1080
     // V4 temporal reuse (FSR411_REUSE_MODE=1, opt-in): odd frames (never the
     // reset frame) replace the whole chain with the single reuse pass; a
     // sharpened frame routes the result through the CAS temp like POST does.
@@ -1211,6 +1238,8 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         return true;
     }
     ++reuseCount_;
+#endif  // FSR411_LITE_1080
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
     // V5 checkerboard mode 3 (FSR411_REUSE_MODE=3, opt-in): active 50%
     // 16x16-cell (half-res) tiles per frame; reset frames and non-standard
     // tables / odd tile-column widths run the untouched full chain.
@@ -1250,6 +1279,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         if (guardFull) ++checkerFullCount_;
     }
     ++checkerFrame_;
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
     if (isDrs_) {
         // DRS dispatch guard (selection-only tables): every UNVALIDATED entry
         // refuses except auto-exposure, which is never table-dispatched (the
@@ -1317,6 +1347,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     UAVBarrier(cl, b.reprojTex);
     Transition(cl, b.reprojTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
     if (checkerActive_) {
         // Mode 3: POST_B wrote the active tiles to hist2Tex_/rec2Tex_/out;
         // b.histTex / b.recTex stay SRV for the warp's reads.
@@ -1335,7 +1366,9 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         if (recTex_ == b.recTex) { recTex_ = rec2Tex_; rec2Tex_ = b.recTex; }
         UAVBarrier(cl, histTex_);
         UAVBarrier(cl, recTex_);
-    } else {
+    } else
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+    {
         Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
@@ -1352,12 +1385,14 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     if (runCas) {
         if (!RecordCasSharpen(cl, b, sharpness, sharpenPreExposure, err)) return false;
     }
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
     // V6 P6 adaptive guard: tiny MV reduce at the end of the frame (reads the
     // caller velocity SRV only; result read back next frame).
     if (checkerAdapt_ && guardPSO_ && guardOut_) {
         if (!RecordCheckerGuard(cl, b, ring, err)) return false;
         guardHave_ = true;
     }
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
     if (dbgStages_ && !ResolveTimestamps(cl, err)) return false;
     // P4.1: restore the dispatch-start invariant - reproj leaves POST as a t9
     // SRV, but the next frame's PRE writes it as u3 UAV. Without this the next

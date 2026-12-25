@@ -33,11 +33,15 @@ if(FSR411_BUILD_PROVIDER)
   set(FFX_UPSCALE_INCLUDE "${FFX_SDK_ROOT}/Kits/FidelityFX/upscalers/include")
   set(FFX_INTERNAL_INCLUDE "${FFX_SDK_ROOT}/Kits/FidelityFX/api")
 
+  option(FSR411_LITE_1080 "Build FSR 4.1.2 Lite lanes" OFF)
+  option(FSR411_VEGA_OPT "Build Vega/GCN5 FP32-matmul optimized Lite target (294912 B t18)" OFF)
+  option(FSR411_VEGA_FAST "Build Vega/GCN5 packed-FP16 approximate Lite target (12-pass, 131072 B t18)" OFF)
+
   # FFX-compatible provider DLL (5 exports at ordinals 1-5, see ffx411.def).
   # NOTE: the output name must stay amd_fidelityfx_upscaler_dx12: game
   # backends locate the provider by filename. The built DLL is local-only
   # (*.dll is gitignored); never commit it.
-  add_library(fsr411_ffx SHARED
+  set(FSR411_PROVIDER_SOURCES
       ffx_api_impl.cpp
       provider.cpp
       chain.cpp
@@ -46,9 +50,17 @@ if(FSR411_BUILD_PROVIDER)
       "${FSR411_GEN_DIR}/shader_blobs.cpp"
       "${FSR411_GEN_DIR}/cas_variants.cpp"
       "${FSR411_GEN_DIR}/prepost_colorspace_blobs.cpp"
-      "${FSR411_GEN_DIR}/reuse_blobs.cpp"
-      "${FSR411_GEN_DIR}/checker_blobs.cpp"
   )
+  if(FSR411_LITE_1080)
+      # V4 temporal-reuse blobs (FSR411_REUSE_MODE=1) are emitted for every
+      # Lite target; the vega_fast checkerboard blobs (mode 3) are emitted
+      # only for t18_layout == "vega_fast" (see build_412_lite_dll.py).
+      list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/reuse_blobs.cpp")
+      if(FSR411_VEGA_FAST)
+          list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/checker_blobs.cpp")
+      endif()
+  endif()
+  add_library(fsr411_ffx SHARED ${FSR411_PROVIDER_SOURCES})
   target_include_directories(fsr411_ffx PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}
       ${FSR411_GEN_DIR}
@@ -58,9 +70,6 @@ if(FSR411_BUILD_PROVIDER)
   )
   target_compile_definitions(fsr411_ffx PRIVATE NOMINMAX)
   target_link_libraries(fsr411_ffx PRIVATE d3d12 dxgi)
-  option(FSR411_LITE_1080 "Build FSR 4.1.2 Lite lanes" OFF)
-  option(FSR411_VEGA_OPT "Build Vega/GCN5 FP32-matmul optimized Lite target (294912 B t18)" OFF)
-  option(FSR411_VEGA_FAST "Build Vega/GCN5 packed-FP16 approximate Lite target (12-pass, 131072 B t18)" OFF)
   if(FSR411_LITE_1080)
       target_compile_definitions(fsr411_ffx PRIVATE FSR411_LITE_1080=1 FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)
       if(FSR411_VEGA_OPT)
@@ -94,7 +103,7 @@ endif()
 # Synthetic GPU end-to-end verifier: exercises create/dispatch/readback/hash/timestamps.
 add_executable(ffx_oracle oracle.cpp)
 target_compile_definitions(ffx_oracle PRIVATE NOMINMAX)
-target_link_libraries(ffx_oracle PRIVATE d3d12 dxgi)
+target_link_libraries(ffx_oracle PRIVATE d3d12 dxgi advapi32)
 if(MINGW)
   target_link_options(ffx_oracle PRIVATE ${FSR411_MINGW_LINK_OPTIONS})
 endif()

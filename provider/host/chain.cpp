@@ -475,7 +475,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
     cl->SetComputeRootDescriptorTable(0, hGpu);
     cl->SetComputeRootDescriptorTable(1, hSrv);
     cl->SetComputeRootConstantBufferView(2, (activePostCbv_ ? activePostCbv_ : postCbv1_)->GetGPUVirtualAddress());
-#if FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
     const int psoA = FindPassIndex("FFX_FSR4_PASS_25");
     if (psoA < 0 || !psos_[psoA]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_25");
     uint32_t dxA = liteOutW_ ? (((liteOutW_ / 2u) + 31u) / 32u) : ((dx + 1u) / 2u);
@@ -499,6 +499,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
     }
     if (dbgStages_ && !RecordStageCopy(cl, 9, err)) return false;
 #endif
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
     if (checkerActive_) {
         if (!CheckerTileDispatch(26, liteOutW_, liteOutH_, dxP))
             FSR411_THROW(err, "checker POST_B dispatch unresolved");
@@ -509,6 +510,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         TsMark(cl);
         return true;
     }
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
     cl->SetPipelineState(psos_[psoIdx]);
     TsMark(cl);
     cl->Dispatch(dx, dy, dz);

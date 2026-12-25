@@ -18,6 +18,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install numpy (verify_dll tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-numpy
+
       - name: Run CPU preflight suite
         run: python3 tests/preflight.py
 
@@ -44,7 +49,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mingw-w64 ninja-build cmake python3 jq curl zip
+            mingw-w64 ninja-build cmake python3 python3-numpy jq curl zip
 
       - name: Install Microsoft Linux DXC
         run: |

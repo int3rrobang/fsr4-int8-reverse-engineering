@@ -177,6 +177,13 @@ def format_markdown(report: dict[str, Any], speedups: dict[str, float] | None = 
     passed = sum(1 for c in cases if isinstance(c, dict) and c.get("passed"))
     summary = report.get("summary") or {}
     timings = report.get("timings") or {}
+    env = report.get("environment") or {}
+    pci_id = report.get("pci_id") or env.get("pci_id") or "—"
+    driver_version = report.get("driver_version") or env.get("driver_version") or "—"
+    os_name = env.get("os") or "—"
+    runtime = env.get("runtime")
+    os_runtime = f"{os_name} ({runtime})" if runtime and runtime != "native" else os_name
+    dxc_version = env.get("dxc_version") or "—"
 
     def _fmt(val: Any, suffix: str = "", digits: int = 2) -> str:
         if isinstance(val, (int, float)):
@@ -192,6 +199,10 @@ def format_markdown(report: dict[str, Any], speedups: dict[str, float] | None = 
         "| Field | Value |",
         "| --- | --- |",
         f"| Adapter | `{adapter}` |",
+        f"| PCI ID | `{pci_id}` |",
+        f"| Driver | `{driver_version}` |",
+        f"| OS / Runtime | `{os_runtime}` |",
+        f"| DXC | `{dxc_version}` |",
         f"| Provider / Ref | `{provider}` vs `{ref_dll}` |",
         f"| Accuracy Tier | `{tier}` |",
         f"| Matrix | **{passed}/{len(cases)} PASS** |",

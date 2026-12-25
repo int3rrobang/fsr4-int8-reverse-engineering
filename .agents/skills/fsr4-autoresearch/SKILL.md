@@ -182,10 +182,10 @@ It prints a `Mutant | EXACT | INEXACT | APPROXIMATE | Status` table and exits `0
    ```powershell
    python provider/scripts/build_412_lite_dll.py --target <name> --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
    ```
-3. Run the full 14-case GPU verification matrix + per-pass timestamps under the target's declared `accuracy_tier`:
+3. Run the GPU verification suites (`legacy` 14 + `dev` 6 + `real` 4 HDR-FLIP + `heldout` 10; `--suite all` = 34) + per-pass timestamps under the target's declared `accuracy_tier`:
    ```powershell
    python provider/scripts/verify_dll.py --dll <new.dll> --ref <generic_or_baseline.dll> `
      --tier exact --json-out <report.json>
    ```
-   Confirm `14/14 PASS`, `badexp=0`, and (for `exact`) `0` mismatched bytes vs reference. Declare `"accuracy_tier"` in `target.json` (`exact` / `inexact` / `approximate`); `--list-targets` prints it.
+   Confirm `matrix_passed=true`, `badexp=0`, and (for `exact`) `0` mismatched bytes vs reference. Declare `"accuracy_tier"` in `target.json` (`exact` / `inexact` / `approximate`); `--list-targets` prints it.
 4. Run the privacy & binary audit before opening a PR (see `CONTRIBUTING.md`).

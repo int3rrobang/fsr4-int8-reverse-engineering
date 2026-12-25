@@ -644,6 +644,7 @@ def main():
     plugin_spec = plugin_targets.get(target)
     t18_layout = plugin_spec.get("t18_layout", "std") if plugin_spec else "std"
     vega_opt = (t18_layout == "vega_fp32")
+    vega_fast = (t18_layout == "vega_fast")
     vega_mode = "dyn" if target == "vega-fix" else ("fp16" if target == "vega-fp16" else None)
 
     dxc = dxc_cache.find_dxc(args.dxc)
@@ -909,70 +910,75 @@ def main():
         ))
 
     # V5 checkerboard (FSR411_REUSE_MODE=3, opt-in): tile-mapped pass1..POST_B
-    # (k1 standard path) + the inactive-tile warp, two PSO parities each.
-    checker_passes = [
-        ("pass1", "lite_pass1_checker_vega_fast.hlsl",
-         "fsr4_model_v07_fp8_no_scale_pass1", ["-DLITE_K=1", "-DLITE_UP=0"]),
-        ("pass2", "lite_pass2_checker_vega_fast.hlsl",
-         "fsr4_model_v07_fp8_no_scale_pass2",
-         ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P2_HIDDEN_G=8"]),
-        ("pass3a", "lite_pass3a_checker_vega_fast.hlsl",
-         "fsr4_model_v07_fp8_no_scale_pass3a",
-         ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P3_HIDDEN_G=8"]),
-        ("pass3b", "lite_pass3b_checker_vega_fast.hlsl",
-         "fsr4_model_v07_fp8_no_scale_pass3b", ["-DLITE_K=1", "-DLITE_UP=0"]),
-        ("posta", "lite_postpass_a_checker_vega_fast.hlsl",
-         "fsr4_model_v07_fp8_no_scale_postpass", ["-DLITE_K=1", "-DLITE_UP=0"]),
-    ]
-    for cname, cfn, centry, cdefs in checker_passes:
-        for par in (0, 1):
-            out = dxbc_dir / f"checker_{cname}_p{par}.dxbc"
-            cargs = ["-T", "cs_6_6", "-E", centry, "-O3", "-no-warnings",
-                     "-enable-16bit-types", f"-DCHECKER_PARITY={par}", *cdefs,
-                     "-I", str(SHADERS)]
-            jobs.append(dxc_cache.CompileJob(
-                key=("checker", cname, par),
-                src=SHADERS / "targets/vega_fast" / cfn,
-                args=tuple(cargs), out=out, verify_vega=False,
-                label=f"checker_{cname}_p{par}",
-            ))
-    for cs in (0, 1, 2, 3):
-        for par in (0, 1):
-            out = dxbc_dir / f"checker_postb_cs{cs}_p{par}.dxbc"
-            cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
-                     "-O3", "-no-warnings", "-enable-16bit-types",
-                     f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
-                     "-DLITE_K=1", "-DLITE_UP=0", "-I", str(SHADERS)]
-            if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
-                cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
-            jobs.append(dxc_cache.CompileJob(
-                key=("checker_postb", cs, par),
-                src=SHADERS / "targets/vega_fast/lite_postpass_b_checker_vega_fast.hlsl",
-                args=tuple(cargs), out=out, verify_vega=False,
-                label=f"checker_postb_cs{cs}_p{par}",
-            ))
-            for seam in (0, 1, 2, 3):
-                out = dxbc_dir / f"checker_warp_cs{cs}_p{par}_s{seam}.dxbc"
-                cargs = ["-T", "cs_6_6", "-E", "fsr4_reuse_pass", "-O3", "-no-warnings",
-                         f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
-                         f"-DCHECKER_SEAM={seam}", "-enable-16bit-types",
+    # (k1 standard path) + the inactive-tile warp, two PSO parities each. Only
+    # the vega_fast target ships these packed-FP16 blobs: they read the
+    # vega_fast t18 layout and must never be emitted for generic / vega-opt /
+    # vega-fix (see the host-side #if FSR411_LITE_1080 && FSR411_VEGA_FAST).
+    checker_passes = []
+    if vega_fast:
+        checker_passes = [
+            ("pass1", "lite_pass1_checker_vega_fast.hlsl",
+             "fsr4_model_v07_fp8_no_scale_pass1", ["-DLITE_K=1", "-DLITE_UP=0"]),
+            ("pass2", "lite_pass2_checker_vega_fast.hlsl",
+             "fsr4_model_v07_fp8_no_scale_pass2",
+             ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P2_HIDDEN_G=8"]),
+            ("pass3a", "lite_pass3a_checker_vega_fast.hlsl",
+             "fsr4_model_v07_fp8_no_scale_pass3a",
+             ["-DLITE_K=1", "-DLITE_UP=0", "-DLITE_P3_HIDDEN_G=8"]),
+            ("pass3b", "lite_pass3b_checker_vega_fast.hlsl",
+             "fsr4_model_v07_fp8_no_scale_pass3b", ["-DLITE_K=1", "-DLITE_UP=0"]),
+            ("posta", "lite_postpass_a_checker_vega_fast.hlsl",
+             "fsr4_model_v07_fp8_no_scale_postpass", ["-DLITE_K=1", "-DLITE_UP=0"]),
+        ]
+        for cname, cfn, centry, cdefs in checker_passes:
+            for par in (0, 1):
+                out = dxbc_dir / f"checker_{cname}_p{par}.dxbc"
+                cargs = ["-T", "cs_6_6", "-E", centry, "-O3", "-no-warnings",
+                         "-enable-16bit-types", f"-DCHECKER_PARITY={par}", *cdefs,
                          "-I", str(SHADERS)]
                 jobs.append(dxc_cache.CompileJob(
-                    key=("checker_warp", cs, par, seam),
-                    src=SHADERS / "targets/vega_fast/checker_warp_vega_fast.hlsl",
+                    key=("checker", cname, par),
+                    src=SHADERS / "targets/vega_fast" / cfn,
                     args=tuple(cargs), out=out, verify_vega=False,
-                    label=f"checker_warp_cs{cs}_p{par}_s{seam}",
+                    label=f"checker_{cname}_p{par}",
                 ))
-    # V6 P6 adaptive checker guard (mode 3 + FSR411_CHECKER_ADAPT=1): tiny
-    # single-group MV-magnitude reduce, one blob.
-    out = dxbc_dir / "checker_guard.dxbc"
-    cargs = ["-T", "cs_6_6", "-E", "fsr4_checker_guard", "-O3", "-no-warnings",
-             "-enable-16bit-types", "-I", str(SHADERS)]
-    jobs.append(dxc_cache.CompileJob(
-        key=("checker_guard", 0),
-        src=SHADERS / "targets/vega_fast/checker_guard_vega_fast.hlsl",
-        args=tuple(cargs), out=out, verify_vega=False, label="checker_guard",
-    ))
+        for cs in (0, 1, 2, 3):
+            for par in (0, 1):
+                out = dxbc_dir / f"checker_postb_cs{cs}_p{par}.dxbc"
+                cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
+                         "-O3", "-no-warnings", "-enable-16bit-types",
+                         f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
+                         "-DLITE_K=1", "-DLITE_UP=0", "-I", str(SHADERS)]
+                if plugin_spec and plugin_spec.get("pass_extra_defines", {}).get("FFX_FSR4_PASS_26"):
+                    cargs += list(plugin_spec["pass_extra_defines"]["FFX_FSR4_PASS_26"])
+                jobs.append(dxc_cache.CompileJob(
+                    key=("checker_postb", cs, par),
+                    src=SHADERS / "targets/vega_fast/lite_postpass_b_checker_vega_fast.hlsl",
+                    args=tuple(cargs), out=out, verify_vega=False,
+                    label=f"checker_postb_cs{cs}_p{par}",
+                ))
+                for seam in (0, 1, 2, 3):
+                    out = dxbc_dir / f"checker_warp_cs{cs}_p{par}_s{seam}.dxbc"
+                    cargs = ["-T", "cs_6_6", "-E", "fsr4_reuse_pass", "-O3", "-no-warnings",
+                             f"-DFFX_MLSR_COLORSPACE={cs}", f"-DCHECKER_PARITY={par}",
+                             f"-DCHECKER_SEAM={seam}", "-enable-16bit-types",
+                             "-I", str(SHADERS)]
+                    jobs.append(dxc_cache.CompileJob(
+                        key=("checker_warp", cs, par, seam),
+                        src=SHADERS / "targets/vega_fast/checker_warp_vega_fast.hlsl",
+                        args=tuple(cargs), out=out, verify_vega=False,
+                        label=f"checker_warp_cs{cs}_p{par}_s{seam}",
+                    ))
+        # V6 P6 adaptive checker guard (mode 3 + FSR411_CHECKER_ADAPT=1): tiny
+        # single-group MV-magnitude reduce, one blob.
+        out = dxbc_dir / "checker_guard.dxbc"
+        cargs = ["-T", "cs_6_6", "-E", "fsr4_checker_guard", "-O3", "-no-warnings",
+                 "-enable-16bit-types", "-I", str(SHADERS)]
+        jobs.append(dxc_cache.CompileJob(
+            key=("checker_guard", 0),
+            src=SHADERS / "targets/vega_fast/checker_guard_vega_fast.hlsl",
+            args=tuple(cargs), out=out, verify_vega=False, label="checker_guard",
+        ))
 
     try:
         blobs_by_key, n_hits, n_compiled = dxc_cache.compile_batch(
@@ -1209,77 +1215,79 @@ def main():
         "extern const struct fsr411_reuse_blob fsr411_reuse_blobs[4];\n"
         "#ifdef __cplusplus\n}\n#endif\n", encoding="utf8")
 
-    # V5 checkerboard blobs (passes [5][2], POST_B [4][2], warp [4][2])
-    checker_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
-                   '#include "checker_blobs.h"', ""]
-    def checker_entry(sym, data):
-        emit_c_array(sym, data, 'extern "C" const unsigned char', checker_cpp)
-        checker_cpp.append(f'extern "C" const unsigned int {sym}_size = {len(data)};')
-        return f"{{ {sym}, {sym}_size }}"
-    for cname, _cfn, _ce, _cd in checker_passes:
-        rows = []
-        for par in (0, 1):
-            rows.append("    " + checker_entry(
-                f"fsr411_checker_{cname}_p{par}",
-                blobs_by_key[("checker", cname, par)]) + ",")
-        checker_cpp.append(f'extern "C" const struct fsr411_checker_blob fsr411_checker_{cname}[2] = {{')
-        checker_cpp += rows
-        checker_cpp += ["};", ""]
-    for kind, key_name, arr_name in (
-            ("postb", "checker_postb", "fsr411_checker_postb_blobs"),):
-        cs_rows = []
-        for cs in (0, 1, 2, 3):
+    # V5 checkerboard blobs (passes [5][2], POST_B [4][2], warp [4][2]): only
+    # emitted for vega_fast targets (see the compile gate above).
+    if vega_fast:
+        checker_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
+                       '#include "checker_blobs.h"', ""]
+        def checker_entry(sym, data):
+            emit_c_array(sym, data, 'extern "C" const unsigned char', checker_cpp)
+            checker_cpp.append(f'extern "C" const unsigned int {sym}_size = {len(data)};')
+            return f"{{ {sym}, {sym}_size }}"
+        for cname, _cfn, _ce, _cd in checker_passes:
             rows = []
             for par in (0, 1):
-                rows.append("        " + checker_entry(
-                    f"fsr411_checker_{kind}_cs{cs}_p{par}",
-                    blobs_by_key[(key_name, cs, par)]) + ",")
-            cs_rows.append(rows)
-        checker_cpp.append(f'extern "C" const struct fsr411_checker_blob {arr_name}[4][2] = {{')
-        for rows in cs_rows:
-            checker_cpp.append("    {")
+                rows.append("    " + checker_entry(
+                    f"fsr411_checker_{cname}_p{par}",
+                    blobs_by_key[("checker", cname, par)]) + ",")
+            checker_cpp.append(f'extern "C" const struct fsr411_checker_blob fsr411_checker_{cname}[2] = {{')
             checker_cpp += rows
+            checker_cpp += ["};", ""]
+        for kind, key_name, arr_name in (
+                ("postb", "checker_postb", "fsr411_checker_postb_blobs"),):
+            cs_rows = []
+            for cs in (0, 1, 2, 3):
+                rows = []
+                for par in (0, 1):
+                    rows.append("        " + checker_entry(
+                        f"fsr411_checker_{kind}_cs{cs}_p{par}",
+                        blobs_by_key[(key_name, cs, par)]) + ",")
+                cs_rows.append(rows)
+            checker_cpp.append(f'extern "C" const struct fsr411_checker_blob {arr_name}[4][2] = {{')
+            for rows in cs_rows:
+                checker_cpp.append("    {")
+                checker_cpp += rows
+                checker_cpp.append("    },")
+            checker_cpp += ["};", ""]
+        # warp: [cs][parity][seam 0..3]
+        cs_rows = []
+        for cs in (0, 1, 2, 3):
+            par_rows = []
+            for par in (0, 1):
+                rows = []
+                for seam in (0, 1, 2, 3):
+                    rows.append("        " + checker_entry(
+                        f"fsr411_checker_warp_cs{cs}_p{par}_s{seam}",
+                        blobs_by_key[("checker_warp", cs, par, seam)]) + ",")
+                par_rows.append(rows)
+            cs_rows.append(par_rows)
+        checker_cpp.append('extern "C" const struct fsr411_checker_blob fsr411_checker_warp_blobs[4][2][4] = {')
+        for par_rows in cs_rows:
+            checker_cpp.append("    {")
+            for rows in par_rows:
+                checker_cpp.append("        {")
+                checker_cpp += ["    " + r for r in rows]
+                checker_cpp.append("        },")
             checker_cpp.append("    },")
         checker_cpp += ["};", ""]
-    # warp: [cs][parity][seam 0..3]
-    cs_rows = []
-    for cs in (0, 1, 2, 3):
-        par_rows = []
-        for par in (0, 1):
-            rows = []
-            for seam in (0, 1, 2, 3):
-                rows.append("        " + checker_entry(
-                    f"fsr411_checker_warp_cs{cs}_p{par}_s{seam}",
-                    blobs_by_key[("checker_warp", cs, par, seam)]) + ",")
-            par_rows.append(rows)
-        cs_rows.append(par_rows)
-    checker_cpp.append('extern "C" const struct fsr411_checker_blob fsr411_checker_warp_blobs[4][2][4] = {')
-    for par_rows in cs_rows:
-        checker_cpp.append("    {")
-        for rows in par_rows:
-            checker_cpp.append("        {")
-            checker_cpp += ["    " + r for r in rows]
-            checker_cpp.append("        },")
-        checker_cpp.append("    },")
-    checker_cpp += ["};", ""]
-    checker_cpp.append("extern \"C\" const struct fsr411_checker_blob fsr411_checker_guard = " +
-                       checker_entry("fsr411_checker_guard_dxbc",
-                                     blobs_by_key[("checker_guard", 0)]) + ";")
-    (gen / "checker_blobs.cpp").write_text("\n".join(checker_cpp), encoding="utf8")
-    (gen / "checker_blobs.h").write_text("\n".join([
-        "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
-        "#pragma once",
-        "struct fsr411_checker_blob { const unsigned char* dxbc; unsigned int size; };",
-        "#ifdef __cplusplus\nextern \"C\" {\n#endif",
-        "extern const struct fsr411_checker_blob fsr411_checker_pass1[2];",
-        "extern const struct fsr411_checker_blob fsr411_checker_pass2[2];",
-        "extern const struct fsr411_checker_blob fsr411_checker_pass3a[2];",
-        "extern const struct fsr411_checker_blob fsr411_checker_pass3b[2];",
-        "extern const struct fsr411_checker_blob fsr411_checker_posta[2];",
-        "extern const struct fsr411_checker_blob fsr411_checker_postb_blobs[4][2];",
-        "extern const struct fsr411_checker_blob fsr411_checker_warp_blobs[4][2][4];",
-        "extern const struct fsr411_checker_blob fsr411_checker_guard;",
-        "#ifdef __cplusplus\n}\n#endif", ""]), encoding="utf8")
+        checker_cpp.append("extern \"C\" const struct fsr411_checker_blob fsr411_checker_guard = " +
+                           checker_entry("fsr411_checker_guard_dxbc",
+                                         blobs_by_key[("checker_guard", 0)]) + ";")
+        (gen / "checker_blobs.cpp").write_text("\n".join(checker_cpp), encoding="utf8")
+        (gen / "checker_blobs.h").write_text("\n".join([
+            "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
+            "#pragma once",
+            "struct fsr411_checker_blob { const unsigned char* dxbc; unsigned int size; };",
+            "#ifdef __cplusplus\nextern \"C\" {\n#endif",
+            "extern const struct fsr411_checker_blob fsr411_checker_pass1[2];",
+            "extern const struct fsr411_checker_blob fsr411_checker_pass2[2];",
+            "extern const struct fsr411_checker_blob fsr411_checker_pass3a[2];",
+            "extern const struct fsr411_checker_blob fsr411_checker_pass3b[2];",
+            "extern const struct fsr411_checker_blob fsr411_checker_posta[2];",
+            "extern const struct fsr411_checker_blob fsr411_checker_postb_blobs[4][2];",
+            "extern const struct fsr411_checker_blob fsr411_checker_warp_blobs[4][2][4];",
+            "extern const struct fsr411_checker_blob fsr411_checker_guard;",
+            "#ifdef __cplusplus\n}\n#endif", ""]), encoding="utf8")
 
     # CBV + Tensor slices
     cbv = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit."]

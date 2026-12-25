@@ -186,6 +186,8 @@ struct RunResult {
     std::string error;
     std::string dll_name;
     std::string adapter;
+    std::string pci_id;
+    std::string driver_version;
     std::string provider_version;
     uint64_t provider_version_id = 0;
     uint32_t create_rc = 0;
@@ -242,6 +244,75 @@ static std::string WideToUtf8(const wchar_t* w) {
     std::string s((size_t)(n - 1), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
     return s;
+}
+
+// "0xVVVV:0xDDDD" from DXGI_ADAPTER_DESC1 (VendorId:DeviceId).
+static std::string FormatPciId(const DXGI_ADAPTER_DESC1& d) {
+    char buf[32];
+    snprintf(buf, sizeof buf, "0x%04x:0x%04x",
+             (unsigned)d.VendorId, (unsigned)d.DeviceId);
+    return std::string(buf);
+}
+
+// Driver UMD version packed in a LARGE_INTEGER as four 16-bit fields (a.b.c.d).
+static std::string FormatUmdVersion(LONGLONG v) {
+    char buf[48];
+    snprintf(buf, sizeof buf, "%u.%u.%u.%u",
+             (unsigned)((v >> 48) & 0xffff), (unsigned)((v >> 32) & 0xffff),
+             (unsigned)((v >> 16) & 0xffff), (unsigned)(v & 0xffff));
+    return std::string(buf);
+}
+
+// IDXGIAdapter::CheckInterfaceSupport(__uuidof(IDXGIDevice), &umdVersion),
+// written with GUID literals instead of __uuidof so it compiles identically
+// under MSVC and MinGW-w64. Empty when the driver refuses it (some WDDM 2.x
+// drivers return DXGI_ERROR_UNSUPPORTED; WARP always does).
+static std::string QueryDriverVersion(IDXGIAdapter1* a) {
+    static const GUID kIID_IDXGIDevice = {
+        0x54ec77fa, 0x1377, 0x4e32, {0x8c, 0x44, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
+    if (!a) return std::string();
+    LARGE_INTEGER umd = {};
+    if (FAILED(a->CheckInterfaceSupport(kIID_IDXGIDevice, &umd))) return std::string();
+    return FormatUmdVersion(umd.QuadPart);
+}
+
+// Fallback when CheckInterfaceSupport returns DXGI_ERROR_UNSUPPORTED: the
+// display class key stores the same a.b.c.d DriverVersion Device Manager
+// shows, next to a MatchingDeviceId (PCI\VEN_xxxx&DEV_xxxx) that identifies
+// the adapter by its DXGI VendorId/DeviceId.
+static std::string DriverVersionFromRegistry(const DXGI_ADAPTER_DESC1& d) {
+    char want[64];
+    snprintf(want, sizeof want, "pci\\ven_%04x&dev_%04x",
+             (unsigned)d.VendorId, (unsigned)d.DeviceId);
+    const char* classPath =
+        "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    HKEY classKey = nullptr;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, classPath, 0, KEY_READ, &classKey) != ERROR_SUCCESS)
+        return std::string();
+    std::string out;
+    for (DWORD idx = 0; out.empty(); ++idx) {
+        char sub[64];
+        DWORD subLen = (DWORD)sizeof sub;
+        if (RegEnumKeyExA(classKey, idx, sub, &subLen, nullptr, nullptr, nullptr,
+                          nullptr) != ERROR_SUCCESS)
+            break;
+        HKEY k = nullptr;
+        if (RegOpenKeyExA(classKey, sub, 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
+        char match[160] = {0};
+        DWORD sz = (DWORD)sizeof match, type = 0;
+        if (RegQueryValueExA(k, "MatchingDeviceId", nullptr, &type,
+                             (BYTE*)match, &sz) == ERROR_SUCCESS &&
+            Lower(std::string(match)).find(want) != std::string::npos) {
+            char ver[64] = {0};
+            sz = (DWORD)sizeof ver;
+            if (RegQueryValueExA(k, "DriverVersion", nullptr, &type,
+                                 (BYTE*)ver, &sz) == ERROR_SUCCESS)
+                out = ver;
+        }
+        RegCloseKey(k);
+    }
+    RegCloseKey(classKey);
+    return out;
 }
 
 static float Halton(int index, int base) {
@@ -871,6 +942,15 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         return r;
     }
     r.adapter = adapterName;
+    {
+        DXGI_ADAPTER_DESC1 ad = {};
+        if (SUCCEEDED(adapter->GetDesc1(&ad))) {
+            r.pci_id = FormatPciId(ad);
+            r.driver_version = QueryDriverVersion(adapter.Get());
+            if (r.driver_version.empty())
+                r.driver_version = DriverVersionFromRegistry(ad);
+        }
+    }
 
     ComPtr<ID3D12Device> device;
     const D3D_FEATURE_LEVEL fls[3] = {static_cast<D3D_FEATURE_LEVEL>(0xc200), D3D_FEATURE_LEVEL_12_1,
@@ -1636,6 +1716,8 @@ int main(int argc, char** argv) {
         fprintf(f, "  \"schema\": \"ffx_oracle_v1\",\n");
         fprintf(f, "  \"ok\": %s,\n", ok ? "true" : "false");
         fprintf(f, "  \"adapter\": "); JsonString(f, primary.adapter); fputs(",\n", f);
+        fprintf(f, "  \"pci_id\": "); JsonString(f, primary.pci_id); fputs(",\n", f);
+        fprintf(f, "  \"driver_version\": "); JsonString(f, primary.driver_version); fputs(",\n", f);
         fprintf(f, "  \"dll\": "); JsonString(f, primary.dll_name); fputs(",\n", f);
         fprintf(f, "  \"provider_version\": "); JsonString(f, primary.provider_version); fputs(",\n", f);
         fprintf(f, "  \"provider_version_id\": %llu,\n", (unsigned long long)primary.provider_version_id);
@@ -1713,7 +1795,9 @@ int main(int argc, char** argv) {
         }
         fputs("}\n", f);
     } else {
-        printf("adapter: %s\n", primary.adapter.c_str());
+        printf("adapter: %s  pci_id: %s  driver_version: %s\n",
+               primary.adapter.c_str(), primary.pci_id.c_str(),
+               primary.driver_version.c_str());
         printf("dll: %s  provider_version: %s  create_rc: %u\n",
                primary.dll_name.c_str(), primary.provider_version.c_str(), primary.create_rc);
         for (const FrameResult& fr : primary.frames) {

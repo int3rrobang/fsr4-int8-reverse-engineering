@@ -22,6 +22,11 @@
 | `evidence411/2160/`, `evidence411/4320/` | The same kind of records for the 3840x2160 and 7680x4320 output classes. These were checked against synthetic inputs, because no game captures exist at those sizes | Yes |
 | `evidence411/up/` | Proof records for the nine Ultra Performance kernels per output class: two 1080 records plus 18 per-kernel records for 2160 and 4320 | Yes |
 | `evidence411/411_public_dll_build.json` | What the public build compiled, carved and checked, and what it did not verify (GPU dispatch) | Yes |
+| [`FSR412_LITE_NOTES.md`](FSR412_LITE_NOTES.md) | How the 10-pass FSR 4.1.2 Lite reimplementation is built, verified and tuned (`vega-opt` / `vega-fast` targets) | Yes |
+| [`VEGA_FAST_RESEARCH.md`](VEGA_FAST_RESEARCH.md) | Vega 8 packed-FP16 research: per-pass design, RGA findings, measured speedups and traps | Yes |
+| [`VEGA_FAST_V6_SCORECARD.md`](VEGA_FAST_V6_SCORECARD.md) | V6 scorecard: 1080p timing + quality ladder (legacy/dev/real HDR-FLIP/held-out) for default, `MODE=3` and adaptive guard | Yes |
+| [`HELIXSR_VEGA_SCORE.md`](HELIXSR_VEGA_SCORE.md) | Head-to-head scoring of HelixSR 3.4.1 on Vega 8 against the same ladder and timing harness | Yes |
+| [`LINUX.md`](LINUX.md) | MinGW-w64 cross-build, Wine/Proton/`vkd3d-proton` runs and Linux release flow | Yes |
 | `notebook/FSR4_TU117_MASTER.md`, `notebook/FSR4_TU117_MASTER_part2.md` | Chronological lab notebook, §1-§53 in two files ([map](notebook/README.md)) | Historical log |
 | `PROVIDER_411_INTEGRATION.md` | Phase-by-phase plan for bringing up the provider DLL (P1-P4) | Historical |
 | `archive/2026-08-29_402_kernel_report.md` | Benchmark report from the first phase (4.0.2 kernels only) | Archived |

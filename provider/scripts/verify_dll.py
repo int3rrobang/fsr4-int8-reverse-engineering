@@ -18,6 +18,8 @@ import argparse
 import glob
 import json
 import os
+import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -35,6 +37,33 @@ PUBLIC_ROOT = HERE.parent.parent
 HOST_DIR = HERE.parent / "host"
 
 SCHEMA = "fsr4_gpu_verify_v1"
+
+
+def _parse_dxc_version(banner: str | None) -> str | None:
+    """Extract the a.b.c.d version from `dxc --version` output."""
+    if not banner:
+        return None
+    m = re.search(r"\b(\d+\.\d+\.\d+\.\d+)\b", banner)
+    return m.group(1) if m else banner.splitlines()[0].strip()
+
+
+def collect_environment(dxc: str | None = None, runner: str | None = None,
+                        warp: bool = False) -> dict[str, Any]:
+    """Privacy-free host environment metadata for the JSON report."""
+    dxc_version: str | None = None
+    try:
+        import dxc_cache  # same directory; optional when imported standalone
+        dxc_path = dxc_cache.find_dxc(dxc)
+        if dxc_path:
+            dxc_version = _parse_dxc_version(dxc_cache.dxc_version_id(dxc_path))
+    except Exception:  # noqa: BLE001 - metadata must never fail a run
+        dxc_version = None
+    return {
+        "os": f"{platform.system()} {platform.release()}".strip(),
+        "os_version": platform.version(),
+        "runtime": runner or ("warp" if warp else "native"),
+        "dxc_version": dxc_version,
+    }
 
 # name, render, output, frames, extra oracle args
 CASES: list[tuple[str, str, str, int, list[str]]] = [
@@ -575,9 +604,12 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
 def print_table(adapter: str, provider_version: str, dll_name: str,
                 cases: list[dict[str, Any]], timings: list[dict[str, Any]],
                 ref_name: str | None, have_ref: bool,
-                tier: str = "exact") -> None:
+                tier: str = "exact", pci_id: str = "",
+                driver_version: str = "") -> None:
     print("== FSR4 provider GPU verification ==")
     print(f"adapter:  {adapter or '(unknown)'}")
+    if pci_id or driver_version:
+        print(f"pci_id:   {pci_id or '(unknown)'}  driver: {driver_version or '(unknown)'}")
     print(f"provider: {dll_name}  version={provider_version or '(unknown)'}")
     print(f"tier:     {tier}")
     if have_ref:
@@ -653,6 +685,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ref", default=None, help="reference provider DLL for byte comparison")
     parser.add_argument("--oracle", default=None, help="path to ffx_oracle.exe (auto-located if omitted)")
     parser.add_argument("--adapter", default=None, help="adapter description substring")
+    parser.add_argument("--dxc", default=None,
+                        help="path to dxc for the report's dxc_version metadata (default: auto-detect)")
     parser.add_argument("--warp", action="store_true", help="run on Microsoft WARP software D3D12 adapter")
     parser.add_argument("--cases", default=None, help="comma-separated subset of matrix case names to run")
     parser.add_argument(
@@ -715,9 +749,14 @@ def main(argv: list[str] | None = None) -> int:
     cases: list[dict[str, Any]] = []
     timings: list[dict[str, Any]] = []
     adapter = ""
+    pci_id = ""
+    driver_version = ""
     provider_version = ""
     provider_version_id: int | None = None
     ref_version: str | None = None
+    env_info = collect_environment(
+        args.dxc, " ".join(runner) if runner else None, args.warp
+    )
 
     try:
         with FileLock(lock_path):
@@ -791,6 +830,10 @@ def main(argv: list[str] | None = None) -> int:
                 if isinstance(data, dict):
                     if not adapter and data.get("adapter"):
                         adapter = str(data["adapter"])
+                    if not pci_id and data.get("pci_id"):
+                        pci_id = str(data["pci_id"])
+                    if not driver_version and data.get("driver_version"):
+                        driver_version = str(data["driver_version"])
                     if not provider_version and data.get("provider_version"):
                         provider_version = str(data["provider_version"])
                     if provider_version_id is None and data.get("provider_version_id") is not None:
@@ -811,6 +854,10 @@ def main(argv: list[str] | None = None) -> int:
                     if isinstance(data, dict):
                         if not adapter and data.get("adapter"):
                             adapter = str(data["adapter"])
+                        if not pci_id and data.get("pci_id"):
+                            pci_id = str(data["pci_id"])
+                        if not driver_version and data.get("driver_version"):
+                            driver_version = str(data["driver_version"])
                         if not provider_version and data.get("provider_version"):
                             provider_version = str(data["provider_version"])
                         if provider_version_id is None and data.get("provider_version_id") is not None:
@@ -862,6 +909,8 @@ def main(argv: list[str] | None = None) -> int:
         ref.name if ref is not None else None,
         ref is not None,
         tier=args.tier,
+        pci_id=pci_id,
+        driver_version=driver_version,
     )
     if args.tier == "approximate":
         print()
@@ -881,6 +930,9 @@ def main(argv: list[str] | None = None) -> int:
             "schema": SCHEMA,
             "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "adapter": adapter,
+            "pci_id": pci_id,
+            "driver_version": driver_version,
+            "environment": env_info,
             "provider": {
                 "dll": dll.name,
                 "version": provider_version,

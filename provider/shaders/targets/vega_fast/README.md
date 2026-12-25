@@ -15,7 +15,8 @@ python provider/scripts/build_412_lite_dll.py --target vega-fast --dll <4.1.2 Li
 
 - PRE: 5-tap Jimenez history + 3x3 depth dilation + packed-FP16 stem (weights
   staged in LDS so DXC emits `v_pk_fma_f16`).
-- pass2/pass3a: `rdrop` 56/56 + runtime clamp (3 waves/SIMD).
+- pass2/pass3a: full 64/64 hidden channels (`LITE_P2/P3_HIDDEN_G=8`) + runtime
+  clamp (3 waves/SIMD).
 - pass3b: FP16 CT2D, int8 skip hand-off.
 - POST: split POST_A + POST_B (packed FP16 CT2D + exact 9->5 algebraic
   Gaussian, 4 waves/SIMD), POST_B tile edge taps matching the exact
@@ -28,7 +29,7 @@ python provider/scripts/build_412_lite_dll.py --target vega-fast --dll <4.1.2 Li
     adds a 64x36 MV-magnitude fast-pan guard (falls back to the full chain on
     rapid pans/cuts) and a disocclusion-confidence weight in the warp.
   - `FSR411_REUSE_MODE=1`: whole-frame RGB warp on odd frames (fastest,
-    lower quality). `FSR411_REUSE_MODE=2`: pass3b feature-space warp.
+    lower quality).
 
 ## Measured on AMD Radeon Vega 8 (`gfx902`), 1280x720 -> 1920x1080
 

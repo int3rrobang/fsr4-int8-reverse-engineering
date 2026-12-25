@@ -26,6 +26,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install numpy (verify_dll tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-numpy
+
       - name: Run CPU preflight suite (unit, contract, anchor, privacy tests)
         run: python3 tests/preflight.py
 
@@ -183,7 +188,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            mingw-w64 ninja-build cmake python3 jq curl
+            mingw-w64 ninja-build cmake python3 python3-numpy jq curl
 
       - name: Install Microsoft Linux DXC
         run: |

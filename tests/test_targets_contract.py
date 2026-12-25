@@ -45,6 +45,13 @@ def _make_valid_report(tier: str = "exact", total_1080: float = 10.0,
         "schema": vr.EXPECTED_SCHEMA,
         "generated_utc": "2026-12-24T00:00:00Z",
         "adapter": "AMD Radeon RX 6600",
+        "pci_id": "0x1002:0x73ff",
+        "driver_version": "31.0.21921.1000",
+        "environment": {
+            "os": "Windows 11",
+            "runtime": "native",
+            "dxc_version": "1.9.2602.17",
+        },
         "provider": {"dll": "amd_fidelityfx_upscaler_dx12.dll", "version": "4.1.2-lite", "version_id": 1},
         "ref": {"dll": "official.dll", "version": "4.1.2"} if include_ref else None,
         "tier": tier,
@@ -88,9 +95,8 @@ class TestTargetsContract(unittest.TestCase):
                 self.assertTrue(pix.startswith("FFX_FSR4_PASS_"), f"unexpected pass key {pix!r}")
                 shader_path = (tdir / rel).resolve()
                 self.assertTrue(shader_path.is_file(), f"{cfg_path} override missing: {rel}")
-                # Overrides may share shaders with a sibling target (e.g. the
-                # vega-fast-turbo* variants point at ../vega_fast/*.hlsl) but
-                # must stay inside provider/shaders/targets/.
+                # Overrides may share shaders with a sibling target but must
+                # stay inside provider/shaders/targets/.
                 self.assertTrue(
                     shader_path.is_relative_to(TARGETS_DIR.resolve()),
                     f"{cfg_path} override escapes targets directory: {rel}",
@@ -173,6 +179,10 @@ class TestTargetsContract(unittest.TestCase):
         md = vr.format_markdown(fast_enough, speedups)
         self.assertIn("+8.0%", md)
         self.assertIn("14/14 PASS", md)
+        self.assertIn("0x1002:0x73ff", md)
+        self.assertIn("31.0.21921.1000", md)
+        self.assertIn("Windows 11", md)
+        self.assertIn("1.9.2602.17", md)
 
 
 if __name__ == "__main__":

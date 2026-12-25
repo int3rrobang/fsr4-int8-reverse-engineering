@@ -10,7 +10,7 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
    ```powershell
    python provider/scripts/build_412_lite_dll.py --target generic --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
    ```
-2. Run the 14-case GPU verifier & per-pass timer (`ffx_oracle.exe` is built alongside `ffx411_smoke.exe`), optionally under the target's `--tier` (`exact` / `inexact` / `approximate`):
+2. Run the GPU verifier & per-pass timer (`ffx_oracle.exe` is built alongside `ffx411_smoke.exe`), optionally under the target's `--tier` (`exact` / `inexact` / `approximate`). Suites: `--suite legacy` (14 synthetic cases), `dev` (6), `heldout` (10), `real` (4 HDR-FLIP clips), or `all` (34). The JSON report auto-captures the GPU PCI ID, driver version, OS/runtime and DXC version:
    ```powershell
    python provider/scripts/verify_dll.py `
      --dll provider/host/build_lite_1080/Release/amd_fidelityfx_upscaler_dx12.dll `
@@ -33,7 +33,7 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
      --tier exact \
      --copy-pass FFX_FSR4_PASS_2
    ```
-   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json)) declares `"accuracy_tier": "exact" | "inexact" | "approximate"` and `"t18_layout": "std" | "vega_fp32"`.
+   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json)) declares `"accuracy_tier": "exact" | "inexact" | "approximate"` and `"t18_layout": "std" | "vega_fp32" | "vega_fast"`. Experimental targets should set `"release_default": false` so CI and releases only auto-ship the shipping targets.
    - Override HLSL files must support `LITE_K=1,2,4`, `LITE_UP=0,1`, `FFX_MLSR_COLORSPACE=0..3`, odd output heights, and NativeAA `1.0×`.
    - `README.md` records the target GPU(s), measured speedups, and any architecture-specific notes or compiler traps.
 2. **Hardware-agnostic DP4A optimizations** that keep standard `dot4add_i8packed` and the 27 KB `t18` layout can go directly into `provider/shaders/reimpl412_lite/`.
@@ -46,10 +46,16 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
 
 ## PR Requirements
 
-- **Accuracy tier:** Shipping targets must pass `provider/scripts/verify_dll.py` under their declared `--tier` (`14/14 PASS`, `badexp=0`):
+- **Accuracy tier:** Shipping targets must pass `provider/scripts/verify_dll.py` under their declared `--tier` (`matrix_passed=true`, `badexp=0`):
   - `exact` — `0` mismatched bytes vs baseline.
   - `inexact` — `psnr_db >= 48`, `|signed_bias| <= 0.005`, `q_corr >= 0.9999`, `p999_abs_diff <= 0.02`, `border_max_abs_diff <= 0.05`, plus temporal stability. First-class GPU target.
-  - `approximate` — `psnr_db >= 38`, `|signed_bias| <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, `border_max_abs_diff <= 0.10`, plus temporal stability, a `>=5%` speedup, and **mandatory visual side-by-side / real-scene comparison attached to the PR**.
+  - `approximate` — the V3/V6 **3-verdict ladder** (`sanity` / `target` / `--baseline` `no-regression`):
+    - `sanity` (every case): `psnr_db >= 38`, `|signed_bias| <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, `border_rmse <= max(2.5 * interior_rmse, 0.015)`, `border_max_rel <= 0.75`, `border_p99_rel <= 0.04`, `nan_inf_count == 0`, temporal growth `<= 2.0x` on `temporal_mv_1080`.
+    - `target` (absolute bar): the per-case gate above on every case of the suite.
+    - `no-regression`: `--baseline <ref_report.json>` per-case metric envelope must not regress against the recorded baseline.
+    - A `>= 5%` speedup, **mandatory visual side-by-side / real-scene comparison**, and HDR-FLIP on the 4 real clips (`--suite real`: `flip_mean <= 0.035`, `flip_p99 <= 0.12`).
+- **Environment metadata (required in reports and PRs):** GPU name **and PCI ID** (`0xVVVV:0xDDDD`), **driver version** (`a.b.c.d`), **OS / runtime** (Windows build, or Linux + Mesa / Proton / `vkd3d-proton`), **DXC version** (`dxc --version`), and the **clock regime** (>= 4 warmup frames excluded, paired alternating A/B runs, boosted vs. sustained TDP). `ffx_oracle --json` and `verify_dll.py` capture the first four automatically; `validate_report.py --markdown` prints them.
+- **Default targets vs. opt-in lossy modes:** A target's default configuration must pass its declared tier. Experimental lossy modes (e.g. `FSR411_REUSE_MODE=1/3`, `FSR411_CHECKER_ADAPT`) must stay **default off**, be clearly labelled lossy, and report their full ladder grade plus HDR-FLIP numbers on the real clips when promoted.
 - **Full 4.1.1 integrity:** Do not break `provider/shaders/kernel_pins.json` or `ffx411_smoke`. The Full kernels are parameterized by `-DFULL_K=1|2|4`; higher-class pins are keyed with `@2160` / `@4320`.
 - **Licensing & repo hygiene:**
   - All new code must carry `SPDX-License-Identifier: MIT` (retaining AMD's MIT notice where derived from MIT-licensed FidelityFX files).

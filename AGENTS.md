@@ -53,7 +53,7 @@ python provider/scripts/build_412_lite_dll.py --list-targets
 # Build FSR 4.1.2 Lite DLL + CPU smoke test (auto-detects Visual Studio x64)
 python provider/scripts/build_412_lite_dll.py --target generic --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
 
-# Verify a built DLL on GPU across the 12-case matrix + per-pass timestamps
+# Verify a built DLL on GPU across the V3/V6 suites (legacy 14 + dev 6 + real 4 HDR-FLIP + heldout 10) + per-pass timestamps
 python provider/scripts/verify_dll.py --dll <built.dll> [--ref <ref.dll>] [--adapter <substr>] [--json-out report.json]
 ```
 
