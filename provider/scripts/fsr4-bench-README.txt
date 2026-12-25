@@ -36,7 +36,9 @@ Override it explicitly:
   run_report.bat -Target vega-fast
 
 Other options:
-  -Dll <path>          run a custom provider DLL instead of a bundled one
+  -Dll <path>          run a custom provider DLL instead of a bundled one (with no
+                       -Target, generic/exact is assumed; pass -Target vega-fast
+                       to use the approximate fp32-exact reference gate)
   -Ref <path>          reference DLL (vega-fast defaults to bundled fp32-exact)
   -Warmup <N>          unmeasured warmup dispatches per case (default 0)
   -NoStablePower       do not request SetStablePowerState(TRUE)

@@ -477,7 +477,12 @@ if (-not (Test-Path -LiteralPath $Oracle)) {
 if ($Warmup -lt 0) { $Warmup = 0 }
 $RequestStablePower = -not $NoStablePower
 
-$targetId = Resolve-TargetName $Target
+if ([string]::IsNullOrEmpty($Target) -and -not [string]::IsNullOrEmpty($Dll)) {
+    # Custom DLL with no explicit -Target: assume exact/generic (pass -Target vega-fast to opt into the approximate ref gate).
+    $targetId = 'generic'
+} else {
+    $targetId = Resolve-TargetName $Target
+}
 $dllPath = $Dll
 if ([string]::IsNullOrEmpty($dllPath)) {
     $dllPath = Find-BundledDll $ScriptDir $targetId
