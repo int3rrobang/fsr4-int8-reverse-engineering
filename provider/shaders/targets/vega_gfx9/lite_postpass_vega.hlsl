@@ -12,6 +12,9 @@
 #ifndef LITE_UP
 #define LITE_UP 0
 #endif
+#ifndef CHECKER_PARITY
+#define CHECKER_PARITY 0
+#endif
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
 #define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
@@ -126,7 +129,20 @@ float3 RemoveMuLawLite(float3 x)
 [numthreads(OPT_THREADS, 1, 1)]
 void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint3 GID : SV_GroupID, uint3 GTID : SV_GroupThreadID)
 {
+#ifdef CHECKER_TILE
+    // V5 checkerboard mode 3: tile = 32x32 cells of the 960x540 plane
+    // (64x64 output px). GID.x = tile column * 2 + x half, GID.y = tile row
+    // * 2 + y half (2x2 groups of 16x16 cells cover one tile).
+    uint crow = GID.y >> 1;
+    uint csuby = GID.y & 1u;
+    uint ck = GID.x >> 1;
+    uint csubx = GID.x & 1u;
+    uint ctilex = (ck << 1) + ((CHECKER_PARITY ^ (crow & 1u)) & 1u);
+    uint gx = (ctilex << 1) + csubx;
+    uint gy = (crow << 1) + csuby;
+#else
     uint gx = GID.x, gy = GID.y;
+#endif
     uint lane = GTID.x;
     uint lx = (lane & 1u) | (((lane >> 2) & ((1u << (OPT_GW_BITS - 1)) - 1u)) << 1);
     uint ly = ((lane >> 1) & 1u) | (((lane >> (OPT_GW_BITS + 1)) & ((1u << (OPT_GH_BITS - 1)) - 1u)) << 1);

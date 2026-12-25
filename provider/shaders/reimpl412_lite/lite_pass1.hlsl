@@ -14,6 +14,9 @@
 #ifndef LITE_UP
 #define LITE_UP 0
 #endif
+#ifndef CHECKER_PARITY
+#define CHECKER_PARITY 0
+#endif
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
 #define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
@@ -51,8 +54,20 @@ void fsr4_model_v07_fp8_no_scale_pass1(uint3 GID : SV_GroupID, uint3 GTID : SV_G
     uint sub_x  = GTID.x & 1u;
     uint sub_y  = (GTID.x >> 1) & 1u;
 
+#ifdef CHECKER_TILE
+    // V5 checkerboard mode 3: tile = 32x32 working-plane px (16x16 half-res
+    // cells = 64x64 output px). GID.x = active tile column, GID.y = tile row
+    // * 8 + sub-row (8 groups of 4 rows cover one tile row).
+    uint crow = GID.y >> 3;
+    uint csub = GID.y & 7u;
+    uint ctilex = (GID.x << 1) + ((CHECKER_PARITY ^ (crow & 1u)) & 1u);
+    uint x = (ctilex << 5) + (quad_x << 1) + sub_x;
+    uint y = (crow << 5) + (csub << 2) + (GTID.y << 1) + sub_y;
+    if (y >= 540u * LITE_K) return;
+#else
     uint x = (GID.x << 5) + (quad_x << 1) + sub_x;
     uint y = (GID.y << 2) + (GTID.y << 1) + sub_y;
+#endif
 
     // ---- Stage 1: DW 3x3 (16ch -> 16ch), weights t18[1152..3455], bias t18[3456..3519], rq >> 7 ----
     int acc[16];

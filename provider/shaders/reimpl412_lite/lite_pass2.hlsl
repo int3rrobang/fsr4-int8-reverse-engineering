@@ -15,6 +15,9 @@
 #ifndef LITE_UP
 #define LITE_UP 0
 #endif
+#ifndef CHECKER_PARITY
+#define CHECKER_PARITY 0
+#endif
 #define LITE_STRIDE_16 ((960u * LITE_K + 2u) * 16u)
 #define LITE_STRIDE_32 ((480u * LITE_K + 2u) * 32u)
 #define LITE_STRIDE_16H ((480u * LITE_K + 2u) * 16u)
@@ -44,12 +47,29 @@ int rq_relu_even_s(int v, uint s)
     return max(g >> s, 0);
 }
 
+#ifdef CHECKER_TILE
+[numthreads(16, 4, 1)]
+void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID,
+                                       uint3 gtid : SV_GroupThreadID)
+#else
 [numthreads(32, 2, 1)]
 void fsr4_model_v07_fp8_no_scale_pass2(uint3 dtid : SV_DispatchThreadID, uint3 gid : SV_GroupID)
+#endif
 {
     FSR4_VEGA_ZERO_INIT(gid);
+#ifdef CHECKER_TILE
+    // V5 checkerboard mode 3: tile = 16x16 cells of the 480x270 plane
+    // (32x32 working-plane px = 64x64 output px). GID.x = active tile column,
+    // GID.y = tile row * 4 + sub-row (4 groups of 4 rows cover one tile row).
+    uint crow = gid.y >> 2;
+    uint csub = gid.y & 3u;
+    uint ctilex = (gid.x << 1) + ((CHECKER_PARITY ^ (crow & 1u)) & 1u);
+    uint x = (ctilex << 4) + gtid.x;
+    uint y = (crow << 4) + (csub << 2) + gtid.y;
+#else
     uint x = dtid.x;
     uint y = dtid.y;
+#endif
     uint sx = tensorSizes[4].x;
     uint sy = tensorSizes[4].y;
     if (x >= 480u * LITE_K || y >= 270u * LITE_K || x >= sx || y >= sy)
