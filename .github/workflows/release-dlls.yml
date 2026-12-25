@@ -270,9 +270,63 @@ jobs:
           cp "$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe" "$tools/"
           cp provider/scripts/verify_dll.py "$tools/"
           cp provider/scripts/validate_report.py "$tools/"
+          cp provider/scripts/fsr4_lite.ini.example "$tools/"
+          cp provider/scripts/fsr4_lite.ini.example "$DIST/"
+
+          # Optional ASI plugin (built by the host CMake project once the
+          # fsr4_reimpl_asi target exists). Additive: never fail when absent.
+          asi="$(find "$RUNNER_TEMP/host-tools" -name 'fsr4_reimpl.asi' 2>/dev/null | head -n1 || true)"
+          if [ -n "$asi" ]; then
+            cp "$asi" "$tools/fsr4_reimpl.asi"
+            cp "$asi" "$DIST/fsr4_reimpl.asi"
+            echo "Attaching fsr4_reimpl.asi from $asi"
+          else
+            echo "NOTE: fsr4_reimpl.asi not built by host tools; skipping standalone ASI artifact"
+          fi
           (cd "$tools" && zip -q "$DIST/fsr4-tools-win64.zip" *)
 
-          (cd "$DIST" && sha256sum *.zip > SHA256SUMS.txt)
+          # Standalone zero-Python GPU report bundle (fsr4-bench-<tag>.zip).
+          BENCH="$STAGE/fsr4-bench"
+          mkdir -p "$BENCH/dll/generic" "$BENCH/dll/fp32-exact" "$BENCH/dll/vega-fast"
+          cp "$RUNNER_TEMP/host-tools/ffx_oracle.exe" "$BENCH/"
+          cp provider/scripts/run_report.bat provider/scripts/run_report.ps1 "$BENCH/"
+          cp provider/scripts/fsr4-bench-README.txt "$BENCH/README.txt"
+          cp provider/scripts/fsr4_lite.ini.example "$BENCH/fsr4_lite.ini.example"
+          cp LICENSE NOTICE.md "$BENCH/"
+
+          copy_shipping_dll() {
+            local ship="$1"
+            shift
+            local cand bdir found
+            for cand in "$@"; do
+              bdir="$RUNNER_TEMP/build_lite_$cand"
+              if [ -d "$bdir" ]; then
+                found="$(find "$bdir" -name amd_fidelityfx_upscaler_dx12.dll 2>/dev/null | head -n1 || true)"
+                if [ -n "$found" ]; then
+                  cp "$found" "$BENCH/dll/$ship/amd_fidelityfx_upscaler_dx12.dll"
+                  return 0
+                fi
+              fi
+            done
+            echo "ERROR: missing built DLL for shipping target $ship (tried: $*)"
+            exit 1
+          }
+          copy_shipping_dll generic generic
+          copy_shipping_dll fp32-exact fp32-exact vega-opt vega_gfx9
+          copy_shipping_dll vega-fast vega-fast vega_fast
+
+          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            BENCH_TAG="${GITHUB_REF_NAME}"
+          else
+            BENCH_TAG="dev"
+          fi
+          (cd "$STAGE" && zip -q -r "$DIST/fsr4-bench-${BENCH_TAG}.zip" fsr4-bench)
+
+          cd "$DIST"
+          rm -f SHA256SUMS.txt
+          sha256sum *.zip > SHA256SUMS.txt
+          if [ -f fsr4_reimpl.asi ]; then sha256sum fsr4_reimpl.asi >> SHA256SUMS.txt; fi
+          if [ -f fsr4_lite.ini.example ]; then sha256sum fsr4_lite.ini.example >> SHA256SUMS.txt; fi
           ls -l "$DIST"
           cat "$DIST/SHA256SUMS.txt"
 
@@ -283,6 +337,8 @@ jobs:
           name: fsr4-lite-win64-dlls
           path: |
             ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.asi
+            ${{ runner.temp }}/dist/fsr4_lite.ini.example
             ${{ runner.temp }}/dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -291,5 +347,26 @@ jobs:
         with:
           files: |
             ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.asi
+            ${{ runner.temp }}/dist/fsr4_lite.ini.example
             ${{ runner.temp }}/dist/SHA256SUMS.txt
           generate_release_notes: true
+          body: |
+            ## Which DLL do I download?
+
+            | GPU family | Download (shipping target) | OptiScaler custom provider path | OptiScaler ASI path |
+            | --- | --- | --- | --- |
+            | NVIDIA Turing+ (GTX 16xx, RTX 20xx–50xx), AMD RDNA 2/3/3.5, Intel Arc / Xe | `generic` (`fsr4-lite-generic.zip`, exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | AMD RDNA 1 / Polaris (no native DP4A) | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | AMD Vega / GCN5 — fastest | `vega-fast` (approximate, fastest) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+            | AMD Vega / GCN5 — exact | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+
+            **Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
+            for OptiScaler's custom provider, or use the ASI at `plugins\fsr4_reimpl.asi` with
+            the provider DLL at `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll`
+            (fallback: next to the ASI). `fsr4_lite.ini` goes next to the DLL.
+            `vega-fix` / `vega-fp16` are development targets and are not part of the shipping release.
+
+            **No Python?** Download `fsr4-bench-<tag>.zip`, unzip, run `run_report.bat`,
+            and paste the generated `gpu_report.md` into a new Issue:
+            https://github.com/int3rrobang/fsr4-int8-reverse-engineering/issues

@@ -23,6 +23,10 @@ it as fast as your specific graphics card allows** without changing the picture.
 > needed), and `verify_dll.py` automatically rejects any change that alters even
 > a single byte. That exact workflow is how we achieved the **2× speedup on Vega 8**
 > below!
+>
+> **Copy-paste AI-agent starter prompt:** [`autoresearch/README.md`](autoresearch/README.md#ai-agent-starter-prompt) —
+> one self-contained block (no manual clone or Python setup) that builds, profiles,
+> optimizes, and bit-exact-verifies FSR 4.1.2 Lite on your GPU.
 
 ### Why this exists
 
@@ -125,6 +129,23 @@ Any DirectX 12 **Shader Model 6.6** GPU can run and optimize these shaders:
 | **Intel Arc / Xe** (`Alchemist`, `Battlemage`, `Meteor/Lunar Lake`) | `--target generic` | **Supported (reports welcome)** | Native SM 6.6 DP4A; reports & dedicated `targets/arc_xe/` optimizations welcome! |
 | **AMD RDNA 4** (`RX 9000`) | *(Not for this repo)* | — | Uses AMD's native FP8 FSR 4 pipeline rather than INT8. |
 
+### Which DLL do I download? (OptiScaler install paths)
+
+Prebuilt DLLs are attached to [GitHub Releases](https://github.com/int3rrobang/fsr4-int8-reverse-engineering/releases).
+Pick the shipping target for your GPU family:
+
+| GPU family | Download (shipping target) | OptiScaler custom provider path | OptiScaler ASI path |
+| --- | --- | --- | --- |
+| NVIDIA Turing+ (GTX 16xx, RTX 20xx–50xx), AMD RDNA 2/3/3.5, Intel Arc / Xe | `generic` (`fsr4-lite-generic.zip`, exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+| AMD RDNA 1 / Polaris (no native DP4A) | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+| AMD Vega / GCN5 — fastest | `vega-fast` (approximate, fastest) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+| AMD Vega / GCN5 — exact | `fp32-exact` (aliases `vega-opt` / `vega_gfx9`; exact) | `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll` | `plugins\fsr4_reimpl.asi` + `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` |
+
+**Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
+for OptiScaler's custom provider, or use the ASI at `plugins\fsr4_reimpl.asi` with
+the provider DLL at `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll`
+(fallback: next to the ASI). `fsr4_lite.ini` goes next to the DLL.
+
 Release builds ship the `release_default: true` targets (`generic`, `fp32-exact`,
 `vega-fast`). `vega-fix` (superseded) and `vega-fp16` (experimental) remain
 buildable in CI and from source but are not shipped by default; community
@@ -187,6 +208,11 @@ checkout (`Kits/FidelityFX/api/include` + `Kits/FidelityFX/upscalers/fsr4/`).
 > Linux with `mingw-w64` and run it through Proton + `vkd3d-proton` — see
 > [`docs/LINUX.md`](docs/LINUX.md). Precompiled DLLs for the common targets are
 > published on [GitHub Releases](https://github.com/int3rrobang/fsr4-int8-reverse-engineering/releases).
+>
+> **No Python? Run the standalone GPU report bundle:** grab `fsr4-bench-<tag>.zip`
+> from the release, unzip, double-click `run_report.bat`, and paste the generated
+> `gpu_report.md` into a new Issue. It bundles `ffx_oracle.exe` plus the `generic`,
+> `fp32-exact`, and `vega-fast` DLLs and needs only Windows PowerShell.
 
 ### 1. Build FSR 4.1.2 Lite (recommended — 10 passes, all 9 lanes)
 
@@ -215,7 +241,14 @@ DRS / AE / all 4 colourspaces), `dev` (6) and `heldout` (10) synthetic
 generalization cases, and `real` (4 HDR-FLIP clips) — 34 cases with
 `--suite all`. It checks `badexp=0` and exact hashes (optionally byte-comparing
 against `--ref`), reports the 3-verdict ladder (sanity / target / `--baseline`
-no-regression), and prints per-pass GPU timings in milliseconds.
+no-regression), and prints per-pass GPU timings in milliseconds. Reports carry
+`report_schema_version: 1`, `git_sha`, `release_tag`, `target_id`, `pci_id`,
+`driver_version`, `vram_mb`, `uma`, `stable_power_active`, `warmup_frames`,
+`measured_frames`, and a deterministic `suite_hash` over the case list; pass
+`--target`, `--stable-power`, `--git-sha`, and `--release-tag` as needed.
+`validate_report.py gpu_report.json --markdown` renders the summary table.
+No Python installed? Use the release's `fsr4-bench-<tag>.zip` (`run_report.bat`)
+instead.
 
 ### 3. Build FSR 4.1.1 / 4.1.2 Full (28 passes, pinned)
 
@@ -234,7 +267,7 @@ frames.)*
 
 Want to push FSR 4 even faster on your card — or let a coding agent do it for you?
 
-- **Human quickstart:** [`autoresearch/README.md`](autoresearch/README.md) (works with **zero game captures** using built-in structured synthetic fixtures across all 10 passes).
+- **Human quickstart & AI-agent starter prompt:** [`autoresearch/README.md`](autoresearch/README.md) (works with **zero game captures** using built-in structured synthetic fixtures across all 10 passes; copy the [single starter prompt](autoresearch/README.md#ai-agent-starter-prompt) into Claude Code / Cursor / Codex / Antigravity).
 - **Coding agents:** Point your agent (Antigravity, Claude Code, Codex, `omp`, Cursor) at [`AGENTS.md`](AGENTS.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md) — includes `omp /autoresearch` hooks (`measure.sh`, `checks.sh`), cross-process GPU locking (`.gpu.lock`), and Windows/Linux clock-control guides for AMD, Intel Arc, and NVIDIA.
 - **Contribute your speedup or GPU report:** Drop a new plugin target into `provider/shaders/targets/<arch>/` (`target.json` + HLSL + `README.md`) — `build_412_lite_dll.py` auto-discovers it with zero build-script edits — or submit a `verify_dll.py` JSON report. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
