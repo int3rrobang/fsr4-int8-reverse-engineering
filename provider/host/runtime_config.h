@@ -37,6 +37,7 @@ enum RuntimePreset : int {
     kPresetReuse = 1,
     kPresetCheckerboard = 2,
     kPresetAdaptiveCheckerboard = 3,
+    kPresetFastGrid = 4,
 };
 
 // Effective values after precedence + clamping + target capability fallback.
@@ -47,6 +48,7 @@ struct RuntimeValues {
     float checkerAdaptThr = kDefaultCheckerAdaptThr;
     uint32_t checkerFeather = 0;   // 0..4; warp blob selector uses low 2 bits
     int frameSkip = 0;             // skip every (frameSkip+1)-th frame; 0 = off
+    int neuralGrid = 0;            // 0 = off, 1 = 0.5x strided neural grid (vega-fast)
 };
 
 // Live UI override layer (OptiScaler plugin tab). Each flag marks an explicit
@@ -66,6 +68,8 @@ struct UiOverrides {
     float checkerAdaptThr = kDefaultCheckerAdaptThr;
     bool hasFrameSkip = false;
     int frameSkip = 0;
+    bool hasNeuralGrid = false;
+    int neuralGrid = 0;
 };
 
 // Environment override layer (FSR411_* variables).
@@ -82,6 +86,8 @@ struct EnvOverrides {
     float checkerAdaptThr = kDefaultCheckerAdaptThr;
     bool hasFrameSkip = false;
     int frameSkip = 0;
+    bool hasNeuralGrid = false;
+    int neuralGrid = 0;
 };
 
 RuntimeValues DefaultRuntimeValues();
@@ -98,10 +104,12 @@ EnvOverrides ReadEnvOverrides();
 // the exact precedence without touching the filesystem.
 RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& ui,
                                    const EnvOverrides& env, bool liteCompiled,
-                                   bool checkerCompiled);
+                                   bool checkerCompiled,
+                                   bool neuralGridCompiled = false);
 
 bool LiteCompiled();
 bool CheckerCompiled();
+bool NeuralGridCompiled();
 
 class RuntimeConfig {
 public:
@@ -127,6 +135,7 @@ public:
     void SetUiCheckerFeather(uint32_t feather);
     void SetUiCheckerAdaptThr(float thr);
     void SetUiFrameSkip(int skip);
+    void SetUiNeuralGrid(int grid);
     void ClearUiOverrides();
     bool UiOverridesActive() const;
 
@@ -138,6 +147,7 @@ public:
     bool EnvLocksCheckerFeather() const;
     bool EnvLocksCheckerAdaptThr() const;
     bool EnvLocksFrameSkip() const;
+    bool EnvLocksNeuralGrid() const;
 
     // Test hooks: inject an ini document without touching the filesystem and
     // reset all state (including UI overrides).

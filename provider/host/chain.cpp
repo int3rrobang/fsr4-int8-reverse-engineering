@@ -441,6 +441,28 @@ std::vector<uint8_t> Provider::pre_cbv_bytes(std::string* err) {
 }
 
 bool Provider::RecordPre(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t dy, uint32_t dz, std::string* err) {
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    if (gridActive_) {
+        // Opt-in 0.5x strided neural-grid PRE: full-res reprojTex + reduced stem.
+        const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
+        ID3D12PipelineState* gps = preGridPSO_[cs] ? preGridPSO_[cs] : preGridPSO_[0];
+        if (!gps) FSR411_THROW(err, "no grid PRE PSO");
+        ID3D12DescriptorHeap* heap = activePreHeap_ ? activePreHeap_ : preHeap_;
+        ID3D12DescriptorHeap* heaps[] = {heap};
+        cl->SetDescriptorHeaps(1, heaps);
+        D3D12_GPU_DESCRIPTOR_HANDLE hGpu = heap->GetGPUDescriptorHandleForHeapStart();
+        D3D12_GPU_DESCRIPTOR_HANDLE hSrv = hGpu; hSrv.ptr += (SIZE_T)descriptorSize_ * 12;
+        cl->SetComputeRootSignature(rootPre_);
+        cl->SetComputeRootDescriptorTable(0, hGpu);
+        cl->SetComputeRootDescriptorTable(1, hSrv);
+        cl->SetComputeRootConstantBufferView(2, (activePreCbv_ ? activePreCbv_ : preCbv1_)->GetGPUVirtualAddress());
+        cl->SetPipelineState(gps);
+        TsMark(cl);
+        cl->Dispatch(dx, dy, dz);
+        TsMark(cl);
+        return true;
+    }
+#endif
     const int psoIdx = FindPassIndex("FFX_FSR4_PASS_0");
     if (psoIdx < 0 || !psos_[psoIdx]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_0");
     ID3D12DescriptorHeap* heap = activePreHeap_ ? activePreHeap_ : preHeap_;
@@ -475,6 +497,44 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
     cl->SetComputeRootDescriptorTable(0, hGpu);
     cl->SetComputeRootDescriptorTable(1, hSrv);
     cl->SetComputeRootConstantBufferView(2, (activePostCbv_ ? activePostCbv_ : postCbv1_)->GetGPUVirtualAddress());
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    if (gridActive_) {
+        // Opt-in 0.5x neural-grid POST: POST_A_GRID at workW x workH cells
+        // (DW+PW1+PW2+residual+CT2D -> u4 steer / u5 rec grid), then
+        // POST_B_GRID at full output res (bilinear steer/rec + 9-tap Gaussian
+        // + reprojTex blend -> u1/u2/u6).
+        const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
+        ID3D12PipelineState* psoA = postAGridPSO_;
+        ID3D12PipelineState* psoB = postBGridPSO_[cs] ? postBGridPSO_[cs] : postBGridPSO_[0];
+        if (!psoA || !psoB || !steerTex_ || !recGridTex_)
+            FSR411_THROW(err, "neural grid shells missing");
+        const uint32_t dxA = (gridW_ + 31u) / 32u;
+        const uint32_t dyA = (gridH_ + 7u) / 8u;
+        cl->SetPipelineState(psoA);
+        TsMark(cl);
+        cl->Dispatch(dxA, dyA, dz);
+        TsMark(cl);
+        UAVBarrier(cl, steerTex_);
+        UAVBarrier(cl, recGridTex_);
+        Transition(cl, steerTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Transition(cl, recGridTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (dbgStages_ && !RecordStageCopy(cl, 9, err)) return false;
+        cl->SetPipelineState(psoB);
+        TsMark(cl);
+        cl->Dispatch(dx, dy, dz);
+        TsMark(cl);
+        // Restore dispatch-start invariant: grids idle as UAV.
+        Transition(cl, steerTex_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        Transition(cl, recGridTex_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        UAVBarrier(cl, steerTex_);
+        UAVBarrier(cl, recGridTex_);
+        return true;
+    }
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
 #if FSR411_LITE_1080 && FSR411_CHECKER && FSR411_VEGA_FAST
     const int psoA = FindPassIndex("FFX_FSR4_PASS_25");
     if (psoA < 0 || !psos_[psoA]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_25");

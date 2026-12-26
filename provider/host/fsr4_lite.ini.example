@@ -15,16 +15,18 @@
 # blob selector uses the low 2 bits), frame_skip >= 0, checker_adapt_thr > 0.
 # Invalid or out-of-range values fall back safely.
 
-# Preset: default | reuse | checkerboard | adaptive_checkerboard
+# Preset: default | reuse | checkerboard | adaptive_checkerboard | fast_grid
 #   default               = reuse_mode 0 (untouched full chain; recommended)
 #   reuse                 = reuse_mode 1 (MV temporal reuse, compiled on every
 #                           Lite target; lossy, opt-in)
 #   checkerboard          = reuse_mode 3 (active-tile checkerboard; compiled
 #                           for generic, fp32-exact, and vega-fast)
 #   adaptive_checkerboard = reuse_mode 3 + checker_adapt 1 + checker_feather 2
-# On targets without compiled checkerboard blobs (vega-fix, vega-fp16, and all
-# Full 4.1.1 builds) requesting mode 3 or adaptive_checkerboard falls back to
-# the full chain (mode 0).
+#   fast_grid             = neural_grid 1 (0.5x strided U-Net + full-res
+#                           PRE/POST_B, fastest flat frame times, no fast-pan
+#                           fallback spike; compiled for vega-fast only)
+# On targets without compiled checkerboard or fast_grid blobs, requesting an
+# unsupported preset falls back safely to the untouched full chain (mode 0).
 preset = default
 
 # Per-knob overrides (optional; these win over the preset above regardless of
@@ -52,6 +54,10 @@ preset = default
 # frame_skip: 0 = off; N > 0 skips the whole frame on every (N+1)-th dispatch
 # (leaves the previous output in place; experimental / lossy, default 0)
 #frame_skip = 0
+#
+# neural_grid: 0 = off; 1 = 0.5x strided neural grid (vega-fast only;
+# takes precedence over reuse_mode when enabled, falls back to 0 elsewhere)
+#neural_grid = 0
 
 # Equivalent environment variables (always override this file and the UI):
 #   FSR411_REUSE_MODE=0|1|3
@@ -60,3 +66,4 @@ preset = default
 #   FSR411_CHECKER_ADAPT_THR=<float > 0>
 #   FSR411_CHECKER_FEATHER=<int>
 #   FSR411_FRAME_SKIP=<int >= 0>
+#   FSR411_NEURAL_GRID=0|1

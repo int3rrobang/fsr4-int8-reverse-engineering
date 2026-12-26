@@ -141,6 +141,8 @@ struct PassReport {
 // P3; heap slots exist and point at the scratch buffer so PSOs validate.
 class Provider {
 public:
+    // Releases opt-in neural-grid shells (other shells follow process-lifetime ownership).
+    ~Provider();
     // Creates root signatures + common resources (scratch arena, t18, CBV).
     bool Init(ID3D12Device* device, const Config& cfg, std::string* err);
     // Creates the compute PSO for every pass in pass_table.h.
@@ -603,6 +605,23 @@ private:
     // [colorspace][parity][seam variant 0..3]; selected by checkerFeather_ & 3.
     ID3D12PipelineState* checkerWarpPSO_[4][2][4] = {};
     bool checkerShellsBuilt_ = false;
+#endif
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    // Opt-in 0.5x strided neural grid (fast_grid / FSR411_NEURAL_GRID=1).
+    // Shells are created lazily by EnsureGridShells only when enabled; the
+    // default and checkerboard paths stay byte-identical.
+    int neuralGridMode_ = 0;
+    bool gridShellsBuilt_ = false;
+    bool gridActive_ = false;             // latched per frame in RecordFrameDispatch
+    uint32_t gridW_ = 0, gridH_ = 0;      // workW x workH reduced cells
+    uint32_t steerW_ = 0, steerH_ = 0;    // 2*workW x 2*workH steer grid
+    ID3D12Resource* steerTex_ = nullptr;    // RGBA16F steer grid (u4/t10)
+    ID3D12Resource* recGridTex_ = nullptr;  // RGBA8_UNORM rec grid (u5/t11)
+    ID3D12PipelineState* preGridPSO_[4] = {};   // [colorspace]
+    ID3D12PipelineState* postAGridPSO_ = nullptr;
+    ID3D12PipelineState* postBGridPSO_[4] = {}; // [colorspace]
+    bool EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* err);
+    void ReleaseGridShells();
 #endif
     // immediate-execution support
     ID3D12CommandQueue* queue_ = nullptr;

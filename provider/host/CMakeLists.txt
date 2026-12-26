@@ -66,6 +66,11 @@ if(FSR411_BUILD_PROVIDER)
       if(FSR411_CHECKER)
           list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/checker_blobs.cpp")
       endif()
+      if(FSR411_VEGA_FAST)
+          # Opt-in 0.5x neural grid (fast_grid / FSR411_NEURAL_GRID=1) blobs,
+          # emitted only for vega-fast by build_412_lite_dll.py.
+          list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/grid_blobs.cpp")
+      endif()
       set(FSR411_DEF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ffx411.def")
   else()
       # Full 4.1.1: FFX exports @1..@5 only, no OptiPluginInit.

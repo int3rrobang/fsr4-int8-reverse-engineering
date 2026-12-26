@@ -15,6 +15,9 @@
 #if FSR411_LITE_1080 && FSR411_CHECKER
 #include "checker_blobs.h"
 #endif
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#include "grid_blobs.h"
+#endif
 
 #include <d3d12.h>
 #include "com_ptr.h"
@@ -115,6 +118,64 @@ void WriteRawUAV(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE h, ID3D12Reso
 }
 
 }  // namespace
+
+Provider::~Provider() {
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    ReleaseGridShells();
+#endif
+}
+
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+void Provider::ReleaseGridShells() {
+    for (int cs = 0; cs < 4; ++cs) {
+        if (preGridPSO_[cs]) { preGridPSO_[cs]->Release(); preGridPSO_[cs] = nullptr; }
+    }
+    if (postAGridPSO_) { postAGridPSO_->Release(); postAGridPSO_ = nullptr; }
+    for (int cs = 0; cs < 4; ++cs) {
+        if (postBGridPSO_[cs]) { postBGridPSO_[cs]->Release(); postBGridPSO_[cs] = nullptr; }
+    }
+    if (steerTex_) { steerTex_->Release(); steerTex_ = nullptr; }
+    if (recGridTex_) { recGridTex_->Release(); recGridTex_ = nullptr; }
+    gridShellsBuilt_ = false;
+    gridActive_ = false;
+}
+
+bool Provider::EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* err) {
+    if (gridShellsBuilt_) return true;
+    // Steer grids cover the largest 0.5x grid in the create-time class:
+    // steer = 2 * ceil(upscale/4), i.e. 960x540 for a 1920x1080 max upscale.
+    const uint32_t steerWMax = 2u * ((maxUpW + 3u) / 4u);
+    const uint32_t steerHMax = 2u * ((maxUpH + 3u) / 4u);
+    if (steerWMax == 0 || steerHMax == 0)
+        FSR411_THROW(err, "neural grid zero steer size");
+    if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, steerWMax, steerHMax, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &steerTex_, err)) return false;
+    if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, steerWMax, steerHMax, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &recGridTex_, err)) return false;
+    auto makePso = [&](ID3D12RootSignature* rs, const struct fsr411_grid_blob& bl,
+                       ID3D12PipelineState** out, const char* what) -> bool {
+        if (!bl.dxbc || bl.size <= 4) {
+            FSR411_THROW(err, std::string("empty grid blob: ") + what);
+            return false;
+        }
+        D3D12_COMPUTE_PIPELINE_STATE_DESC psd = {};
+        psd.pRootSignature = rs;
+        psd.CS.pShaderBytecode = bl.dxbc;
+        psd.CS.BytecodeLength = bl.size;
+        psd.Flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+        if (FAILED(device_->CreateComputePipelineState(&psd, IID_PPV_ARGS(out))))
+            FSR411_THROW(err, std::string("create grid PSO: ") + what);
+        return true;
+    };
+    for (int cs = 0; cs < 4; ++cs)
+        if (!makePso(rootPre_, fsr411_grid_pre_blobs[cs], &preGridPSO_[cs], "pre")) return false;
+    if (!makePso(rootPost_, fsr411_grid_posta_blob, &postAGridPSO_, "posta")) return false;
+    for (int cs = 0; cs < 4; ++cs)
+        if (!makePso(rootPost_, fsr411_grid_postb_blobs[cs], &postBGridPSO_[cs], "postb")) return false;
+    gridShellsBuilt_ = true;
+    return true;
+}
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
 
 // P4.5: the FFX depth declaration can't be trusted for view creation (live
 // depth is R32G8X24_TYPELESS declared as R32_FLOAT; an R32_FLOAT SRV on it is
@@ -296,6 +357,9 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         checkerAdaptThr_ = cfg.checkerAdaptThr;
         checkerFeather_ = cfg.checkerFeather;
 #endif
+#if FSR411_VEGA_FAST
+        neuralGridMode_ = cfg.neuralGrid;
+#endif
     }
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &hist2Tex_, err)) return false;
@@ -325,6 +389,11 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     // mode-1 init stay untouched.
     if (checkerMode_ && !EnsureCheckerShells(maxUpW, maxUpH, err)) return false;
 #endif  // FSR411_LITE_1080 && FSR411_CHECKER
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    // Opt-in 0.5x strided neural-grid shells are created lazily when enabled
+    // at create time or on a later live UI / fsr4_lite.ini reload.
+    if (neuralGridMode_ > 0 && !EnsureGridShells(maxUpW, maxUpH, err)) return false;
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
     return true;
 }
 
@@ -771,6 +840,12 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
     }
     // ---- post heap (30): UAV12 + SRV18 ----
     {
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+        // Opt-in neural grid: u4/u5 = steer/rec grid UAVs, t10/t11 = their
+        // SRVs. Bound only when the grid mode is active; default/checker paths
+        // keep the raw scratch/initializer aliases unchanged.
+        const bool bindGridViews = (neuralGridMode_ > 0 && steerTex_ && recGridTex_);
+#endif
         D3D12_CPU_DESCRIPTOR_HANDLE h = framePostHeap_[ring]->GetCPUDescriptorHandleForHeapStart();
         for (int i = 0; i < 12; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
@@ -796,6 +871,12 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             else if (i == 6) WriteTexUAV(device_, hi, b.recTex,
                                          DXGI_FORMAT_R8G8B8A8_UNORM);
 #endif
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+            else if (bindGridViews && i == 4) WriteTexUAV(device_, hi, steerTex_,
+                                                          DXGI_FORMAT_R16G16B16A16_FLOAT);
+            else if (bindGridViews && i == 5) WriteTexUAV(device_, hi, recGridTex_,
+                                                          DXGI_FORMAT_R8G8B8A8_UNORM);
+#endif
             else WriteRawUAV(device_, hi, scratch_);
         }
         // POST's exposure is read only by the LINEAR variants (the non-linear
@@ -812,6 +893,16 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             switch (i) {
                 case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
                 case 9: WriteTexSRV(device_, hi, b.reprojTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+                case 10:
+                    if (bindGridViews) WriteTexSRV(device_, hi, steerTex_, DXGI_FORMAT_R16G16B16A16_FLOAT);
+                    else WriteRawSRV(device_, hi, initializer_);
+                    break;
+                case 11:
+                    if (bindGridViews) WriteTexSRV(device_, hi, recGridTex_, DXGI_FORMAT_R8G8B8A8_UNORM);
+                    else WriteRawSRV(device_, hi, initializer_);
+                    break;
+#endif
                 default: WriteRawSRV(device_, hi, initializer_); break;
             }
         }
@@ -1258,6 +1349,13 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         if (!EnsureCheckerShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err)) return false;
     }
 #endif
+#if FSR411_VEGA_FAST
+    neuralGridMode_ = cfg.neuralGrid;
+    gridActive_ = false;
+    if (neuralGridMode_ > 0 && !gridShellsBuilt_) {
+        if (!EnsureGridShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err)) return false;
+    }
+#endif
 #endif
     // V3 experiment (temporal frame skip, cf. zgauthier lossy / HelixSR
     // DeepReuse): frame_skip=N (env FSR411_FRAME_SKIP or fsr4_lite.ini) skips
@@ -1384,6 +1482,38 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     // texture (PIX measured: PRE = ceil(up/16), POST = ceil(up/32)).
     const UINT uw8 = (UINT)b.outTex->GetDesc().Width;
     const UINT uh8 = (UINT)b.outTex->GetDesc().Height;
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    // Opt-in 0.5x strided neural grid (fast_grid / FSR411_NEURAL_GRID=1):
+    // active for the standard 1080-class path on outputs >= 64x64.
+    {
+        bool checkerNow = false;
+#if FSR411_CHECKER
+        checkerNow = checkerActive_;
+#endif
+        if (neuralGridMode_ > 0 && imgClass_ == ImgClass::C1080 &&
+            !isDrs_ && !isUltraPerformance_ && !checkerNow && !reuseMode_ &&
+            uw8 >= 64u && uh8 >= 64u) {
+            if (!gridShellsBuilt_ && !EnsureGridShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err))
+                return false;
+            gridW_ = (uw8 + 3u) / 4u;
+            gridH_ = (uh8 + 3u) / 4u;
+            steerW_ = gridW_ * 2u;
+            steerH_ = gridH_ * 2u;
+            const uint32_t gw[4] = {gridW_, gridH_, steerW_, steerH_};
+            auto patchGrid = [&](ID3D12Resource* cbv) -> bool {
+                if (!cbv) return false;
+                void* p = nullptr; D3D12_RANGE r{0, 0};
+                if (FAILED(cbv->Map(0, &r, &p))) return false;
+                memcpy((uint8_t*)p + 100, gw, sizeof gw);
+                cbv->Unmap(0, nullptr);
+                return true;
+            };
+            if (!patchGrid(framePreCbv_[ring]) || !patchGrid(framePostCbv_[ring]))
+                FSR411_THROW(err, "map frame grid CBV");
+            gridActive_ = true;
+        }
+    }
+#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
     if (!RecordPre(cl, (uw8 + 15) / 16, (uh8 + 15) / 16, 1, err)) return false;
     UAVBarrier(cl, scratch_);
     UAVBarrier(cl, b.reprojTex);
@@ -1395,6 +1525,14 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         if (!SetDrsOutputSize(uw8, uh8, err)) return false;
     }
 #if FSR411_LITE_1080
+#if FSR411_VEGA_FAST
+    // Grid mode runs the middle passes at the 0.5x neural scale (nw = steerW,
+    // nh = steerH); ResolveDispatch then derives workW=align4(gridW) and
+    // halfW=align4(gridW)/2 and PatchLiteTensorCb stages tensorSizes[0]/[4].
+    if (gridActive_) {
+        if (!SetLiteOutputSize(steerW_, steerH_, err)) return false;
+    } else
+#endif
     if (!SetLiteOutputSize(uw8, uh8, err)) return false;
 #endif
     if (!RecordMiddlePasses(cl, reports, err)) return false;

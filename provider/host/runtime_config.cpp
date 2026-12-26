@@ -103,8 +103,12 @@ int NormalizeMode(int mode) {
 }
 
 int NormalizePreset(int preset) {
-    if (preset < kPresetDefault || preset > kPresetAdaptiveCheckerboard) return kPresetDefault;
+    if (preset < kPresetDefault || preset > kPresetFastGrid) return kPresetDefault;
     return preset;
+}
+
+int NormalizeNeuralGrid(int grid) {
+    return grid > 0 ? 1 : 0;
 }
 
 uint32_t ClampFeather(uint32_t feather) {
@@ -127,21 +131,31 @@ void ApplyPreset(RuntimeValues* v, int preset) {
             v->reuseMode = 1;
             v->checkerAdapt = false;
             v->checkerFeather = 0;
+            v->neuralGrid = 0;
             break;
         case kPresetCheckerboard:
             v->reuseMode = 3;
             v->checkerAdapt = false;
             v->checkerFeather = 0;
+            v->neuralGrid = 0;
             break;
         case kPresetAdaptiveCheckerboard:
             v->reuseMode = 3;
             v->checkerAdapt = true;
             v->checkerFeather = 2;
+            v->neuralGrid = 0;
+            break;
+        case kPresetFastGrid:
+            v->reuseMode = 0;
+            v->checkerAdapt = false;
+            v->checkerFeather = 0;
+            v->neuralGrid = 1;
             break;
         default:
             v->reuseMode = 0;
             v->checkerAdapt = false;
             v->checkerFeather = 0;
+            v->neuralGrid = 0;
             break;
     }
 }
@@ -162,6 +176,10 @@ bool ParsePresetName(const std::string& raw, int* out) {
     }
     if (v == "adaptive_checkerboard" || v == "adaptive") {
         *out = kPresetAdaptiveCheckerboard;
+        return true;
+    }
+    if (v == "fast_grid" || v == "perf_grid" || v == "grid") {
+        *out = kPresetFastGrid;
         return true;
     }
     return false;
@@ -250,9 +268,9 @@ RuntimeValues ParseIniText(const std::string& text) {
         start = 3;
     }
 
-    std::string presetStr, reuseStr, adaptStr, adaptLogStr, featherStr, thrStr, skipStr;
+    std::string presetStr, reuseStr, adaptStr, adaptLogStr, featherStr, thrStr, skipStr, gridStr;
     bool hasPreset = false, hasReuse = false, hasAdapt = false, hasAdaptLog = false;
-    bool hasFeather = false, hasThr = false, hasSkip = false;
+    bool hasFeather = false, hasThr = false, hasSkip = false, hasGrid = false;
 
     size_t pos = start;
     while (pos <= text.size()) {
@@ -290,6 +308,9 @@ RuntimeValues ParseIniText(const std::string& text) {
         } else if (key == "frame_skip") {
             skipStr = val;
             hasSkip = true;
+        } else if (key == "neural_grid") {
+            gridStr = val;
+            hasGrid = true;
         }
         // Unknown keys are ignored (forward compatible).
     }
@@ -299,7 +320,10 @@ RuntimeValues ParseIniText(const std::string& text) {
 
     // Per-knob overrides win over the preset regardless of file order.
     int n = 0;
-    if (hasReuse && ParseInt(reuseStr, &n)) v.reuseMode = NormalizeMode(n);
+    if (hasReuse && ParseInt(reuseStr, &n)) {
+        v.reuseMode = NormalizeMode(n);
+        if (v.reuseMode != 0 && !hasGrid) v.neuralGrid = 0;
+    }
     bool b = false;
     if (hasAdapt && ParseBool(adaptStr, &b)) v.checkerAdapt = b;
     if (hasAdaptLog && ParseBool(adaptLogStr, &b)) v.checkerAdaptLog = b;
@@ -308,6 +332,11 @@ RuntimeValues ParseIniText(const std::string& text) {
     float f = 0.0f;
     if (hasThr && ParseFloat(thrStr, &f)) v.checkerAdaptThr = NormalizeThr(f);
     if (hasSkip && ParseInt(skipStr, &n)) v.frameSkip = NormalizeFrameSkip(n);
+    if (hasGrid && ParseInt(gridStr, &n)) {
+        v.neuralGrid = NormalizeNeuralGrid(n);
+    } else if (hasGrid && ParseBool(gridStr, &b)) {
+        v.neuralGrid = b ? 1 : 0;
+    }
     return v;
 }
 
@@ -343,30 +372,55 @@ EnvOverrides ReadEnvOverrides() {
         e.hasFrameSkip = true;
         e.frameSkip = NormalizeFrameSkip(std::atoi(s));
     }
+    if ((s = std::getenv("FSR411_NEURAL_GRID")) != nullptr) {
+        e.hasNeuralGrid = true;
+        e.neuralGrid = NormalizeNeuralGrid(std::atoi(s));
+    }
     return e;
 }
 
 RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& ui,
                                    const EnvOverrides& env, bool liteCompiled,
-                                   bool checkerCompiled) {
+                                   bool checkerCompiled,
+                                   bool neuralGridCompiled) {
     RuntimeValues v = ini;
 
     if (ui.hasPreset) ApplyPreset(&v, ui.preset);
-    if (ui.hasReuseMode) v.reuseMode = NormalizeMode(ui.reuseMode);
+    if (ui.hasReuseMode) {
+        v.reuseMode = NormalizeMode(ui.reuseMode);
+        if (v.reuseMode != 0 && !ui.hasNeuralGrid) v.neuralGrid = 0;
+    }
     if (ui.hasCheckerAdapt) v.checkerAdapt = ui.checkerAdapt;
     if (ui.hasCheckerAdaptLog) v.checkerAdaptLog = ui.checkerAdaptLog;
     if (ui.hasCheckerFeather) v.checkerFeather = ClampFeather(ui.checkerFeather);
     if (ui.hasCheckerAdaptThr) v.checkerAdaptThr = NormalizeThr(ui.checkerAdaptThr);
     if (ui.hasFrameSkip) v.frameSkip = NormalizeFrameSkip(ui.frameSkip);
+    if (ui.hasNeuralGrid) v.neuralGrid = NormalizeNeuralGrid(ui.neuralGrid);
 
-    if (env.hasReuseMode) v.reuseMode = NormalizeMode(env.reuseMode);
+    if (env.hasReuseMode) {
+        v.reuseMode = NormalizeMode(env.reuseMode);
+        if (v.reuseMode != 0 && !env.hasNeuralGrid) v.neuralGrid = 0;
+    }
     if (env.hasCheckerAdapt) v.checkerAdapt = env.checkerAdapt;
     if (env.hasCheckerAdaptLog) v.checkerAdaptLog = env.checkerAdaptLog;
     if (env.hasCheckerFeather) v.checkerFeather = env.checkerFeather;
     if (env.hasCheckerAdaptThr) v.checkerAdaptThr = env.checkerAdaptThr;
     if (env.hasFrameSkip) v.frameSkip = NormalizeFrameSkip(env.frameSkip);
+    if (env.hasNeuralGrid) v.neuralGrid = NormalizeNeuralGrid(env.neuralGrid);
 
     v.frameSkip = NormalizeFrameSkip(v.frameSkip);
+    v.neuralGrid = NormalizeNeuralGrid(v.neuralGrid);
+
+    if (!liteCompiled || !neuralGridCompiled) {
+        v.neuralGrid = 0;
+    }
+    if (v.neuralGrid > 0) {
+        // 0.5x neural grid replaces reuse/checkerboard cleanly when active.
+        v.reuseMode = 0;
+        v.checkerAdapt = false;
+        v.checkerAdaptLog = false;
+    }
+
     // Adaptive guard only makes sense on top of checkerboard mode.
     if (v.reuseMode != 3) v.checkerAdapt = false;
     v.checkerAdaptLog = v.checkerAdapt && v.checkerAdaptLog;
@@ -389,6 +443,7 @@ RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& 
 
 bool LiteCompiled() { return FSR411_LITE_1080 != 0; }
 bool CheckerCompiled() { return FSR411_LITE_1080 != 0 && FSR411_CHECKER != 0; }
+bool NeuralGridCompiled() { return FSR411_LITE_1080 != 0 && FSR411_VEGA_FAST != 0; }
 
 struct RuntimeConfig::Impl {
     mutable SpinLock lock;
@@ -470,18 +525,20 @@ RuntimeValues RuntimeConfig::Values() const {
         ini = impl_->ini;
     }
     const EnvOverrides env = ReadEnvOverrides();
-    return ResolveRuntimeValues(ini, ui, env, LiteCompiled(), CheckerCompiled());
+    return ResolveRuntimeValues(ini, ui, env, LiteCompiled(), CheckerCompiled(),
+                                NeuralGridCompiled());
 }
 
 void RuntimeConfig::SetUiPreset(int preset) {
     LockGuard lock(impl_->lock);
     impl_->ui.hasPreset = true;
     impl_->ui.preset = NormalizePreset(preset);
-    // A preset owns the mode/adapt/feather triple; threshold and frame skip
-    // are independent knobs and keep their own overrides.
+    // A preset owns the mode/adapt/feather/neural_grid quad; threshold and
+    // frame skip are independent knobs and keep their own overrides.
     impl_->ui.hasReuseMode = false;
     impl_->ui.hasCheckerAdapt = false;
     impl_->ui.hasCheckerFeather = false;
+    impl_->ui.hasNeuralGrid = false;
 }
 
 void RuntimeConfig::SetUiReuseMode(int mode) {
@@ -520,6 +577,12 @@ void RuntimeConfig::SetUiFrameSkip(int skip) {
     impl_->ui.frameSkip = NormalizeFrameSkip(skip);
 }
 
+void RuntimeConfig::SetUiNeuralGrid(int grid) {
+    LockGuard lock(impl_->lock);
+    impl_->ui.hasNeuralGrid = true;
+    impl_->ui.neuralGrid = NormalizeNeuralGrid(grid);
+}
+
 void RuntimeConfig::ClearUiOverrides() {
     LockGuard lock(impl_->lock);
     impl_->ui = UiOverrides{};
@@ -529,7 +592,7 @@ bool RuntimeConfig::UiOverridesActive() const {
     LockGuard lock(impl_->lock);
     const UiOverrides& u = impl_->ui;
     return u.hasPreset || u.hasReuseMode || u.hasCheckerAdapt || u.hasCheckerAdaptLog ||
-           u.hasCheckerFeather || u.hasCheckerAdaptThr || u.hasFrameSkip;
+           u.hasCheckerFeather || u.hasCheckerAdaptThr || u.hasFrameSkip || u.hasNeuralGrid;
 }
 
 bool RuntimeConfig::HasSidecar() const {
@@ -547,6 +610,7 @@ bool RuntimeConfig::EnvLocksCheckerAdaptLog() const { return ReadEnvOverrides().
 bool RuntimeConfig::EnvLocksCheckerFeather() const { return ReadEnvOverrides().hasCheckerFeather; }
 bool RuntimeConfig::EnvLocksCheckerAdaptThr() const { return ReadEnvOverrides().hasCheckerAdaptThr; }
 bool RuntimeConfig::EnvLocksFrameSkip() const { return ReadEnvOverrides().hasFrameSkip; }
+bool RuntimeConfig::EnvLocksNeuralGrid() const { return ReadEnvOverrides().hasNeuralGrid; }
 
 void RuntimeConfig::SetIniTextForTesting(const std::string& text) {
     LockGuard lock(impl_->lock);

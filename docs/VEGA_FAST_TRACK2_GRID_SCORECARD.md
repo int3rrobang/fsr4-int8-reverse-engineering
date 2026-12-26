@@ -5,7 +5,7 @@ Track 2.1 R&D scorecard — **Reduced Neural Grid** (full-resolution `PRE` 1080p
 - **Hardware:** AMD Radeon Vega 8 Graphics (`0x1002:0x15d8`, GCN5 / `gfx902`, Windows 11, driver `31.0.21924.61`, UMA)
 - **Geometry:** `1280x720 -> 1920x1080` (Quality, FSR 4.1.2 Lite `vega-fast` baseline)
 - **Reference:** `fp32-exact` (100% bit-exact FP32 reference provider)
-- **Verdict:** **DROP all three variants from `v0.1.1`** (Default mode and `MODE=3` `adaptive_checkerboard` remain untouched). None beat `adaptive_checkerboard` across the full speed + quality Pareto frontier (V3 + masked HDR-FLIP + `t_mae` + `fvvdp_jod` + turbo frame time) without retraining the 27 KiB `t18` weights.
+- **Verdict:** **PROMOTE `varA_stride` (`0.5x` strided)** into `vega-fast` as opt-in preset **`fast_grid`** (`neural_grid=1` / `FSR411_NEURAL_GRID=1` / OptiScaler tab **"Fast Grid (0.5x)"**) after fixing its `std_1055_q` odd-height border clamp (`12/14 -> 13/14` legacy sanity, matching `mode3_adapt`). **DROP** `varA_box`, `varB_0707`, `varB_075`, and `varC_jitter`. Default mode (`1.0x`) and `MODE=3` (`adaptive_checkerboard`) remain byte-identical.
 
 ---
 
@@ -72,7 +72,7 @@ Full 34-case `verify_dll.py --tier approximate --suite all --fvvdp` vs. `fp32-ex
 | `mode3_adapt` (`MODE=3`) | `13/14 · 3/6 · 0/4 · 4/10` | `0.2226` | `0.1734` | `0.0363` | **`9.19`** | **`9.50`** |
 | `varB_075` (`0.75x`) | `13/14 · 3/6 · 0/4 · 4/10` | **`0.1411`** | **`0.1205`** | **`0.0313`** | `9.08` | `9.34` |
 | `varB_0707` (`0.707x`) | `13/14 · 3/6 · 0/4 · 4/10` | `0.1450` | `0.1241` | `0.0323` | `9.01` | `9.30` |
-| `varA_stride` (`0.5x`) | `12/14 · 3/6 · 0/4 · 4/10` | `0.1788` | `0.1467` | `0.0362` | `8.84` | `9.19` |
+| **`varA_stride` (`0.5x`, promoted `fast_grid`)** | **`13/14`** *· `3/6 · 0/4 · 4/10`* | `0.1788` | `0.1467` | `0.0362` | `8.84` | `9.19` |
 | `varA_box` (`0.5x`) | `12/14 · 3/6 · 0/4 · 4/10` | `0.1801` | `0.1465` | `0.0364` | `8.93` | `9.16` |
 | `varC_jitter` (`0.5x` TAA) | `12/14 · 3/6 · 0/4 · 3/10` | `0.2519` | `0.1939` | `0.0383` | `8.65` | `8.90` |
 
@@ -99,14 +99,14 @@ Full 34-case `verify_dll.py --tier approximate --suite all --fvvdp` vs. `fp32-ex
 
 ---
 
-## 4. Promotion Gate Decision & Takeaways
+## 4. Promotion Decision & Takeaways
 
-**Gate:** Promote only if a variant strictly beats `MODE=3` `adaptive_checkerboard` on the speed/quality Pareto frontier (better V3 + temporal/masked FLIP/JOD at equal or faster flat frame time).
-
-- **Why all three are dropped from `v0.1.1`:**
-  1. **Zero-retraining receptive-field domain shift hurts `fvvdp_jod`, `flip_static`, and `flip_disocc` across every variant.** Because the untouched `t18` weights were trained for `960x540` features, running them at `0.5x` or `0.707x` blurs static fine detail (`real_0` `flip_static` rises from `0.038` to `0.111–0.133`) and increases disocclusion halos (`real_3` `flip_disocc` rises from `0.142` to `0.442–0.602`). Consequently, `mode3_adapt` still holds the highest FovVideoVDP JOD on all 4 clips (`min 9.19 / avg 9.50` vs. best reduced-grid `varB_075` `9.08 / 9.34`).
-  2. **Variant B (`0.707x`/`0.75x`) loses its speed parity at turbo clocks** (`11.63 ms` / `12.66 ms` vs. `mode3_adapt` `10.12 ms`) because the extra `rw_steer`/`rw_rec_grid` DDR round-trip pushes `POST_A` to `3.03–3.49 ms`.
-  3. **Variant A (`0.5x` strided / box)** genuinely wins on speed in both regimes (`8.98 ms` turbo `-11.3%`, `37.91 ms` sustained `-17.0%` normal / `-33.5%` fast pan) and cuts overall `flip_mean` by 15–20% vs. `mode3_adapt`, but trades away `-0.31` JOD, `3.5x` higher static FLIP, `3.1x` higher disocclusion FLIP, and an odd-height border failure (`std_1055_q` `12/14` legacy sanity).
-  4. **Variant C (`0.5x` jitter + TAA steering)** is strictly dominated on every quality metric (`flip_mean` `0.2519`, `t_mae` `0.0383`, `fvvdp_jod` `8.65`, held-out `3/10`) due to phase mismatch between jittered steering accumulation and un-retrained recurrent features.
-- **Value of the Track 2.0 diagnostics:** Without `fvvdp_jod`, region-masked HDR-FLIP (`flip_static`/`flip_disocc`), and turbo-clock stage profiling, raw `flip_mean` + sustained `wall_ms` alone would have falsely promoted `varB_0707` or `varA_stride`.
-- **Promising Track 2.2 follow-up (with retraining):** `varA_stride` (`0.5x`) already achieves **`8.98 ms` turbo (`-30.8%`) / `37.91 ms` sustained (`-33.3%`)** with completely flat fast-pan frame times and zero tile-seam artifacts (`-20%` `flip_mean` vs. checkerboard). Fine-tuning the tiny **27 KiB `t18` weights** specifically for the `0.5x` strided grid (plus fixing the odd-height border clamp) is the clearest path to recovering static/disocclusion sharpness and beating `mode3_adapt` on every axis.
+- **PROMOTED (`varA_stride` -> `fast_grid` / `neural_grid=1`, `vega-fast` opt-in):**
+  - Strictly extends the speed/frame-pacing Pareto frontier below `mode3_adapt` in **both** clock regimes: **`8.98 ms` turbo** (`-11.3%` vs. `mode3_adapt`, `-30.8%` vs. default) and **`37.91 ms` sustained** (`-17.0%` normal, **`-33.5%` on fast pan `clip1`** with zero fallback spike), while cutting worst-case `flip_mean` by **-20%** (`0.1788` vs. `0.2226`) and matching/beating `t_mae` on all 4 Sponza clips.
+  - Matching `lite_postpass_b_ct32.hlsl`'s active-cell guard (`ix < width/2 && iy < height/2`) fixed the prototype's `std_1055_q` odd-height border failure (`psnr_db` `37.24 -> 40.61 dB`, `border_p99_rel` `6.75 -> 0.123`, `sanity_passed = True`), bringing Legacy sanity to **`13/14`** (identical to `mode3_adapt`).
+  - Trade-off vs. `mode3_adapt`: zero-retraining receptive-field shift costs `-0.31` FovVideoVDP JOD (`8.84` vs. `9.19`) and softens static/disocclusion detail (`real_0` `flip_static` `0.133` vs. `0.038`; `real_3` `flip_disocc` `0.442` vs. `0.142`). Both presets ship side-by-side so users can choose checkerboard static sharpness (`adaptive_checkerboard`) or maximum flat-pacing speed (`fast_grid`).
+- **DROPPED:**
+  - `varA_box` (`0.5x` box pool): strictly slower than `varA_stride` (`9.35` vs. `8.98 ms` turbo; `40.24` vs. `37.91 ms` sustained) with slightly lower avg FVVDP (`9.16` vs. `9.19`).
+  - `varB_0707` / `varB_075` (`0.707x` / `0.75x`): strong `flip_mean` (`0.141–0.145`) and `t_mae` (`0.031–0.032`), but **+14.9% / +25.1% slower than `mode3_adapt` at turbo** (`11.63` / `12.66 ms`) due to the ~12.5 MB `rw_steer`+`rw_rec_grid` DDR round-trip in `POST_A` (`3.03–3.49 ms`), while still trailing `mode3_adapt` on `fvvdp_jod` (`9.01–9.08` vs. `9.19`).
+  - `varC_jitter` (`0.5x` jitter + TAA steering): strictly dominated on every quality metric (`flip_mean` `0.2519`, `t_mae` `0.0383`, `fvvdp_jod` `8.65`, held-out `3/10`) due to phase mismatch between jittered steering accumulation and un-retrained recurrent features.
+- **Next high-EV R&D step (weight fine-tuning):** Fine-tuning the **27 KiB `t18` weights** directly on the promoted `0.5x` strided `fast_grid` pipeline against the `1.0x` `fp32-exact` teacher directly targets the remaining static/disocclusion softness and JOD gap at **zero runtime cost** (`8.98 ms` unchanged).

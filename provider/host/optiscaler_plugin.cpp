@@ -51,6 +51,7 @@ const char* TargetName() {
 }
 
 int EffectivePreset(const fsr411::RuntimeValues& v) {
+    if (v.neuralGrid > 0) return fsr411::kPresetFastGrid;
     if (v.reuseMode == 1) return fsr411::kPresetReuse;
     if (v.reuseMode == 3) {
         return v.checkerAdapt ? fsr411::kPresetAdaptiveCheckerboard
@@ -63,6 +64,7 @@ void ResetKnobKeys(const OptiPluginApi* api, OptiPlugin* plugin) {
     api->ResetValue(plugin, "reuse_mode");
     api->ResetValue(plugin, "checker_adapt");
     api->ResetValue(plugin, "checker_feather");
+    api->ResetValue(plugin, "neural_grid");
 }
 
 void DrawTab(void* /*userData*/) {
@@ -73,12 +75,14 @@ void DrawTab(void* /*userData*/) {
     fsr411::RuntimeConfig& rc = fsr411::RuntimeConfig::Instance();
     const fsr411::RuntimeValues cur = rc.Values();
     const bool checkerCompiled = fsr411::CheckerCompiled();
+    const bool gridCompiled = fsr411::NeuralGridCompiled();
     char line[256];
 
     api->Section("FSR4 Reimpl");
     api->Text("Provider: FSR 4.1.2 Lite (FSR4 Reimpl)");
-    std::snprintf(line, sizeof line, "Target: %s%s", TargetName(),
-                  checkerCompiled ? " (checkerboard compiled)" : " (checkerboard not compiled)");
+    std::snprintf(line, sizeof line, "Target: %s (%s%s)", TargetName(),
+                  checkerCompiled ? "checkerboard" : "no checkerboard",
+                  gridCompiled ? ", fast grid 0.5x" : "");
     api->Text(line);
 
     const bool envReuse = rc.EnvLocksReuseMode();
@@ -86,8 +90,9 @@ void DrawTab(void* /*userData*/) {
     const bool envFeather = rc.EnvLocksCheckerFeather();
     const bool envThr = rc.EnvLocksCheckerAdaptThr();
     const bool envSkip = rc.EnvLocksFrameSkip();
-    if (envReuse || envAdapt || envFeather || envThr || envSkip) {
-        char locked[160] = "";
+    const bool envGrid = rc.EnvLocksNeuralGrid();
+    if (envReuse || envAdapt || envFeather || envThr || envSkip || envGrid) {
+        char locked[192] = "";
         auto append = [&](const char* name) {
             if (std::strlen(locked) + std::strlen(name) + 2 >= sizeof locked) return;
             if (locked[0] != '\0') std::strcat(locked, ", ");
@@ -98,6 +103,7 @@ void DrawTab(void* /*userData*/) {
         if (envFeather) append("FSR411_CHECKER_FEATHER");
         if (envThr) append("FSR411_CHECKER_ADAPT_THR");
         if (envSkip) append("FSR411_FRAME_SKIP");
+        if (envGrid) append("FSR411_NEURAL_GRID");
         std::snprintf(line, sizeof line, "Environment overrides active (win over UI/ini): %s", locked);
         api->TextDisabled(line);
     } else {
@@ -106,24 +112,24 @@ void DrawTab(void* /*userData*/) {
     api->TextDisabled(rc.HasSidecar() ? "Sidecar: fsr4_lite.ini (hot reload on)"
                                       : "Sidecar: fsr4_lite.ini (not found; defaults in use)");
 
-    // Preset combo. Checkerboard entries are greyed out on targets that do
-    // not compile the checkerboard blobs.
-    static const char* const kPresetNames[4] = {
-        "Default", "MV Reuse", "Checkerboard", "Adaptive Checkerboard",
+    // Preset combo. Checkerboard and Fast Grid entries are greyed out on
+    // targets that do not compile those blobs.
+    static const char* const kPresetNames[5] = {
+        "Default", "MV Reuse", "Checkerboard", "Adaptive Checkerboard", "Fast Grid (0.5x)",
     };
-    const bool presetDisabled = envReuse || envAdapt || envFeather;
-    bool disabledItems[4] = {false, false, !checkerCompiled, !checkerCompiled};
+    const bool presetDisabled = envReuse || envAdapt || envFeather || envGrid;
+    bool disabledItems[5] = {false, false, !checkerCompiled, !checkerCompiled, !gridCompiled};
     int32_t preset = EffectivePreset(cur);
     if (presetDisabled) api->Disabled(true);
-    if (api->Combo("Preset", &preset, kPresetNames, 4, disabledItems)) {
-        if (preset < 0 || preset > 3) preset = 0;
+    if (api->Combo("Preset", &preset, kPresetNames, 5, disabledItems)) {
+        if (preset < 0 || preset > 4) preset = 0;
         rc.SetUiPreset(preset);
         api->SetInt(plugin, "preset", preset);
         ResetKnobKeys(api, plugin);
         api->SaveSettings(plugin);
     }
     if (presetDisabled) api->Disabled(false);
-    api->ItemTooltip("Default = full quality; MV Reuse = reuse_mode 1; Checkerboard = reuse_mode 3; Adaptive Checkerboard = mode 3 + adaptive guard + feather 2");
+    api->ItemTooltip("Default = full quality; MV Reuse = reuse_mode 1; Checkerboard = reuse_mode 3; Adaptive Checkerboard = mode 3 + guard + feather 2; Fast Grid (0.5x) = quarter-area strided U-Net (vega-fast, flat frame times)");
 
     // Adaptive guard toggle (only meaningful with checkerboard mode).
     bool adapt = cur.checkerAdapt;
@@ -186,8 +192,8 @@ void DrawTab(void* /*userData*/) {
     api->ItemTooltip("Clears live UI overrides and persisted plugin settings; falls back to fsr4_lite.ini, env vars, then defaults");
 
     std::snprintf(line, sizeof line,
-                  "Effective: mode=%d adapt=%d feather=%u thr=%.4f skip=%d%s",
-                  cur.reuseMode, cur.checkerAdapt ? 1 : 0, cur.checkerFeather,
+                  "Effective: mode=%d grid=%d adapt=%d feather=%u thr=%.4f skip=%d%s",
+                  cur.reuseMode, cur.neuralGrid, cur.checkerAdapt ? 1 : 0, cur.checkerFeather,
                   cur.checkerAdaptThr, cur.frameSkip,
                   rc.UiOverridesActive() ? " (UI override)" : "");
     api->TextDisabled(line);
@@ -206,7 +212,7 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
     // sentinel, which means "not overridden: follow fsr4_lite.ini/env".
     fsr411::RuntimeConfig& rc = fsr411::RuntimeConfig::Instance();
     const int32_t preset = api->GetInt(plugin, "preset", -1);
-    if (preset >= 0 && preset <= 3) rc.SetUiPreset(preset);
+    if (preset >= 0 && preset <= 4) rc.SetUiPreset(preset);
     const int32_t reuse = api->GetInt(plugin, "reuse_mode", -1);
     if (reuse >= 0) rc.SetUiReuseMode(reuse);
     const int32_t adapt = api->GetInt(plugin, "checker_adapt", -1);
@@ -217,6 +223,8 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
     if (thr > 0.0f) rc.SetUiCheckerAdaptThr(thr);
     const int32_t skip = api->GetInt(plugin, "frame_skip", -1);
     if (skip >= 0) rc.SetUiFrameSkip(skip);
+    const int32_t grid = api->GetInt(plugin, "neural_grid", -1);
+    if (grid >= 0) rc.SetUiNeuralGrid(grid);
 
     if (!api->RegisterTab(plugin, "FSR4 Reimpl",
                           "FSR 4.1.2 Lite runtime settings (preset, checkerboard, frame skip)",

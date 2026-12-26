@@ -100,8 +100,49 @@ int main(int argc, char** argv) {
     p = ParseIniText("preset=checkerboard\n");
     CHECK(p.reuseMode == 3);
     CHECK(!p.checkerAdapt);
+    p = ParseIniText("preset=fast_grid\n");
+    CHECK(p.reuseMode == 0);
+    CHECK(p.neuralGrid == 1);
+    CHECK(!p.checkerAdapt);
     p = ParseIniText("preset=default\n");
     CHECK(p.reuseMode == 0);
+    CHECK(p.neuralGrid == 0);
+
+    // fast_grid precedence, mutual exclusion with reuse_mode, and target fallback.
+    {
+        const RuntimeValues fgIni = ParseIniText("preset=fast_grid\n");
+        RuntimeValues fg = ResolveRuntimeValues(fgIni, UiOverrides{}, EnvOverrides{}, true, true, true);
+        CHECK(fg.neuralGrid == 1);
+        CHECK(fg.reuseMode == 0);
+        // Targets without neural-grid blobs fall back cleanly to default.
+        fg = ResolveRuntimeValues(fgIni, UiOverrides{}, EnvOverrides{}, true, true, false);
+        CHECK(fg.neuralGrid == 0);
+        CHECK(fg.reuseMode == 0);
+        // Full 4.1.1 never enables neural_grid.
+        fg = ResolveRuntimeValues(fgIni, UiOverrides{}, EnvOverrides{}, false, false, true);
+        CHECK(fg.neuralGrid == 0);
+        // Env FSR411_REUSE_MODE=3 overrides ini preset=fast_grid cleanly.
+        EnvOverrides envM3;
+        envM3.hasReuseMode = true;
+        envM3.reuseMode = 3;
+        fg = ResolveRuntimeValues(fgIni, UiOverrides{}, envM3, true, true, true);
+        CHECK(fg.neuralGrid == 0);
+        CHECK(fg.reuseMode == 3);
+        // Env FSR411_NEURAL_GRID=1 overrides ini preset=adaptive_checkerboard cleanly.
+        EnvOverrides envFg;
+        envFg.hasNeuralGrid = true;
+        envFg.neuralGrid = 1;
+        fg = ResolveRuntimeValues(ParseIniText("preset=adaptive_checkerboard\n"),
+                                  UiOverrides{}, envFg, true, true, true);
+        CHECK(fg.neuralGrid == 1);
+        CHECK(fg.reuseMode == 0);
+        CHECK(!fg.checkerAdapt);
+        // Per-knob reuse_mode in ini overrides preset=fast_grid.
+        const RuntimeValues iniOverride = ParseIniText("preset=fast_grid\nreuse_mode=3\n");
+        fg = ResolveRuntimeValues(iniOverride, UiOverrides{}, EnvOverrides{}, true, true, true);
+        CHECK(fg.neuralGrid == 0);
+        CHECK(fg.reuseMode == 3);
+    }
 
     // Comments, blank lines, whitespace, BOM, inline comments, clamping.
     const std::string ini =
@@ -256,9 +297,14 @@ int main(int argc, char** argv) {
     v = rc.Values();
     CHECK(v.reuseMode == 3);
     CHECK(v.checkerAdapt);
+    rc.SetUiPreset(kPresetFastGrid);
+    v = rc.Values();
+    CHECK(v.neuralGrid == 1);
+    CHECK(v.reuseMode == 0);
     rc.SetUiPreset(kPresetReuse);
     v = rc.Values();
     CHECK(v.reuseMode == 1);
+    CHECK(v.neuralGrid == 0);
     CHECK(!v.checkerAdapt);
     rc.ResetForTesting();
 

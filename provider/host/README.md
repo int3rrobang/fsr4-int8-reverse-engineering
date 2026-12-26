@@ -38,11 +38,12 @@ dependency and links the MinGW runtime statically (MSVC static CRT).
 
 `runtime_config.h` / `runtime_config.cpp` centralize every runtime knob
 (`reuseMode`, `checkerAdapt`, `checkerAdaptLog`, `checkerAdaptThr`,
-`checkerFeather`, `frameSkip`) with a fixed precedence:
+`checkerFeather`, `frameSkip`, `neuralGrid`) with a fixed precedence:
 
 1. `FSR411_*` environment variables (always win): `FSR411_REUSE_MODE`,
    `FSR411_CHECKER_ADAPT`, `FSR411_CHECKER_ADAPT_LOG`,
-   `FSR411_CHECKER_ADAPT_THR`, `FSR411_CHECKER_FEATHER`, `FSR411_FRAME_SKIP`.
+   `FSR411_CHECKER_ADAPT_THR`, `FSR411_CHECKER_FEATHER`, `FSR411_FRAME_SKIP`,
+   `FSR411_NEURAL_GRID`.
 2. Live in-memory UI overrides from the OptiScaler **FSR4 Reimpl** tab.
 3. Sidecar `fsr4_lite.ini` next to the provider DLL (resolved via
    `GetModuleHandleExW(FROM_ADDRESS)` + `GetModuleFileNameW`, no `DllMain`; never
@@ -52,12 +53,16 @@ dependency and links the MinGW runtime statically (MSVC static CRT).
 4. Defaults: `default` preset, all lossy modes off.
 
 Presets: `default`, `reuse` (mode 1), `checkerboard` (mode 3),
-`adaptive_checkerboard` (mode 3 + `checker_adapt=1` + `checker_feather=2`).
+`adaptive_checkerboard` (mode 3 + `checker_adapt=1` + `checker_feather=2`),
+`fast_grid` (`neural_grid=1`, `0.5x` strided U-Net + full-res PRE/POST_B,
+compiled for `vega-fast` only).
 Per-knob keys (`reuse_mode`, `checker_adapt`, `checker_adapt_log`,
-`checker_feather`, `checker_adapt_thr`, `frame_skip`) override the preset.
+`checker_feather`, `checker_adapt_thr`, `frame_skip`, `neural_grid`) override
+the preset.
 See [`fsr4_lite.ini.example`](fsr4_lite.ini.example) for all keys, clamping,
 and precedence comments. Values are clamped (`reuse_mode` in `{0,1,3}`,
-`checker_feather` 0..4, `frame_skip >= 0`, `checker_adapt_thr > 0`).
+`checker_feather` 0..4, `frame_skip >= 0`, `checker_adapt_thr > 0`,
+`neural_grid` in `{0,1}`).
 
 Checkerboard blobs are compiled for `FSR411_LITE_1080 && FSR411_CHECKER`
 (`generic`, `fp32-exact`, and `vega-fast`), each against its own t18 layout.
