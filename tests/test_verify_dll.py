@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -478,6 +479,234 @@ class TestVerifyDllDiagnostics(unittest.TestCase):
         for key in ("max_t_mae", "max_t_rmse", "max_flip_static",
                     "max_flip_motion", "max_flip_disocc", "min_fvvdp_jod"):
             self.assertIsNone(empty[key])
+
+
+class _MockFlip:
+    """Minimal stand-in for flip_evaluator's HDR-FLIP interface."""
+
+    def __init__(self):
+        self.calls = []
+
+    def evaluate(self, ref, test, mode, applyMagma=False):
+        self.calls.append((mode, applyMagma))
+        diff = np.abs(np.asarray(ref, dtype=np.float32) - np.asarray(test, dtype=np.float32))
+        err_map = diff.mean(axis=-1)
+        return err_map, float(np.mean(err_map)), {}
+
+
+def _write_clip_mv_depth(clip_dir: Path, frame_idx: int,
+                         mv: np.ndarray, depth: np.ndarray) -> None:
+    (clip_dir / f"f{frame_idx:02d}_mv.bin").write_bytes(mv.astype("<f2").tobytes())
+    (clip_dir / f"f{frame_idx:02d}_depth.bin").write_bytes(depth.astype("<f4").tobytes())
+
+
+class TestVerifyDllHdrFrameLoading(unittest.TestCase):
+    def test_load_hdr_frame_detects_raw_bin_and_array_formats(self):
+        oh, ow = 2, 2
+        rgb = np.array([
+            [[1.0, 0.5, 1.5], [0.25, 2.0, 0.0]],
+            [[0.0, 0.125, 4.0], [3.0, 0.75, 1.25]],
+        ], dtype=np.float32)
+        alpha = np.full((oh, ow, 1), 0.5, dtype=np.float32)
+        rgba = np.concatenate([rgb, alpha], axis=-1)
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+
+            # R11G11B10F packed uint32 LE (4 B/px)
+            r_bits = np.array([[960, 832], [0, 1056]], dtype=np.uint32)
+            g_bits = np.array([[896, 1024], [768, 928]], dtype=np.uint32)
+            b_bits = np.array([[496, 0], [544, 488]], dtype=np.uint32)
+            packed = r_bits | (g_bits << 11) | (b_bits << 22)
+            p_r11 = d / "frame_r11.bin"
+            p_r11.write_bytes(packed.astype("<u4").tobytes())
+            got = vd.load_hdr_frame(p_r11, ow, oh)
+            self.assertEqual(got.shape, (oh, ow, 3))
+            self.assertEqual(got.dtype, np.float32)
+            np.testing.assert_allclose(got, rgb, atol=1e-6)
+
+            # RGB16F (6 B/px)
+            p_rgb16 = d / "frame_rgb16.bin"
+            p_rgb16.write_bytes(rgb.astype("<f2").tobytes())
+            np.testing.assert_allclose(vd.load_hdr_frame(p_rgb16, ow, oh), rgb, atol=1e-6)
+
+            # RGBA16F (8 B/px, alpha dropped)
+            p_rgba16 = d / "frame_rgba16.bin"
+            p_rgba16.write_bytes(rgba.astype("<f2").tobytes())
+            got = vd.load_hdr_frame(p_rgba16, ow, oh)
+            self.assertEqual(got.shape, (oh, ow, 3))
+            np.testing.assert_allclose(got, rgb, atol=1e-6)
+
+            # RGB32F (12 B/px)
+            p_rgb32 = d / "frame_rgb32.bin"
+            p_rgb32.write_bytes(rgb.astype("<f4").tobytes())
+            np.testing.assert_allclose(vd.load_hdr_frame(p_rgb32, ow, oh), rgb, atol=1e-7)
+
+            # .npy (extra alpha channel dropped, cast to float32)
+            p_npy = d / "frame.npy"
+            np.save(p_npy, rgba.astype(np.float32))
+            got = vd.load_hdr_frame(p_npy, ow, oh)
+            self.assertEqual(got.dtype, np.float32)
+            np.testing.assert_allclose(got, rgb, atol=1e-7)
+
+            # .npz keyed by gt_color
+            p_npz = d / "frame.npz"
+            np.savez(p_npz, gt_color=rgb.astype(np.float16),
+                     unused=np.zeros((oh, ow), dtype=np.float32))
+            np.testing.assert_allclose(vd.load_hdr_frame(p_npz, ow, oh), rgb, atol=1e-6)
+
+            # unsupported raw size is rejected
+            p_bad = d / "bad.bin"
+            p_bad.write_bytes(b"\x00" * 7)
+            with self.assertRaises(ValueError):
+                vd.load_hdr_frame(p_bad, ow, oh)
+
+
+class TestVerifyDllGroundTruthMetrics(unittest.TestCase):
+    def test_evaluate_frames_vs_reference_and_summarize_gt_metrics(self):
+        rw, rh, ow, oh = 4, 2, 4, 2
+        cols = np.array([0.1, 0.2, 0.4, 0.8], dtype=np.float32)
+        zeros = np.zeros((oh, ow, 3), dtype=np.float32)
+        test_frames = [
+            zeros.copy(),
+            np.broadcast_to(cols[None, :, None], (oh, ow, 3)).astype(np.float32).copy(),
+        ]
+        ref_frames = [zeros.copy(), zeros.copy()]
+
+        mv0 = np.zeros((rh, rw, 2), dtype=np.float32)
+        mv1 = np.zeros((rh, rw, 2), dtype=np.float32)
+        mv1[:, 1, 0] = -1.0 / ow  # motion: 1 px shift, in bounds, depth-consistent
+        mv1[:, 3, 0] = 10.0 / ow  # out of bounds -> disoccluded
+        depth0 = np.ones((rh, rw), dtype=np.float32)
+        depth1 = np.ones((rh, rw), dtype=np.float32)
+        depth1[:, 2] = 0.0  # depth mismatch vs warped prev -> disoccluded
+
+        with tempfile.TemporaryDirectory() as td:
+            clip = Path(td)
+            _write_clip_mv_depth(clip, 0, mv0, depth0)
+            _write_clip_mv_depth(clip, 1, mv1, depth1)
+            flip = _MockFlip()
+            metrics = vd.evaluate_frames_vs_reference(
+                test_frames, ref_frames, clip, rw, rh, ow, oh, flip, None,
+            )
+
+        self.assertEqual([c[0] for c in flip.calls], ["HDR", "HDR"])
+        self.assertTrue(all(c[1] is False for c in flip.calls))
+
+        err1 = np.broadcast_to(cols[None, :], (oh, ow))
+        self.assertAlmostEqual(metrics["flip_mean"][0], 0.0, places=6)
+        self.assertAlmostEqual(metrics["flip_mean"][1], float(np.mean(err1)), places=6)
+        self.assertAlmostEqual(metrics["flip_p99"][1], float(np.percentile(err1, 99)), places=6)
+        self.assertEqual(metrics["flip_static"][0], 0.0)
+        self.assertIsNone(metrics["flip_motion"][0])
+        self.assertIsNone(metrics["flip_disocc"][0])
+        self.assertAlmostEqual(metrics["flip_static"][1], 0.1, places=6)
+        self.assertAlmostEqual(metrics["flip_motion"][1], 0.2, places=6)
+        self.assertAlmostEqual(metrics["flip_disocc"][1], 0.6, places=6)
+        self.assertIsNone(metrics["t_mae"][0])
+        self.assertAlmostEqual(metrics["t_mae"][1], 0.15, places=6)
+        self.assertAlmostEqual(metrics["t_rmse"][1], float(np.sqrt(0.025)), places=6)
+
+        mse1 = float(np.mean(cols ** 2))
+        psnr1 = float(10.0 * np.log10(1.0 / mse1))
+        mu = 0.1174 * np.log1p(150.0 * cols)
+        mu_psnr1 = float(10.0 * np.log10(1.0 / float(np.mean(mu ** 2))))
+        self.assertEqual(metrics["psnr_db"][0], 99.0)
+        self.assertAlmostEqual(metrics["psnr_db"][1], psnr1, places=6)
+        self.assertEqual(metrics["mulaw_psnr_db"][0], 99.0)
+        self.assertAlmostEqual(metrics["mulaw_psnr_db"][1], mu_psnr1, places=6)
+        self.assertIsNone(metrics["fvvdp_jod"])
+
+        cases = [
+            {"name": "real_0", "gt_metrics": metrics},
+            {"name": "std_1080_q", "gt_metrics": None},
+        ]
+        summary = vd.summarize_gt_metrics(cases)
+        self.assertAlmostEqual(summary["mean_flip"], 0.1875, places=6)
+        self.assertAlmostEqual(summary["max_flip_mean"], 0.375, places=6)
+        self.assertAlmostEqual(summary["max_flip_p99"],
+                               float(np.percentile(err1, 99)), places=6)
+        self.assertAlmostEqual(summary["mean_flip_static"], 0.05, places=6)
+        self.assertAlmostEqual(summary["mean_flip_motion"], 0.2, places=6)
+        self.assertAlmostEqual(summary["mean_flip_disocc"], 0.6, places=6)
+        self.assertAlmostEqual(summary["mean_t_mae"], 0.15, places=6)
+        self.assertAlmostEqual(summary["max_t_mae"], 0.15, places=6)
+        self.assertAlmostEqual(summary["mean_psnr_db"], (99.0 + psnr1) / 2.0, places=6)
+        self.assertAlmostEqual(summary["mean_mulaw_psnr_db"], (99.0 + mu_psnr1) / 2.0, places=6)
+        self.assertIsNone(summary["mean_fvvdp_jod"])
+        self.assertIsNone(summary["min_fvvdp_jod"])
+        self.assertEqual(vd.summarize_gt_metrics([{"name": "real_0"}]), {})
+
+
+class TestVerifyDllOfflineGtCli(unittest.TestCase):
+    def test_primary_dumps_with_gt_dir_emits_gt_report(self):
+        oh, ow = 12, 16
+        frames = 2
+        cols = np.linspace(0.0, 0.5, ow, dtype=np.float32)
+        expected = np.broadcast_to(cols[None, :, None], (oh, ow, 3)).astype(np.float32)
+        loaded = expected.astype("<f2").astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            clips_dir = root / "clips"
+            dumps_dir = root / "dumps"
+            gt_dir = root / "gt"
+            for sub in (clips_dir / "clip0", dumps_dir / "clip0", gt_dir / "clip0"):
+                sub.mkdir(parents=True)
+            for fi in range(frames):
+                (dumps_dir / "clip0" / f"f{fi:02d}.bin").write_bytes(
+                    expected.astype("<f2").tobytes()
+                )
+                (gt_dir / "clip0" / f"f{fi:02d}_gt.bin").write_bytes(
+                    np.zeros((oh, ow, 3), dtype="<f2").tobytes()
+                )
+                _write_clip_mv_depth(
+                    clips_dir / "clip0", fi,
+                    np.zeros((oh, ow, 2), dtype=np.float32),
+                    np.ones((oh, ow), dtype=np.float32),
+                )
+            json_out = root / "report.json"
+            flip = _MockFlip()
+            cases = [("real_0", f"{ow}x{oh}", f"{ow}x{oh}", frames, [])]
+            stdout = io.StringIO()
+            with mock.patch.object(vd, "suite_cases", return_value=cases), \
+                    mock.patch.object(vd, "load_flip_evaluator", return_value=flip):
+                with contextlib.redirect_stdout(stdout):
+                    rc = vd.main([
+                        "--primary-dumps", str(dumps_dir),
+                        "--gt-dir", str(gt_dir),
+                        "--clips-dir", str(clips_dir),
+                        "--suite", "real",
+                        "--cases", "real_0",
+                        "--label", "xess-test",
+                        "--skip-timings",
+                        "--lock-file", str(root / ".gpu.lock"),
+                        "--git-sha", "deadbeef",
+                        "--json-out", str(json_out),
+                    ])
+            self.assertEqual(rc, 0, stdout.getvalue())
+            report = json.loads(json_out.read_text(encoding="utf8"))
+            self.assertTrue(report["all_passed"])
+            self.assertEqual(report["provider"]["dll"], "xess-test")
+            self.assertEqual(report["gt_dir"], "gt")
+            self.assertEqual(len(report["cases"]), 1)
+            case = report["cases"][0]
+            self.assertTrue(case["passed"])
+            gt_metrics = case["gt_metrics"]
+            self.assertIsInstance(gt_metrics, dict)
+            expected_flip = float(np.mean(loaded))
+            self.assertEqual(len(gt_metrics["flip_mean"]), frames)
+            for v in gt_metrics["flip_mean"]:
+                self.assertAlmostEqual(v, expected_flip, places=6)
+            for key in ("flip_static", "flip_motion", "flip_disocc",
+                        "t_mae", "psnr_db", "mulaw_psnr_db"):
+                self.assertEqual(len(gt_metrics[key]), frames)
+            gt_summary = report["gt_summary"]
+            self.assertIsInstance(gt_summary, dict)
+            self.assertAlmostEqual(gt_summary["mean_flip"], expected_flip, places=6)
+            expected_psnr = float(10.0 * np.log10(1.0 / float(np.mean(loaded ** 2))))
+            self.assertAlmostEqual(gt_summary["mean_psnr_db"], expected_psnr, places=4)
+            self.assertEqual(len(flip.calls), frames)
 
 
 if __name__ == "__main__":

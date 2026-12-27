@@ -138,7 +138,7 @@ Pick the archive for your GPU family:
 | **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3/3.5, **Intel** Arc / Xe (Lite) | `fsr4-lite-generic.zip` | 100% bit-exact (DP4A) |
 | **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3, **Intel** Arc (Full 4.1.1) | `fsr4-full-411-turing-dp4a.zip` | 100% bit-exact, TU117/Turing-tuned (exact-only, no .ini/plugin tab) |
 | **AMD** RDNA 1 (RX 5000), Polaris, or Vega exact (Lite) | `fsr4-lite-fp32-exact.zip` | Universal FP32 (no DP4A), 100% bit-exact |
-| **AMD** Vega / GCN5 — fastest (Lite) | `fsr4-lite-vega-fast.zip` | Approximate (Grade A-/B+, fastest) |
+| **AMD** Vega / GCN5 — fastest (Lite) | `fsr4-lite-vega-fast.zip` | Approximate ([rubric](docs/QUALITY_RUBRIC.md): Grade A default, Grade B `fast_grid`) |
 
 **Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
 and select `fsr4-reimpl`; or use the ASI at `plugins\fsr4_reimpl.asi` with the

@@ -287,6 +287,266 @@ def decode_r11g11b10(buf: bytes, ow: int, oh: int) -> np.ndarray:
     return np.stack([r, g, b], axis=-1).astype(np.float32)
 
 
+def _apply_mulaw_eval(x: np.ndarray) -> np.ndarray:
+    return np.maximum(0.1174 * np.log1p(150.0 * np.maximum(x, 0.0)), 0.0).astype(np.float32)
+
+
+def load_hdr_frame(path: Path, ow: int, oh: int) -> np.ndarray:
+    """Load a linear HDR RGB float32 frame `(oh, ow, 3)` from .bin/.npy/.npz/.png.
+
+    Raw `.bin` formats are detected by exact byte size:
+      - 4 B/px:  DXGI_FORMAT_R11G11B10_FLOAT
+      - 6 B/px:  RGB16F
+      - 8 B/px:  RGBA16F (first 3 channels)
+      - 12 B/px: RGB32F
+      - 16 B/px: RGBA32F (first 3 channels)
+    """
+    p = Path(path)
+    suf = p.suffix.lower()
+    if suf == ".bin":
+        raw = p.read_bytes()
+        n = ow * oh
+        if len(raw) == n * 4:
+            return decode_r11g11b10(raw, ow, oh)
+        if len(raw) == n * 6:
+            return np.frombuffer(raw, dtype="<f2").reshape(oh, ow, 3).astype(np.float32)
+        if len(raw) == n * 8:
+            return np.frombuffer(raw, dtype="<f2").reshape(oh, ow, 4)[..., :3].astype(np.float32)
+        if len(raw) == n * 12:
+            return np.frombuffer(raw, dtype="<f4").reshape(oh, ow, 3).copy()
+        if len(raw) == n * 16:
+            return np.frombuffer(raw, dtype="<f4").reshape(oh, ow, 4)[..., :3].copy()
+        raise ValueError(f"{p.name}: unsupported raw size {len(raw)} for {ow}x{oh}")
+    if suf == ".npy":
+        arr = np.load(p).astype(np.float32)
+        if arr.ndim == 3 and arr.shape[2] >= 3:
+            return arr[..., :3].copy()
+        raise ValueError(f"{p.name}: unexpected npy shape {arr.shape}")
+    if suf == ".npz":
+        z = np.load(p)
+        for key in ("gt_color", "color", "rgb", "image", "primary"):
+            if key in z:
+                arr = z[key].astype(np.float32)
+                return arr[..., :3].copy()
+        for key in z.files:
+            arr = z[key]
+            if arr.ndim == 3 and arr.shape[-1] >= 3:
+                return arr[..., :3].astype(np.float32)
+        raise ValueError(f"{p.name}: no RGB array in npz")
+    if suf in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"):
+        from PIL import Image  # optional dependency
+        img = np.asarray(Image.open(p).convert("RGB"), dtype=np.float32) / 255.0
+        # Inverse sRGB -> linear
+        return np.where(img <= 0.04045, img / 12.92, ((img + 0.055) / 1.055) ** 2.4).astype(np.float32)
+    raise ValueError(f"{p.name}: unsupported frame format '{suf}'")
+
+
+def find_sequence_frame(base_dir: Path, case_name: str, clip_name: str,
+                        frame_idx: int, stems: tuple[str, ...]) -> Path | None:
+    """Locate frame `frame_idx` under `<base>/<clip>/`, `<base>/<case>/`, or `<base>/`."""
+    exts = (".bin", ".npy", ".npz", ".png")
+    subdirs = [base_dir / clip_name, base_dir / case_name, base_dir]
+    for sd in subdirs:
+        if not sd.is_dir():
+            continue
+        for stem_tpl in stems:
+            stem = stem_tpl.format(fi=frame_idx)
+            for ext in exts:
+                cand = sd / f"{stem}{ext}"
+                if cand.is_file():
+                    return cand
+    return None
+
+
+def evaluate_frames_vs_reference(
+    test_frames: list[np.ndarray],
+    ref_frames: list[np.ndarray],
+    clip_dir: Path | None,
+    rw: int,
+    rh: int,
+    ow: int,
+    oh: int,
+    flip_mod: Any,
+    fvvdp_mod: Any,
+) -> dict[str, Any]:
+    """Compute HDR-FLIP, masked static/motion/disocc FLIP, warped t_mae, PSNR, and FVVDP."""
+    flip_means: list[float] = []
+    flip_p99s: list[float] = []
+    flip_statics: list[float | None] = []
+    flip_motions: list[float | None] = []
+    flip_disoccs: list[float | None] = []
+    t_maes: list[float | None] = []
+    t_rmses: list[float | None] = []
+    psnr_dbs: list[float] = []
+    mulaw_psnr_dbs: list[float] = []
+    rmses: list[float] = []
+    max_abs_diffs: list[float] = []
+
+    prev_test_rgb: np.ndarray | None = None
+    prev_ref_rgb: np.ndarray | None = None
+    prev_depth_up: np.ndarray | None = None
+
+    for fi, (test_rgb, ref_rgb) in enumerate(zip(test_frames, ref_frames)):
+        diff = np.abs(test_rgb - ref_rgb)
+        mse = float(np.mean(diff * diff))
+        rmse = float(np.sqrt(mse))
+        psnr = 99.0 if mse < 1e-12 else float(10.0 * np.log10(1.0 / mse))
+        mu_diff = _apply_mulaw_eval(test_rgb) - _apply_mulaw_eval(ref_rgb)
+        mu_mse = float(np.mean(mu_diff * mu_diff))
+        mu_psnr = 99.0 if mu_mse < 1e-12 else float(10.0 * np.log10(1.0 / mu_mse))
+        rmses.append(rmse)
+        psnr_dbs.append(psnr)
+        mulaw_psnr_dbs.append(mu_psnr)
+        max_abs_diffs.append(float(diff.max()))
+
+        err_map: np.ndarray | None = None
+        if flip_mod is not None:
+            err_map, mean_err, _params = flip_mod.evaluate(
+                ref_rgb, test_rgb, "HDR", applyMagma=False,
+            )
+            flip_means.append(float(mean_err))
+            flip_p99s.append(float(np.percentile(err_map, 99)))
+
+        diag_ok = False
+        depth_up: np.ndarray | None = None
+        if clip_dir is not None:
+            try:
+                mv_uv, depth_curr = load_clip_mv_depth(clip_dir, fi, rw, rh)
+            except Exception:  # noqa: BLE001
+                mv_uv, depth_curr = None, None
+            if mv_uv is not None and depth_curr is not None:
+                try:
+                    mv_up = upsample_bilinear_2d(mv_uv, oh, ow)
+                    depth_up = upsample_bilinear_2d(depth_curr, oh, ow)
+                    masked = (
+                        compute_masked_flip(err_map, mv_up, depth_up, prev_depth_up)
+                        if err_map is not None
+                        else {"flip_static": None, "flip_motion": None, "flip_disocc": None}
+                    )
+                except Exception:  # noqa: BLE001
+                    depth_up = None
+                    masked = None
+                if masked is not None:
+                    tma: float | None = None
+                    trm: float | None = None
+                    if fi >= 1 and prev_test_rgb is not None and prev_ref_rgb is not None:
+                        try:
+                            tma, trm = compute_temporal_residual(
+                                test_rgb, prev_test_rgb,
+                                ref_rgb, prev_ref_rgb,
+                                mv_up, depth_up, prev_depth_up,
+                            )
+                        except Exception:  # noqa: BLE001
+                            tma, trm = None, None
+                    flip_statics.append(masked["flip_static"])
+                    flip_motions.append(masked["flip_motion"])
+                    flip_disoccs.append(masked["flip_disocc"])
+                    t_maes.append(tma)
+                    t_rmses.append(trm)
+                    diag_ok = True
+        if not diag_ok:
+            flip_statics.append(None)
+            flip_motions.append(None)
+            flip_disoccs.append(None)
+            t_maes.append(None)
+            t_rmses.append(None)
+        prev_test_rgb = test_rgb
+        prev_ref_rgb = ref_rgb
+        prev_depth_up = depth_up
+
+    fvvdp_jod: float | None = None
+    if fvvdp_mod is not None and test_frames:
+        try:
+            fvvdp_jod = compute_fvvdp_jod(fvvdp_mod, test_frames, ref_frames)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[warn] FovVideoVDP evaluation failed: {exc}", file=sys.stderr)
+
+    return {
+        "flip_mean": flip_means,
+        "flip_p99": flip_p99s,
+        "flip_static": flip_statics,
+        "flip_motion": flip_motions,
+        "flip_disocc": flip_disoccs,
+        "t_mae": t_maes,
+        "t_rmse": t_rmses,
+        "psnr_db": psnr_dbs,
+        "mulaw_psnr_db": mulaw_psnr_dbs,
+        "rmse": rmses,
+        "max_abs_diff": max_abs_diffs,
+        "fvvdp_jod": fvvdp_jod,
+    }
+
+
+def summarize_gt_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate ground-truth comparison metrics across cases that have `gt_metrics`."""
+    gt_cases = [c["gt_metrics"] for c in cases if isinstance(c.get("gt_metrics"), dict)]
+    if not gt_cases:
+        return {}
+    flip_means = [v for g in gt_cases for v in (g.get("flip_mean") or []) if isinstance(v, (int, float))]
+    flip_p99s = [v for g in gt_cases for v in (g.get("flip_p99") or []) if isinstance(v, (int, float))]
+    flip_st = [v for g in gt_cases for v in (g.get("flip_static") or []) if isinstance(v, (int, float))]
+    flip_mo = [v for g in gt_cases for v in (g.get("flip_motion") or []) if isinstance(v, (int, float))]
+    flip_di = [v for g in gt_cases for v in (g.get("flip_disocc") or []) if isinstance(v, (int, float))]
+    t_maes = [v for g in gt_cases for v in (g.get("t_mae") or []) if isinstance(v, (int, float))]
+    psnrs = [v for g in gt_cases for v in (g.get("psnr_db") or []) if isinstance(v, (int, float))]
+    mu_psnrs = [v for g in gt_cases for v in (g.get("mulaw_psnr_db") or []) if isinstance(v, (int, float))]
+    jods = [float(g["fvvdp_jod"]) for g in gt_cases if isinstance(g.get("fvvdp_jod"), (int, float))]
+    return {
+        "mean_flip": float(np.mean(flip_means)) if flip_means else None,
+        "max_flip_mean": max(flip_means) if flip_means else None,
+        "max_flip_p99": max(flip_p99s) if flip_p99s else None,
+        "mean_flip_static": float(np.mean(flip_st)) if flip_st else None,
+        "mean_flip_motion": float(np.mean(flip_mo)) if flip_mo else None,
+        "mean_flip_disocc": float(np.mean(flip_di)) if flip_di else None,
+        "mean_t_mae": float(np.mean(t_maes)) if t_maes else None,
+        "max_t_mae": max(t_maes) if t_maes else None,
+        "mean_psnr_db": float(np.mean(psnrs)) if psnrs else None,
+        "mean_mulaw_psnr_db": float(np.mean(mu_psnrs)) if mu_psnrs else None,
+        "mean_fvvdp_jod": float(np.mean(jods)) if jods else None,
+        "min_fvvdp_jod": min(jods) if jods else None,
+    }
+
+
+def print_gt_table(label: str, cases: list[dict[str, Any]]) -> None:
+    gt_rows = [(c["name"], c["gt_metrics"]) for c in cases if isinstance(c.get("gt_metrics"), dict)]
+    if not gt_rows:
+        return
+    print()
+    print(f"== Ground-Truth comparison ({label}) ==")
+    have_flip = any(g.get("flip_mean") for _, g in gt_rows)
+    have_jod = any(isinstance(g.get("fvvdp_jod"), (int, float)) for _, g in gt_rows)
+    hdr = f"{'case':<12} {'psnr_lin':>8} {'psnr_mu':>8}"
+    if have_flip:
+        hdr += f"  {'flip_avg':>8} {'flip_max':>8} {'flip_st':>8} {'flip_mo':>8} {'flip_di':>8}"
+    hdr += f"  {'t_mae':>8}"
+    if have_jod:
+        hdr += f"  {'fvvdp':>7}"
+    print(hdr)
+    print("-" * len(hdr))
+    for name, g in gt_rows:
+        ps = _num_list(g.get("psnr_db"))
+        mp = _num_list(g.get("mulaw_psnr_db"))
+        row = f"{name:<12} {(f'{np.mean(ps):.2f}' if ps else '-'):>8} {(f'{np.mean(mp):.2f}' if mp else '-'):>8}"
+        if have_flip:
+            fm = _num_list(g.get("flip_mean"))
+            fs = _num_list(g.get("flip_static"))
+            fmo = _num_list(g.get("flip_motion"))
+            fdi = _num_list(g.get("flip_disocc"))
+            row += (
+                f"  {(f'{np.mean(fm):.4f}' if fm else '-'):>8}"
+                f" {(f'{max(fm):.4f}' if fm else '-'):>8}"
+                f" {(f'{np.mean(fs):.4f}' if fs else '-'):>8}"
+                f" {(f'{np.mean(fmo):.4f}' if fmo else '-'):>8}"
+                f" {(f'{np.mean(fdi):.4f}' if fdi else '-'):>8}"
+            )
+        tm = _num_list(g.get("t_mae"))
+        row += f"  {(f'{np.mean(tm):.4f}' if tm else '-'):>8}"
+        if have_jod:
+            j = g.get("fvvdp_jod")
+            row += f"  {(f'{float(j):.2f}' if isinstance(j, (int, float)) else '-'):>7}"
+        print(row)
+
+
 def _motion_coords(oh: int, ow: int, mv_uv: np.ndarray
                    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return sampling coords (px, py) and in-bounds mask for UV motion."""
@@ -1075,8 +1335,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Verify an FFX-compatible upscaler provider DLL on synthetic GPU inputs."
     )
-    parser.add_argument("--dll", required=True, help="provider DLL to test")
+    parser.add_argument("--dll", default=None, help="provider DLL to test (omit when using --primary-dumps)")
     parser.add_argument("--ref", default=None, help="reference provider DLL for byte comparison")
+    parser.add_argument("--primary-dumps", default=None,
+                        help="offline directory of pre-rendered upscaler frames (clipN/fNN.{bin,npy,npz,png} or "
+                             "real_N/primary_fNN.bin) for cross-upscaler evaluation (HelixSR, FSR2/3, XeSS, DLSS) "
+                             "without requiring --dll or ffx_oracle")
+    parser.add_argument("--gt-dir", default=None,
+                        help="directory of native ground-truth frames (clipN/fNN_gt.{bin,npy,npz,png} or fNN.*) "
+                             "for unbiased ground-truth HDR-FLIP / FVVDP / temporal evaluation")
+    parser.add_argument("--compare-gt", action="store_true",
+                        help="evaluate against native ground-truth frames stored alongside clips in --clips-dir "
+                             "(alias for --gt-dir <clips-dir>)")
+    parser.add_argument("--dump-out", default=None,
+                        help="optional directory to save rendered real-clip outputs (clipN/fNN.bin) for later "
+                             "offline cross-upscaler comparisons")
+    parser.add_argument("--label", default=None,
+                        help="display label for the evaluated upscaler (default: DLL name or primary-dumps folder)")
     parser.add_argument("--oracle", default=None, help="path to ffx_oracle.exe (auto-located if omitted)")
     parser.add_argument("--adapter", default=None, help="adapter description substring")
     parser.add_argument("--dxc", default=None,
@@ -1120,19 +1395,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", default=None, help="write a privacy-free JSON report")
     args = parser.parse_args(argv)
 
-    dll = Path(args.dll)
-    if not dll.is_file():
+    primary_dumps = Path(args.primary_dumps) if args.primary_dumps else None
+    if primary_dumps is not None and not primary_dumps.is_dir():
+        print(f"[fatal] --primary-dumps directory not found: {primary_dumps.name}", file=sys.stderr)
+        return 2
+    dll = Path(args.dll) if args.dll else None
+    if dll is None and primary_dumps is None:
+        print("[fatal] either --dll or --primary-dumps is required", file=sys.stderr)
+        return 2
+    if dll is not None and not dll.is_file():
         print(f"[fatal] provider DLL not found: {dll.name}", file=sys.stderr)
         return 2
     ref = Path(args.ref) if args.ref else None
     if ref is not None and not ref.is_file():
         print(f"[fatal] reference DLL not found: {ref.name}", file=sys.stderr)
         return 2
-    try:
-        oracle = find_oracle(args.oracle, dll)
-    except FileNotFoundError as exc:
-        print(f"[fatal] {exc}", file=sys.stderr)
-        return 2
+    oracle: Path | None = None
+    if dll is not None:
+        try:
+            oracle = find_oracle(args.oracle, dll)
+        except FileNotFoundError as exc:
+            print(f"[fatal] {exc}", file=sys.stderr)
+            return 2
+    dump_out = Path(args.dump_out) if args.dump_out else None
+    if dump_out is not None:
+        dump_out.mkdir(parents=True, exist_ok=True)
+    run_label = args.label or (dll.name if dll is not None else primary_dumps.name)
     runner = _runner_prefix(args.runner) or None
     clips_dir = (
         Path(args.clips_dir)
@@ -1141,10 +1429,17 @@ def main(argv: list[str] | None = None) -> int:
         if os.environ.get("FSR411_CLIPS_DIR")
         else PUBLIC_ROOT.parent / DEFAULT_CLIPS_REL
     )
+    gt_dir: Path | None = Path(args.gt_dir) if args.gt_dir else (clips_dir if args.compare_gt else None)
+    if gt_dir is not None and not gt_dir.is_dir():
+        print(f"[fatal] --gt-dir directory not found: {gt_dir.name}", file=sys.stderr)
+        return 2
+    if primary_dumps is not None and gt_dir is None:
+        print("[fatal] --primary-dumps requires --gt-dir (or --compare-gt)", file=sys.stderr)
+        return 2
     selected_cases = suite_cases(args.suite, clips_dir, runner=bool(runner))
     has_real = any(name.startswith("real_") for name, *_ in selected_cases)
-    flip_mod = load_flip_evaluator(args.flip_pkg) if has_real else None
-    fvvdp_mod = load_fvvdp_evaluator() if (has_real and args.fvvdp) else None
+    flip_mod = load_flip_evaluator(args.flip_pkg) if (has_real or gt_dir is not None) else None
+    fvvdp_mod = load_fvvdp_evaluator() if ((has_real or gt_dir is not None) and args.fvvdp) else None
     clips_ok = clips_dir.is_dir()
 
     lock_path = (
@@ -1190,12 +1485,13 @@ def main(argv: list[str] | None = None) -> int:
                 flip_motions: list[float | None] = []
                 flip_disoccs: list[float | None] = []
                 fvvdp_jod: float | None = None
-                if is_real and not clips_ok:
+                gt_metrics: dict[str, Any] | None = None
+                if is_real and primary_dumps is None and not clips_ok:
                     run = {"exit_code": -1, "data": None, "error": "clips dir not found"}
                     cases.append(summarize_case(name, render, output, frames, extra, run,
                                                 tier=args.tier))
                     continue
-                if is_real and flip_mod is None:
+                if is_real and ref is not None and flip_mod is None:
                     run = {"exit_code": -1, "data": None,
                            "error": "flip_evaluator not available"}
                     cases.append(summarize_case(name, render, output, frames, extra, run,
@@ -1203,6 +1499,9 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 if is_real:
                     rw, rh = (int(v) for v in render.split("x"))
+                    ow, oh = (int(v) for v in output.split("x"))
+                    idx_m = re.match(r"real_(\d+)$", name)
+                    clip_name = f"clip{idx_m.group(1)}" if idx_m else name
                     clip_dir: Path | None = None
                     for ei, tok in enumerate(extra):
                         if tok == "--clip-dir" and ei + 1 < len(extra):
@@ -1212,110 +1511,121 @@ def main(argv: list[str] | None = None) -> int:
                             clip_dir = Path(tok.split("=", 1)[1])
                             break
                     if clip_dir is None or not clip_dir.is_dir():
-                        idx_m = re.match(r"real_(\d+)$", name)
-                        if idx_m:
-                            clip_dir = clips_dir / f"clip{idx_m.group(1)}"
-                    tmpdir = tempfile.mkdtemp(prefix="fsr4_flip_")
-                    try:
-                        dump_arg = _runner_path(tmpdir) if runner else tmpdir
-                        run = run_oracle(
-                            oracle, dll, render, output, frames,
-                            list(extra) + ["--dump-dir", dump_arg], ref,
-                            args.adapter, report_diff=args.tier != "exact", runner=runner,
-                            warp=args.warp, stable_power=args.stable_power,
-                            warmup=warmup_frames,
-                        )
-                        if run.get("data") is not None:
-                            ow, oh = (int(v) for v in output.split("x"))
-                            means: list[float] = []
-                            p99s: list[float] = []
-                            prev_test_rgb: np.ndarray | None = None
-                            prev_ref_rgb: np.ndarray | None = None
-                            prev_depth_up: np.ndarray | None = None
-                            test_frames_list: list[np.ndarray] = []
-                            ref_frames_list: list[np.ndarray] = []
-                            try:
-                                for fi in range(frames):
-                                    primary_p = Path(tmpdir) / f"primary_f{fi:02d}.bin"
-                                    ref_p = Path(tmpdir) / f"ref_f{fi:02d}.bin"
-                                    if not primary_p.is_file() or not ref_p.is_file():
-                                        raise FileNotFoundError("dumped frame missing")
-                                    test_rgb = decode_r11g11b10(primary_p.read_bytes(), ow, oh)
-                                    ref_rgb = decode_r11g11b10(ref_p.read_bytes(), ow, oh)
-                                    err_map, mean_err, _params = flip_mod.evaluate(
-                                        ref_rgb, test_rgb, "HDR",
-                                        applyMagma=False,
-                                    )
-                                    means.append(float(mean_err))
-                                    p99s.append(float(np.percentile(err_map, 99)))
+                        cand_cd = clips_dir / clip_name
+                        clip_dir = cand_cd if cand_cd.is_dir() else None
 
-                                    # Pure-NumPy diagnostics (never affect pass/fail gates).
-                                    diag_ok = False
-                                    depth_up: np.ndarray | None = None
-                                    if clip_dir is not None:
-                                        try:
-                                            mv_uv, depth_curr = load_clip_mv_depth(
-                                                clip_dir, fi, rw, rh
+                    if primary_dumps is not None:
+                        # Offline cross-upscaler evaluation (no DLL/oracle needed)
+                        try:
+                            test_frames_list: list[np.ndarray] = []
+                            gt_frames_list: list[np.ndarray] = []
+                            for fi in range(frames):
+                                tp = find_sequence_frame(
+                                    primary_dumps, name, clip_name, fi,
+                                    ("f{fi:02d}", "primary_f{fi:02d}", "f{fi:02d}_out", "frame_{fi:04d}"),
+                                )
+                                gp = find_sequence_frame(
+                                    gt_dir, name, clip_name, fi,  # type: ignore[arg-type]
+                                    ("f{fi:02d}_gt", "gt_f{fi:02d}", "f{fi:02d}", "frame_{fi:04d}"),
+                                )
+                                if tp is None:
+                                    raise FileNotFoundError(f"primary dump missing for {clip_name} f{fi:02d}")
+                                if gp is None:
+                                    raise FileNotFoundError(f"GT frame missing for {clip_name} f{fi:02d}")
+                                test_frames_list.append(load_hdr_frame(tp, ow, oh))
+                                gt_frames_list.append(load_hdr_frame(gp, ow, oh))
+                            gt_metrics = evaluate_frames_vs_reference(
+                                test_frames_list, gt_frames_list, clip_dir,
+                                rw, rh, ow, oh, flip_mod, fvvdp_mod,
+                            )
+                            run = {
+                                "exit_code": 0,
+                                "data": {
+                                    "schema": "ffx_oracle_v1",
+                                    "ok": True,
+                                    "create_rc": 0,
+                                    "adapter": "offline-dumps",
+                                    "provider_version": run_label,
+                                    "frames": [
+                                        {"frame": fi, "rc": 0, "removed": 0, "badexp": 0,
+                                         "nz_ratio": 1.0, "d_temp": None, "fnv": "offline"}
+                                        for fi in range(frames)
+                                    ],
+                                },
+                                "error": None,
+                            }
+                        except Exception as exc:
+                            run = {"exit_code": -1, "data": None, "error": f"offline GT eval failed: {exc}"}
+                    else:
+                        tmpdir = tempfile.mkdtemp(prefix="fsr4_flip_")
+                        try:
+                            dump_arg = _runner_path(tmpdir) if runner else tmpdir
+                            assert oracle is not None and dll is not None
+                            run = run_oracle(
+                                oracle, dll, render, output, frames,
+                                list(extra) + ["--dump-dir", dump_arg], ref,
+                                args.adapter, report_diff=args.tier != "exact", runner=runner,
+                                warp=args.warp, stable_power=args.stable_power,
+                                warmup=warmup_frames,
+                            )
+                            if run.get("data") is not None:
+                                test_frames_list = []
+                                ref_frames_list = []
+                                try:
+                                    for fi in range(frames):
+                                        primary_p = Path(tmpdir) / f"primary_f{fi:02d}.bin"
+                                        if not primary_p.is_file():
+                                            raise FileNotFoundError("dumped primary frame missing")
+                                        if dump_out is not None:
+                                            out_cdir = dump_out / clip_name
+                                            out_cdir.mkdir(parents=True, exist_ok=True)
+                                            shutil.copy2(primary_p, out_cdir / f"f{fi:02d}.bin")
+                                        test_frames_list.append(decode_r11g11b10(primary_p.read_bytes(), ow, oh))
+                                        if ref is not None:
+                                            ref_p = Path(tmpdir) / f"ref_f{fi:02d}.bin"
+                                            if not ref_p.is_file():
+                                                raise FileNotFoundError("dumped ref frame missing")
+                                            ref_frames_list.append(decode_r11g11b10(ref_p.read_bytes(), ow, oh))
+
+                                    if ref is not None and ref_frames_list:
+                                        ev = evaluate_frames_vs_reference(
+                                            test_frames_list, ref_frames_list, clip_dir,
+                                            rw, rh, ow, oh, flip_mod, fvvdp_mod,
+                                        )
+                                        flip_means = ev["flip_mean"]
+                                        flip_p99s = ev["flip_p99"]
+                                        flip_statics = ev["flip_static"]
+                                        flip_motions = ev["flip_motion"]
+                                        flip_disoccs = ev["flip_disocc"]
+                                        t_maes = ev["t_mae"]
+                                        t_rmses = ev["t_rmse"]
+                                        fvvdp_jod = ev["fvvdp_jod"]
+
+                                    if gt_dir is not None:
+                                        gt_frames_list = []
+                                        gt_ok = True
+                                        for fi in range(frames):
+                                            gp = find_sequence_frame(
+                                                gt_dir, name, clip_name, fi,
+                                                ("f{fi:02d}_gt", "gt_f{fi:02d}", "f{fi:02d}", "frame_{fi:04d}"),
                                             )
-                                        except Exception:  # noqa: BLE001
-                                            mv_uv, depth_curr = None, None
-                                        if mv_uv is not None and depth_curr is not None:
-                                            try:
-                                                mv_up = upsample_bilinear_2d(mv_uv, oh, ow)
-                                                depth_up = upsample_bilinear_2d(depth_curr, oh, ow)
-                                                masked = compute_masked_flip(
-                                                    err_map, mv_up, depth_up, prev_depth_up
-                                                )
-                                            except Exception:  # noqa: BLE001
-                                                depth_up = None
-                                                masked = None
-                                            if masked is not None:
-                                                tma: float | None = None
-                                                trm: float | None = None
-                                                if (fi >= 1 and prev_test_rgb is not None
-                                                        and prev_ref_rgb is not None):
-                                                    try:
-                                                        tma, trm = compute_temporal_residual(
-                                                            test_rgb, prev_test_rgb,
-                                                            ref_rgb, prev_ref_rgb,
-                                                            mv_up, depth_up, prev_depth_up,
-                                                        )
-                                                    except Exception:  # noqa: BLE001
-                                                        tma, trm = None, None
-                                                flip_statics.append(masked["flip_static"])
-                                                flip_motions.append(masked["flip_motion"])
-                                                flip_disoccs.append(masked["flip_disocc"])
-                                                t_maes.append(tma)
-                                                t_rmses.append(trm)
-                                                diag_ok = True
-                                    if not diag_ok:
-                                        flip_statics.append(None)
-                                        flip_motions.append(None)
-                                        flip_disoccs.append(None)
-                                        t_maes.append(None)
-                                        t_rmses.append(None)
-                                    if fvvdp_mod is not None:
-                                        test_frames_list.append(test_rgb)
-                                        ref_frames_list.append(ref_rgb)
-                                    prev_test_rgb = test_rgb
-                                    prev_ref_rgb = ref_rgb
-                                    prev_depth_up = depth_up
-                                flip_means, flip_p99s = means, p99s
-                                if fvvdp_mod is not None and test_frames_list:
-                                    try:
-                                        fvvdp_jod = compute_fvvdp_jod(
-                                            fvvdp_mod, test_frames_list, ref_frames_list
-                                        )
-                                    except Exception as exc:  # noqa: BLE001
-                                        print(
-                                            f"[warn] FovVideoVDP evaluation failed: {exc}",
-                                            file=sys.stderr,
-                                        )
-                            except Exception as exc:
-                                flip_error = f"HDR-FLIP evaluation failed: {exc}"
-                    finally:
-                        shutil.rmtree(tmpdir, ignore_errors=True)
+                                            if gp is None:
+                                                gt_ok = False
+                                                break
+                                            gt_frames_list.append(load_hdr_frame(gp, ow, oh))
+                                        if gt_ok and gt_frames_list:
+                                            gt_metrics = evaluate_frames_vs_reference(
+                                                test_frames_list, gt_frames_list, clip_dir,
+                                                rw, rh, ow, oh, flip_mod, fvvdp_mod,
+                                            )
+                                except Exception as exc:
+                                    flip_error = f"HDR-FLIP evaluation failed: {exc}"
+                        finally:
+                            shutil.rmtree(tmpdir, ignore_errors=True)
                 else:
+                    if primary_dumps is not None:
+                        continue
+                    assert oracle is not None and dll is not None
                     run = run_oracle(oracle, dll, render, output, frames, extra, ref,
                                      args.adapter, report_diff=args.tier != "exact", runner=runner,
                                      warp=args.warp, stable_power=args.stable_power,
@@ -1327,6 +1637,8 @@ def main(argv: list[str] | None = None) -> int:
                     flip_static=flip_statics, flip_motion=flip_motions,
                     flip_disocc=flip_disoccs, fvvdp_jod=fvvdp_jod,
                 )
+                if gt_metrics is not None:
+                    case["gt_metrics"] = gt_metrics
                 cases.append(case)
                 data = run.get("data")
                 if isinstance(data, dict):
@@ -1353,7 +1665,7 @@ def main(argv: list[str] | None = None) -> int:
                         if ref_info.get("provider_version"):
                             ref_version = str(ref_info["provider_version"])
 
-            if not args.skip_timings:
+            if not args.skip_timings and dll is not None and oracle is not None:
                 for name, render, output, frames in TIMING_LEGS:
                     run = run_oracle(
                         oracle, dll, render, output, frames, ["--stages"], ref, args.adapter,
@@ -1421,7 +1733,7 @@ def main(argv: list[str] | None = None) -> int:
     print_table(
         adapter,
         provider_version,
-        dll.name,
+        run_label,
         cases,
         timings,
         ref.name if ref is not None else None,
@@ -1430,6 +1742,7 @@ def main(argv: list[str] | None = None) -> int:
         pci_id=pci_id,
         driver_version=driver_version,
     )
+    print_gt_table(run_label, cases)
     if args.tier == "approximate":
         print()
         print("NOTE: approximate targets additionally require visual side-by-side / "
@@ -1469,7 +1782,7 @@ def main(argv: list[str] | None = None) -> int:
             "suite_hash": compute_suite_hash(cases),
             "environment": env_info,
             "provider": {
-                "dll": dll.name,
+                "dll": run_label,
                 "version": provider_version,
                 "version_id": provider_version_id,
             },
@@ -1478,6 +1791,7 @@ def main(argv: list[str] | None = None) -> int:
                 if ref is not None
                 else None
             ),
+            "gt_dir": gt_dir.name if gt_dir is not None else None,
             "suite": args.suite,
             "tier": args.tier,
             "all_passed": all_passed,
@@ -1487,6 +1801,7 @@ def main(argv: list[str] | None = None) -> int:
             "regression_passed": regression_ok,
             "baseline": Path(args.baseline).name if args.baseline else None,
             "summary": summarize_metrics(cases),
+            "gt_summary": summarize_gt_metrics(cases) or None,
             "cases": cases,
             "timings": {t["name"]: t for t in timings},
         }
