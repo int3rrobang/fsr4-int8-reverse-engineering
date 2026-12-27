@@ -142,6 +142,24 @@ int main(int argc, char** argv) {
         fg = ResolveRuntimeValues(iniOverride, UiOverrides{}, EnvOverrides{}, true, true, true);
         CHECK(fg.neuralGrid == 0);
         CHECK(fg.reuseMode == 3);
+        // ghost_guard: default 0, parses 0/1/bool, clamps >1 -> 1, zeroes without neuralGridCompiled.
+        CHECK(DefaultRuntimeValues().ghostGuard == 0);
+        CHECK(ParseIniText("ghost_guard=1\n").ghostGuard == 1);
+        CHECK(ParseIniText("ghost_guard=9\n").ghostGuard == 1);
+        CHECK(ParseIniText("ghost_guard=on\n").ghostGuard == 1);
+        CHECK(ParseIniText("ghost_guard=off\n").ghostGuard == 0);
+        fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nghost_guard=1\n"),
+                                  UiOverrides{}, EnvOverrides{}, true, true, true);
+        CHECK(fg.ghostGuard == 1);
+        fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nghost_guard=1\n"),
+                                  UiOverrides{}, EnvOverrides{}, true, true, false);
+        CHECK(fg.ghostGuard == 0);
+        EnvOverrides envGg;
+        envGg.hasGhostGuard = true;
+        envGg.ghostGuard = 0;
+        fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nghost_guard=1\n"),
+                                  UiOverrides{}, envGg, true, true, true);
+        CHECK(fg.ghostGuard == 0);
     }
 
     // Comments, blank lines, whitespace, BOM, inline comments, clamping.

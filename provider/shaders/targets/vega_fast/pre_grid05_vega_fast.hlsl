@@ -87,7 +87,7 @@ groupshared uint sInH[4 * 256];
 // Stem weight/bias staging: 256 weight dwords (1 KB t18 table) + 8 bias dwords.
 groupshared uint sW[264];
 #if VEGA_FAST_DILATE_MODE < 2
-groupshared float sDepth[18 * 18];
+groupshared float sDepth[24 * 24];
 #endif
 
 float16_t pre_hlo(uint u) { return asfloat16((uint16_t)(u & 0xFFFFu)); }
@@ -171,7 +171,14 @@ bool SampleTextureCatmullRom(in float2 reprojectedPos, in float2 texSize, out fl
 #endif
 
 #if VEGA_FAST_DILATE_MODE < 2
-int2 dilate_mv_lds(uint2 tid, float2 origin_offset, int2 tileMin, uint dStride)
+float load_depth_safe(int2 p)
+{
+    const bool ok = ((uint)p.x < width_lr) & ((uint)p.y < height_lr);
+    const int2 pc = ok ? p : int2(0, 0);
+    return ok ? r_depth[pc] : 0.0f;
+}
+
+int2 dilate_mv_lds(uint2 tid, float2 origin_offset, int2 tileMin, bool useLds)
 {
     const float fx = float(tid.x);
     const float fy = float(tid.y);
@@ -181,29 +188,18 @@ int2 dilate_mv_lds(uint2 tid, float2 origin_offset, int2 tileMin, uint dStride)
     const int ym = int(round(origin_offset.y + (fy - 1.0f) * inv_scale.y));
     const int y0 = int(round(origin_offset.y + fy * inv_scale.y));
     const int yp = int(round(origin_offset.y + (fy + 1.0f) * inv_scale.y));
-    const int rxm = xm - tileMin.x;
-    const int rx0 = x0 - tileMin.x;
-    const int rxp = xp - tileMin.x;
-    const int rym = ym - tileMin.y;
-    const int ry0 = y0 - tileMin.y;
-    const int ryp = yp - tileMin.y;
 
     int2 selected_pos = int2(x0, y0);
-    float closest_depth = sDepth[mad(ry0, dStride, rx0)];
+    float closest_depth = useLds
+        ? sDepth[mad(y0 - tileMin.y, 24u, x0 - tileMin.x)]
+        : load_depth_safe(int2(x0, y0));
 #if VEGA_FAST_DILATE_MODE == 1
-    int2 rel[4];
-    rel[0] = int2(rxm, ry0); rel[1] = int2(rxp, ry0);
-    rel[2] = int2(rx0, rym); rel[3] = int2(rx0, ryp);
     int2 pos[4];
     pos[0] = int2(xm, y0); pos[1] = int2(xp, y0);
     pos[2] = int2(x0, ym); pos[3] = int2(x0, yp);
     [unroll(4)]
     for (uint i = 0; i < 4; i++)
 #else
-    int2 rel[8];
-    rel[0] = int2(rxm, rym); rel[1] = int2(rxm, ry0); rel[2] = int2(rxm, ryp);
-    rel[3] = int2(rx0, rym);                          rel[4] = int2(rx0, ryp);
-    rel[5] = int2(rxp, rym); rel[6] = int2(rxp, ry0); rel[7] = int2(rxp, ryp);
     int2 pos[8];
     pos[0] = int2(xm, ym); pos[1] = int2(xm, y0); pos[2] = int2(xm, yp);
     pos[3] = int2(x0, ym);                        pos[4] = int2(x0, yp);
@@ -212,7 +208,9 @@ int2 dilate_mv_lds(uint2 tid, float2 origin_offset, int2 tileMin, uint dStride)
     for (uint i = 0; i < 8; i++)
 #endif
     {
-        float depth_neighbour = sDepth[mad(rel[i].y, dStride, rel[i].x)];
+        float depth_neighbour = useLds
+            ? sDepth[mad(pos[i].y - tileMin.y, 24u, pos[i].x - tileMin.x)]
+            : load_depth_safe(pos[i]);
 #if FFX_MLSR_DEPTH_INVERTED == 1
         if (depth_neighbour > closest_depth)
 #else
@@ -279,39 +277,30 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
     const uint quadOffsetY = quadIdx >> 1;
     const uint tileStartX = (quadNum % (GROUP_SIZE_ >> 1)) << 1;
     const uint tileStartY = (quadNum / (GROUP_SIZE_ >> 1)) << 1;
-    const uint gtid_y = tileStartY | quadOffsetY;
-    const uint gx16 = gid.x << 4;
-    const uint gy16 = gid.y << 4;
-    const uint2 dtid = uint2((quadOffsetX | gx16) | tileStartX, gtid_y + gy16);
+    const uint lx = tileStartX | quadOffsetX;
+    const uint ly = tileStartY | quadOffsetY;
+    const uint2 half_xy = uint2((gid.x << 4) + lx, (gid.y << 4) + ly);
+    // 0.5x noreproj PRE: each thread owns an even full-res pixel (2*half_xy).
+    const uint2 dtid = half_xy << 1;
 
     const bool valid = (dtid.x < width && dtid.y < height);
     const float2 origin_offset = 0.5f * inv_scale - 0.5f;
 
 #if VEGA_FAST_DILATE_MODE < 2
-    const int2 gbase = int2(gx16, gy16);
+    const int2 gbase = int2(gid.x << 5, gid.y << 5);
     const int2 tileMin = int2(round(origin_offset + float2(gbase - 1) * inv_scale));
-    const int2 tileMax = int2(round(origin_offset + float2(gbase + 16) * inv_scale));
-    const bool tile16 = (tileMax.x - tileMin.x) < 16 && (tileMax.y - tileMin.y) < 16;
-    const uint dStride = tile16 ? 16u : 18u;
-    if (tile16)
-    {
-        const int2 p = tileMin + int2(int(tid & 15), int(tid >> 4));
-        const bool ok = ((uint)p.x < width_lr) & ((uint)p.y < height_lr);
-        const int2 pc = ok ? p : int2(0, 0);
-        sDepth[tid] = ok ? r_depth[pc] : 0.0f;
-    }
-    else
+    const int2 tileMax = int2(round(origin_offset + float2(gbase + 31) * inv_scale));
+    const bool useLds = (tileMax.x - tileMin.x) < 24 && (tileMax.y - tileMin.y) < 24;
+    if (useLds)
     {
         [loop]
-        for (uint i = tid; i < 18 * 18; i += 256)
+        for (uint i = tid; i < 24u * 24u; i += 256u)
         {
-            const int2 p = tileMin + int2(int(i % 18), int(i / 18));
-            const bool ok = ((uint)p.x < width_lr) & ((uint)p.y < height_lr);
-            const int2 pc = ok ? p : int2(0, 0);
-            sDepth[i] = ok ? r_depth[pc] : 0.0f;
+            const int2 p = tileMin + int2(int(i % 24u), int(i / 24u));
+            sDepth[i] = load_depth_safe(p);
         }
+        GroupMemoryBarrierWithGroupSync();
     }
-    GroupMemoryBarrierWithGroupSync();
 #endif
 
     const float exposureValue = LoadExposureValue();
@@ -323,7 +312,7 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
     float temporal_sample_weight = upscale_input.a * history_rect_alpha;
 
 #if VEGA_FAST_DILATE_MODE < 2
-    int2 mv_dialated_pos = dilate_mv_lds(dtid, origin_offset, tileMin, dStride);
+    int2 mv_dialated_pos = dilate_mv_lds(dtid, origin_offset, tileMin, useLds);
 #elif FFX_MLSR_LOW_RES_MV == 1
     int2 mv_dialated_pos = int2(round(origin_offset + float2(dtid) * inv_scale));
 #else
@@ -349,12 +338,11 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
 
         if (onscreen)
         {
-#if VEGA_FAST_HISTORY_MODE == 2
-            history = r_history_color.SampleLevel(g_history_sampler, history_uv, 0.0f);
-#else
-            SampleTextureCatmullRom(history_uv, tex_size, history);
-#endif
-            recurrent = r_recurrent_0.SampleLevel(g_history_sampler, history_uv, 0);
+            uint rw, rh;
+            r_recurrent_0.GetDimensions(rw, rh);
+            const float2 rec_uv = (history_xy + 0.5f) * float2(0.5f / (float)rw, 0.5f / (float)rh);
+            history = r_history_color.SampleLevel(g_history_sampler, history_uv, 0.0f) * 2.0f;
+            recurrent = r_recurrent_0.SampleLevel(g_history_sampler, rec_uv, 0);
         }
 
         history = max(history, 0);
@@ -373,12 +361,9 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
         history = temporal_sample_weight * upscale_input.rgb + (1.0 - temporal_sample_weight) * history;
     }
 
-    if (valid)
-    {
-        rw_reprojected_color[dtid.xy] = DATA_TYPE3(history);
-    }
+    // Zero reprojTex write: POST_B reads bilinear history directly.
 
-    // ---- Packed FP16 Rapid Packed Math reduced-grid stem (0.5x) ----
+    // ---- Packed FP16 Rapid Packed Math reduced-grid stem (0.5x, 100% lane util) ----
     {
 #if FFX_MLSR_RESOLUTION == RESOLUTION_1080
         const uint kRowStride = 15392u;
@@ -389,11 +374,7 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
 #else
         const uint kRowStride = 15392u;
 #endif
-        // Stage this thread's 7 features as 4 packed half2 words in LDS
-        // (4,096 B), indexed linearly by tile pixel (ly * 16 + lx).
         {
-            const uint lx = dtid.x & 15u;
-            const uint ly = dtid.y & 15u;
             const uint lin = (ly << 4) | lx;
             const float3 input_ycbcr = RGBtoYCbCr(upscale_input.xyz);
             const float3 history_ycbcr = RGBtoYCbCr(history);
@@ -415,82 +396,75 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
         if (tid < 8u) sW[256u + tid] = InitializerBuffer.Load(T18_PRE_B_F16 + tid * 4u);
         GroupMemoryBarrierWithGroupSync();
 
-        // 64 cell tasks: one wave per channel group g (channels 4g..4g+3),
-        // 16 active lanes per wave (q = 0..15) own the 4x4 reduced cells.
-        // Wave-uniform g keeps the sW weight loads on the uniform path.
+        // 256 cell-channel tasks: 4 waves x 64 lanes = 100% wave occupancy!
+        // Each wave owns channel group g (4g..4g+3); all 64 lanes own the 8x8 cells.
         const uint g = WaveReadLaneFirst(tid >> 6);
         const uint q = tid & 63u;
-        if (q < 16u)
+        const uint qx = q & 7u;
+        const uint qy = q >> 3;
+
+        const uint2 bu = uint2(sW[256u + g * 2u], sW[257u + g * 2u]);
+        float16_t2 acc01 = pre_u2h2(bu.x);
+        float16_t2 acc23 = pre_u2h2(bu.y);
+
+        [unroll]
+        for (uint t = 0; t < 4; t++)
         {
-            const uint qx = q & 3u;
-            const uint qy = q >> 2;
+            const uint tx = t & 1u;
+            const uint ty = t >> 1;
+            const uint bx = (qx << 1) + tx;
+            const uint by = (qy << 1) + ty;
+            const uint lin00 = (by << 4) | bx;
 
-            const uint2 bu = uint2(sW[256u + g * 2u], sW[257u + g * 2u]);
-            float16_t2 acc01 = pre_u2h2(bu.x);
-            float16_t2 acc23 = pre_u2h2(bu.y);
+            const uint p01 = sInH[0 * 256 + lin00];
+            const uint p23 = sInH[1 * 256 + lin00];
+            const uint p45 = sInH[2 * 256 + lin00];
+            const uint p67 = sInH[3 * 256 + lin00];
+            const float16_t x0 = pre_hlo(p01);
+            const float16_t x1 = pre_hhi(p01);
+            const float16_t x2 = pre_hlo(p23);
+            const float16_t x3 = pre_hhi(p23);
+            const float16_t x4 = pre_hlo(p45);
+            const float16_t x5 = pre_hhi(p45);
+            const float16_t x6 = pre_hlo(p67);
 
-            [unroll]
-            for (uint t = 0; t < 4; t++)
-            {
-                const uint tx = t & 1u;
-                const uint ty = t >> 1;
-                const uint bx = qx * 4u + tx * 2u;
-                const uint by = qy * 4u + ty * 2u;
-                const uint lin00 = (by << 4) | bx;
+            const uint wbase = (t * 4u + g) * 16u;
+            const uint4 w01_a = uint4(sW[wbase + 0u], sW[wbase + 1u], sW[wbase + 2u], sW[wbase + 3u]);
+            const uint4 w01_b = uint4(sW[wbase + 4u], sW[wbase + 5u], sW[wbase + 6u], sW[wbase + 7u]);
+            const uint4 w23_a = uint4(sW[wbase + 8u], sW[wbase + 9u], sW[wbase + 10u], sW[wbase + 11u]);
+            const uint4 w23_b = uint4(sW[wbase + 12u], sW[wbase + 13u], sW[wbase + 14u], sW[wbase + 15u]);
 
-                // Strided sample: top-left pixel of the 2x2 block.
-                const uint p01 = sInH[0 * 256 + lin00];
-                const uint p23 = sInH[1 * 256 + lin00];
-                const uint p45 = sInH[2 * 256 + lin00];
-                const uint p67 = sInH[3 * 256 + lin00];
-                const float16_t x0 = pre_hlo(p01);
-                const float16_t x1 = pre_hhi(p01);
-                const float16_t x2 = pre_hlo(p23);
-                const float16_t x3 = pre_hhi(p23);
-                const float16_t x4 = pre_hlo(p45);
-                const float16_t x5 = pre_hhi(p45);
-                const float16_t x6 = pre_hlo(p67);
+            acc01 = mad((float16_t2)x0, pre_u2h2(w01_a.x), acc01);
+            acc01 = mad((float16_t2)x1, pre_u2h2(w01_a.y), acc01);
+            acc01 = mad((float16_t2)x2, pre_u2h2(w01_a.z), acc01);
+            acc01 = mad((float16_t2)x3, pre_u2h2(w01_a.w), acc01);
+            acc01 = mad((float16_t2)x4, pre_u2h2(w01_b.x), acc01);
+            acc01 = mad((float16_t2)x5, pre_u2h2(w01_b.y), acc01);
+            acc01 = mad((float16_t2)x6, pre_u2h2(w01_b.z), acc01);
 
-                // Layout at sW: [t][g][pair(0=01, 1=23)][j(0..7)] -> 16 dwords per (t,g)
-                const uint wbase = (t * 4u + g) * 16u;
-                const uint4 w01_a = uint4(sW[wbase + 0u], sW[wbase + 1u], sW[wbase + 2u], sW[wbase + 3u]);
-                const uint4 w01_b = uint4(sW[wbase + 4u], sW[wbase + 5u], sW[wbase + 6u], sW[wbase + 7u]);
-                const uint4 w23_a = uint4(sW[wbase + 8u], sW[wbase + 9u], sW[wbase + 10u], sW[wbase + 11u]);
-                const uint4 w23_b = uint4(sW[wbase + 12u], sW[wbase + 13u], sW[wbase + 14u], sW[wbase + 15u]);
+            acc23 = mad((float16_t2)x0, pre_u2h2(w23_a.x), acc23);
+            acc23 = mad((float16_t2)x1, pre_u2h2(w23_a.y), acc23);
+            acc23 = mad((float16_t2)x2, pre_u2h2(w23_a.z), acc23);
+            acc23 = mad((float16_t2)x3, pre_u2h2(w23_a.w), acc23);
+            acc23 = mad((float16_t2)x4, pre_u2h2(w23_b.x), acc23);
+            acc23 = mad((float16_t2)x5, pre_u2h2(w23_b.y), acc23);
+            acc23 = mad((float16_t2)x6, pre_u2h2(w23_b.z), acc23);
+        }
 
-                acc01 = mad((float16_t2)x0, pre_u2h2(w01_a.x), acc01);
-                acc01 = mad((float16_t2)x1, pre_u2h2(w01_a.y), acc01);
-                acc01 = mad((float16_t2)x2, pre_u2h2(w01_a.z), acc01);
-                acc01 = mad((float16_t2)x3, pre_u2h2(w01_a.w), acc01);
-                acc01 = mad((float16_t2)x4, pre_u2h2(w01_b.x), acc01);
-                acc01 = mad((float16_t2)x5, pre_u2h2(w01_b.y), acc01);
-                acc01 = mad((float16_t2)x6, pre_u2h2(w01_b.z), acc01);
+        const int4 quantized_vs = round(float4((float)acc01.x, (float)acc01.y, (float)acc23.x, (float)acc23.y));
+        const uint packed = (uint)pack_clamp_s8(quantized_vs);
 
-                acc23 = mad((float16_t2)x0, pre_u2h2(w23_a.x), acc23);
-                acc23 = mad((float16_t2)x1, pre_u2h2(w23_a.y), acc23);
-                acc23 = mad((float16_t2)x2, pre_u2h2(w23_a.z), acc23);
-                acc23 = mad((float16_t2)x3, pre_u2h2(w23_a.w), acc23);
-                acc23 = mad((float16_t2)x4, pre_u2h2(w23_b.x), acc23);
-                acc23 = mad((float16_t2)x5, pre_u2h2(w23_b.y), acc23);
-                acc23 = mad((float16_t2)x6, pre_u2h2(w23_b.z), acc23);
-            }
-
-            const int4 quantized_vs = round(float4((float)acc01.x, (float)acc01.y, (float)acc23.x, (float)acc23.y));
-            const uint packed = (uint)pack_clamp_s8(quantized_vs);
-
-            // 0-based cell coordinate (cx, cy); plane stores it at (cy + 1, cx + 1).
-            const uint cx = gid.x * 4u + qx;
-            const uint cy = gid.y * 4u + qy;
-            const uint gridW = asuint(grid_w);
-            const uint gridH = grid_h;
-            const uint padW = (gridW + 3u) & ~3u;
-            const uint padH = (gridH + 3u) & ~3u;
-            if (cx < padW && cy < padH)
-            {
-                const uint sy = cy + 1u;
-                const uint byteAddress = mad(kRowStride, sy, (cx << 4) + 16u);
-                ScratchBuffer.Store(byteAddress + 4u * g, (cx < gridW && cy < gridH) ? packed : 0u);
-            }
+        const uint cx = gid.x * 8u + qx;
+        const uint cy = gid.y * 8u + qy;
+        const uint gridW = asuint(grid_w);
+        const uint gridH = grid_h;
+        const uint padW = (gridW + 3u) & ~3u;
+        const uint padH = (gridH + 3u) & ~3u;
+        if (cx < padW && cy < padH)
+        {
+            const uint sy = cy + 1u;
+            const uint byteAddress = mad(kRowStride, sy, (cx << 4) + 16u);
+            ScratchBuffer.Store(byteAddress + 4u * g, (cx < gridW && cy < gridH) ? packed : 0u);
         }
     }
 }

@@ -49,6 +49,7 @@ struct RuntimeValues {
     uint32_t checkerFeather = 0;   // 0..4; warp blob selector uses low 2 bits
     int frameSkip = 0;             // skip every (frameSkip+1)-th frame; 0 = off
     int neuralGrid = 0;            // 0 = off, 1 = 0.5x strided neural grid (vega-fast)
+    int ghostGuard = 0;            // 0 = off (untouched POST_B), 1 = 9-tap 3x3 ghost-guard PSO (fast_grid)
 };
 
 // Live UI override layer (OptiScaler plugin tab). Each flag marks an explicit
@@ -70,6 +71,8 @@ struct UiOverrides {
     int frameSkip = 0;
     bool hasNeuralGrid = false;
     int neuralGrid = 0;
+    bool hasGhostGuard = false;
+    int ghostGuard = 0;
 };
 
 // Environment override layer (FSR411_* variables).
@@ -88,6 +91,8 @@ struct EnvOverrides {
     int frameSkip = 0;
     bool hasNeuralGrid = false;
     int neuralGrid = 0;
+    bool hasGhostGuard = false;
+    int ghostGuard = 0;
 };
 
 RuntimeValues DefaultRuntimeValues();
@@ -136,6 +141,7 @@ public:
     void SetUiCheckerAdaptThr(float thr);
     void SetUiFrameSkip(int skip);
     void SetUiNeuralGrid(int grid);
+    void SetUiGhostGuard(int mode);
     void ClearUiOverrides();
     bool UiOverridesActive() const;
 
@@ -148,6 +154,7 @@ public:
     bool EnvLocksCheckerAdaptThr() const;
     bool EnvLocksFrameSkip() const;
     bool EnvLocksNeuralGrid() const;
+    bool EnvLocksGhostGuard() const;
 
     // Test hooks: inject an ini document without touching the filesystem and
     // reset all state (including UI overrides).

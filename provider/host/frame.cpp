@@ -133,9 +133,13 @@ void Provider::ReleaseGridShells() {
     if (postAGridPSO_) { postAGridPSO_->Release(); postAGridPSO_ = nullptr; }
     for (int cs = 0; cs < 4; ++cs) {
         if (postBGridPSO_[cs]) { postBGridPSO_[cs]->Release(); postBGridPSO_[cs] = nullptr; }
+        if (postBGridGgPSO_[cs]) { postBGridGgPSO_[cs]->Release(); postBGridGgPSO_[cs] = nullptr; }
     }
     if (steerTex_) { steerTex_->Release(); steerTex_ = nullptr; }
     if (recGridTex_) { recGridTex_->Release(); recGridTex_ = nullptr; }
+    if (recGrid2Tex_) { recGrid2Tex_->Release(); recGrid2Tex_ = nullptr; }
+    if (gridHistTex_) { gridHistTex_->Release(); gridHistTex_ = nullptr; }
+    if (gridHist2Tex_) { gridHist2Tex_->Release(); gridHist2Tex_ = nullptr; }
     gridShellsBuilt_ = false;
     gridActive_ = false;
 }
@@ -148,10 +152,16 @@ bool Provider::EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* e
     const uint32_t steerHMax = 2u * ((maxUpH + 3u) / 4u);
     if (steerWMax == 0 || steerHMax == 0)
         FSR411_THROW(err, "neural grid zero steer size");
-    if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, steerWMax, steerHMax, true,
+    if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, steerWMax, steerHMax, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &steerTex_, err)) return false;
     if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, steerWMax, steerHMax, true,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &recGridTex_, err)) return false;
+    if (!CreateTex(device_, DXGI_FORMAT_R8G8B8A8_UNORM, steerWMax, steerHMax, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &recGrid2Tex_, err)) return false;
+    if (!CreateTex(device_, DXGI_FORMAT_R10G10B10A2_UNORM, maxUpW, maxUpH, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &gridHistTex_, err)) return false;
+    if (!CreateTex(device_, DXGI_FORMAT_R10G10B10A2_UNORM, maxUpW, maxUpH, true,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS, &gridHist2Tex_, err)) return false;
     auto makePso = [&](ID3D12RootSignature* rs, const struct fsr411_grid_blob& bl,
                        ID3D12PipelineState** out, const char* what) -> bool {
         if (!bl.dxbc || bl.size <= 4) {
@@ -170,8 +180,10 @@ bool Provider::EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* e
     for (int cs = 0; cs < 4; ++cs)
         if (!makePso(rootPre_, fsr411_grid_pre_blobs[cs], &preGridPSO_[cs], "pre")) return false;
     if (!makePso(rootPost_, fsr411_grid_posta_blob, &postAGridPSO_, "posta")) return false;
-    for (int cs = 0; cs < 4; ++cs)
-        if (!makePso(rootPost_, fsr411_grid_postb_blobs[cs], &postBGridPSO_[cs], "postb")) return false;
+    for (int cs = 0; cs < 4; ++cs) {
+        if (!makePso(rootPre_, fsr411_grid_postb_blobs[cs], &postBGridPSO_[cs], "postb")) return false;
+        if (!makePso(rootPre_, fsr411_grid_postb_gg_blobs[cs], &postBGridGgPSO_[cs], "postb_gg")) return false;
+    }
     gridShellsBuilt_ = true;
     return true;
 }
@@ -359,6 +371,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
 #endif
 #if FSR411_VEGA_FAST
         neuralGridMode_ = cfg.neuralGrid;
+        ghostGuardMode_ = cfg.ghostGuard;
 #endif
     }
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
@@ -822,7 +835,14 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                 continue;
             }
             switch (i) {
-                case 0: WriteTexSRV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
+                case 0:
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+                    if (gridActive_ && gridHistTex_)
+                        WriteTexSRV(device_, hi, gridHistTex_, DXGI_FORMAT_R10G10B10A2_UNORM);
+                    else
+#endif
+                        WriteTexSRV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT);
+                    break;
                 case 1: WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT); break;
                 case 2: {
                     // P4.5: view must match the REAL depth format (live depth
@@ -833,7 +853,14 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                     WriteTexSRV(device_, hi, b.depthTex, vf);
                 } break;
                 case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
-                case 4: WriteTexSRV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM); break;
+                case 4:
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+                    WriteTexSRV(device_, hi, (gridActive_ && recGridTex_) ? recGridTex_ : b.recTex,
+                                DXGI_FORMAT_R8G8B8A8_UNORM);
+#else
+                    WriteTexSRV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM);
+#endif
+                    break;
                 default: WriteRawSRV(device_, hi, initializer_); break;
             }
         }
@@ -841,25 +868,29 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
     // ---- post heap (30): UAV12 + SRV18 ----
     {
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
-        // Opt-in neural grid: u4/u5 = steer/rec grid UAVs, t10/t11 = their
-        // SRVs. Bound only when the grid mode is active; default/checker paths
-        // keep the raw scratch/initializer aliases unchanged.
-        const bool bindGridViews = (neuralGridMode_ > 0 && steerTex_ && recGridTex_);
+        // Opt-in neural grid (noreproj + R11G11B10F history + rec_grid=half):
+        // u4/u5 = steer/recGrid2 UAVs, u1 = gridHist2Tex_ (R11G11B10F),
+        // t0/t1/t2 = prev gridHistTex_ (R11G11B10F) / vel / depth, t10 = steer SRV.
+        const bool bindGridViews = (gridActive_ && steerTex_ && recGridTex_ && gridHistTex_ && gridHist2Tex_);
 #endif
         D3D12_CPU_DESCRIPTOR_HANDLE h = framePostHeap_[ring]->GetCPUDescriptorHandleForHeapStart();
         for (int i = 0; i < 12; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
-            // u1 = history updated in place (mode 3: the ping-pong spare),
-            // u2 = display output (or the CAS temp when sharpening),
-            // u6 = recurrent (mode 3: the ping-pong spare).
-#if FSR411_LITE_1080 && FSR411_CHECKER
-            if (i == 1) WriteTexUAV(device_, hi,
-                                    checkerActive_ ? hist2Tex_ : b.histTex,
-                                    DXGI_FORMAT_R16G16B16A16_FLOAT);
-#else
-            if (i == 1) WriteTexUAV(device_, hi, b.histTex,
-                                    DXGI_FORMAT_R16G16B16A16_FLOAT);
+            if (i == 1) {
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+                if (bindGridViews)
+                    WriteTexUAV(device_, hi, gridHist2Tex_, DXGI_FORMAT_R10G10B10A2_UNORM);
+                else
 #endif
+                {
+#if FSR411_LITE_1080 && FSR411_CHECKER
+                    WriteTexUAV(device_, hi, checkerActive_ ? hist2Tex_ : b.histTex,
+                                DXGI_FORMAT_R16G16B16A16_FLOAT);
+#else
+                    WriteTexUAV(device_, hi, b.histTex, DXGI_FORMAT_R16G16B16A16_FLOAT);
+#endif
+                }
+            }
             else if (i == 2) WriteTexUAV(device_, hi, postOut,
                                          postOut == b.outTex ? DXGI_FORMAT_R11G11B10_FLOAT
                                                              : DXGI_FORMAT_R16G16B16A16_FLOAT);
@@ -873,8 +904,8 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
 #endif
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
             else if (bindGridViews && i == 4) WriteTexUAV(device_, hi, steerTex_,
-                                                          DXGI_FORMAT_R16G16B16A16_FLOAT);
-            else if (bindGridViews && i == 5) WriteTexUAV(device_, hi, recGridTex_,
+                                                          DXGI_FORMAT_R8G8B8A8_UNORM);
+            else if (bindGridViews && i == 5) WriteTexUAV(device_, hi, recGrid2Tex_,
                                                           DXGI_FORMAT_R8G8B8A8_UNORM);
 #endif
             else WriteRawUAV(device_, hi, scratch_);
@@ -891,11 +922,31 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                 continue;
             }
             switch (i) {
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+                case 0:
+                    if (bindGridViews) WriteTexSRV(device_, hi, gridHistTex_, DXGI_FORMAT_R10G10B10A2_UNORM);
+                    else WriteRawSRV(device_, hi, initializer_);
+                    break;
+                case 1:
+                    if (bindGridViews) WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT);
+                    else WriteRawSRV(device_, hi, initializer_);
+                    break;
+                case 2:
+                    if (bindGridViews) {
+                        DXGI_FORMAT vf = DXGI_FORMAT_UNKNOWN;
+                        if (!DepthSrvViewFormat(b.depthTex->GetDesc().Format, &vf))
+                            FSR411_THROW(err, "unsupported real depth format for POST SRV view");
+                        WriteTexSRV(device_, hi, b.depthTex, vf);
+                    } else {
+                        WriteRawSRV(device_, hi, initializer_);
+                    }
+                    break;
+#endif
                 case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
                 case 9: WriteTexSRV(device_, hi, b.reprojTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
                 case 10:
-                    if (bindGridViews) WriteTexSRV(device_, hi, steerTex_, DXGI_FORMAT_R16G16B16A16_FLOAT);
+                    if (bindGridViews) WriteTexSRV(device_, hi, steerTex_, DXGI_FORMAT_R8G8B8A8_UNORM);
                     else WriteRawSRV(device_, hi, initializer_);
                     break;
                 case 11:
@@ -1351,6 +1402,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
 #endif
 #if FSR411_VEGA_FAST
     neuralGridMode_ = cfg.neuralGrid;
+    ghostGuardMode_ = cfg.ghostGuard;
     gridActive_ = false;
     if (neuralGridMode_ > 0 && !gridShellsBuilt_) {
         if (!EnsureGridShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err)) return false;
@@ -1463,28 +1515,11 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     // by the caller into `sharpen`) AND sharpness > 0. Anything else takes
     // the bit-identical no-CAS path (NaN/negative/zero sharpness all skip).
     const bool runCas = sharpen && (sharpness > 0.0f);
-    if (!BuildFrameHeaps(b, ring, err, runCas)) return false;
-    UseFrameHeaps(ring);
-    if (dbgStages_) { if (!TsEnsure(err)) return false; tsSlot_ = 0; }
-    // AE-live: AE ingest ahead of PRE (AMD order) when the dispatch asks for
-    // it. Skipped entirely otherwise: the no-AE recording is byte-identical
-    // to the pre-AE build (same heaps, barriers, dispatches).
-    if (autoExposure) {
-        if (!RecordAutoExposure(cl, b, aePreExposure, err, renderW, renderH)) return false;
-    }
-    // Dispatch-start state (creation/zero/prev-POST leaves these UAV):
-    // history+recurrent -> SRV for PRE; reproj stays UAV for PRE u3.
-    Transition(cl, b.histTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    Transition(cl, b.recTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    // P4.8: PRE/POST thread-group counts derive from the actual output
-    // texture (PIX measured: PRE = ceil(up/16), POST = ceil(up/32)).
     const UINT uw8 = (UINT)b.outTex->GetDesc().Width;
     const UINT uh8 = (UINT)b.outTex->GetDesc().Height;
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
-    // Opt-in 0.5x strided neural grid (fast_grid / FSR411_NEURAL_GRID=1):
-    // active for the standard 1080-class path on outputs >= 64x64.
+    // Opt-in 0.5x strided neural grid (noreproj / FSR411_NEURAL_GRID=1):
+    // latch before BuildFrameHeaps so POST binds hist2Tex_ u1 + prev hist/vel/depth SRVs.
     {
         bool checkerNow = false;
 #if FSR411_CHECKER
@@ -1514,9 +1549,37 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         }
     }
 #endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
-    if (!RecordPre(cl, (uw8 + 15) / 16, (uh8 + 15) / 16, 1, err)) return false;
-    UAVBarrier(cl, scratch_);
-    UAVBarrier(cl, b.reprojTex);
+    if (!BuildFrameHeaps(b, ring, err, runCas)) return false;
+    UseFrameHeaps(ring);
+    if (dbgStages_) { if (!TsEnsure(err)) return false; tsSlot_ = 0; }
+    // AE-live: AE ingest ahead of PRE (AMD order) when the dispatch asks for
+    // it. Skipped entirely otherwise: the no-AE recording is byte-identical
+    // to the pre-AE build (same heaps, barriers, dispatches).
+    if (autoExposure) {
+        if (!RecordAutoExposure(cl, b, aePreExposure, err, renderW, renderH)) return false;
+    }
+    // Dispatch-start state (creation/zero/prev-POST leaves these UAV):
+    // history+recurrent -> SRV for PRE; reproj stays UAV for PRE u3.
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    if (gridActive_) {
+        // 0.5x noreproj + R11G11B10F hist + rec_grid=half PRE.
+        Transition(cl, gridHistTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Transition(cl, recGridTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!RecordPre(cl, (steerW_ + 15) / 16, (steerH_ + 15) / 16, 1, err)) return false;
+        UAVBarrier(cl, scratch_);
+    } else
+#endif
+    {
+        Transition(cl, b.histTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Transition(cl, b.recTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!RecordPre(cl, (uw8 + 15) / 16, (uh8 + 15) / 16, 1, err)) return false;
+        UAVBarrier(cl, scratch_);
+        UAVBarrier(cl, b.reprojTex);
+    }
     if (dbgStages_ && !RecordStageCopy(cl, 0, err)) return false;
     // DRS-2160 re-latches the dispatch geometry from the actual output
     // texture every frame (uw8/uh8 above), so persistent alternating 1440p/4K
@@ -1537,43 +1600,62 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
 #endif
     if (!RecordMiddlePasses(cl, reports, err)) return false;
     if (dbgStages_ && !RecordStageCopy(cl, 1, err)) return false;
-    // Handoff to POST: reproj -> SRV (t9); history/recurrent -> UAV (u1/u6).
-    // The middle UAV table binds reproj at slot 3: flush its writes before
-    // the state change, or POST's t9 reads race stale data (ghosting).
-    UAVBarrier(cl, b.reprojTex);
-    Transition(cl, b.reprojTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-#if FSR411_LITE_1080 && FSR411_CHECKER
-    if (checkerActive_) {
-        // Mode 3: POST (POST_B on vega_fast) wrote the active tiles to
-        // hist2Tex_/rec2Tex_/out;
-        // b.histTex / b.recTex stay SRV for the warp's reads.
-        if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    if (gridActive_) {
+        // Noreproj + R11G11B10F hist + rec_grid=half + 16x16 (1px/thread) POST_B.
+        if (!RecordPost(cl, (uw8 + 15) / 16, (uh8 + 15) / 16, 1, err)) return false;
         if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
-        UAVBarrier(cl, hist2Tex_);
-        UAVBarrier(cl, rec2Tex_);
-        UAVBarrier(cl, b.outTex);
-        if (!RecordCheckerWarp(cl, b, ring, runCas, err)) return false;
-        Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        UAVBarrier(cl, gridHist2Tex_);
+        UAVBarrier(cl, recGrid2Tex_);
+        Transition(cl, gridHistTex_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        Transition(cl, recGridTex_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        // Ping-pong: new history/recurrent become the active ones.
-        if (histTex_ == b.histTex) { histTex_ = hist2Tex_; hist2Tex_ = b.histTex; }
-        if (recTex_ == b.recTex) { recTex_ = rec2Tex_; rec2Tex_ = b.recTex; }
-        UAVBarrier(cl, histTex_);
-        UAVBarrier(cl, recTex_);
+        std::swap(gridHistTex_, gridHist2Tex_);
+        std::swap(recGridTex_, recGrid2Tex_);
+        UAVBarrier(cl, gridHistTex_);
+        UAVBarrier(cl, recGridTex_);
     } else
-#endif  // FSR411_LITE_1080 && FSR411_CHECKER
+#endif
     {
-        Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        UAVBarrier(cl, b.histTex);
-        UAVBarrier(cl, b.recTex);
-        if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
-        if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+        // Handoff to POST: reproj -> SRV (t9); history/recurrent -> UAV (u1/u6).
+        // The middle UAV table binds reproj at slot 3: flush its writes before
+        // the state change, or POST's t9 reads race stale data (ghosting).
+        UAVBarrier(cl, b.reprojTex);
+        Transition(cl, b.reprojTex, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+#if FSR411_LITE_1080 && FSR411_CHECKER
+        if (checkerActive_) {
+            // Mode 3: POST (POST_B on vega_fast) wrote the active tiles to
+            // hist2Tex_/rec2Tex_/out;
+            // b.histTex / b.recTex stay SRV for the warp's reads.
+            if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
+            if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+            UAVBarrier(cl, hist2Tex_);
+            UAVBarrier(cl, rec2Tex_);
+            UAVBarrier(cl, b.outTex);
+            if (!RecordCheckerWarp(cl, b, ring, runCas, err)) return false;
+            Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            // Ping-pong: new history/recurrent become the active ones.
+            if (histTex_ == b.histTex) { histTex_ = hist2Tex_; hist2Tex_ = b.histTex; }
+            if (recTex_ == b.recTex) { recTex_ = rec2Tex_; rec2Tex_ = b.recTex; }
+            UAVBarrier(cl, histTex_);
+            UAVBarrier(cl, recTex_);
+        } else
+#endif  // FSR411_LITE_1080 && FSR411_CHECKER
+        {
+            Transition(cl, b.histTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            Transition(cl, b.recTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                       D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            UAVBarrier(cl, b.histTex);
+            UAVBarrier(cl, b.recTex);
+            if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
+            if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+        }
     }
     // P4.9: stock-order RCAS after POST (provider :2502-2517). POST wrote the
     // internal temp (u2 redirect); CAS sharpens temp -> caller output. The
@@ -1591,12 +1673,17 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     }
 #endif  // FSR411_LITE_1080 && FSR411_CHECKER
     if (dbgStages_ && !ResolveTimestamps(cl, err)) return false;
-    // P4.1: restore the dispatch-start invariant - reproj leaves POST as a t9
-    // SRV, but the next frame's PRE writes it as u3 UAV. Without this the next
-    // PRE's write races a stale SRV state (undefined behavior; dropped writes
-    // and device removal seen on some drivers).
-    Transition(cl, b.reprojTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-               D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    if (!gridActive_)
+#endif
+    {
+        // P4.1: restore the dispatch-start invariant - reproj leaves POST as a t9
+        // SRV, but the next frame's PRE writes it as u3 UAV. Without this the next
+        // PRE's write races a stale SRV state (undefined behavior; dropped writes
+        // and device removal seen on some drivers).
+        Transition(cl, b.reprojTex, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
     // P4.6: restore the dispatch-start invariant for the AE target (it fed
     // PRE/POST as an SRV this frame); untouched when AE didn't run.
     if (autoExposure)

@@ -554,6 +554,10 @@ def main():
                          "plugin targets from provider/shaders/targets/*/target.json). Use --list-targets to inspect.")
     ap.add_argument("--override-shader", action="append", default=[], metavar="PIX=PATH",
                     help="Override a pass shader source path (repeatable; absolute paths allowed; for testing)")
+    ap.add_argument("--t18-std", default=None,
+                    help="Optional custom 27,392 B Standard t18 weight buffer (overrides carving from --dll)")
+    ap.add_argument("--t18-up", default=None,
+                    help="Optional custom 27,392 B UltraPerformance t18 weight buffer (overrides carving from --dll)")
     ap.add_argument("--list-targets", action="store_true", help="List available builtin and plugin targets and exit")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON (with --list-targets)")
     ap.add_argument("--vega-fix", action="store_true", help="Alias for --target vega-fix")
@@ -638,8 +642,10 @@ def main():
             print(f"  {item['name']:<12} [{item['accuracy_tier']}, {rel}]{aliases} — {item['description']}")
         return 0
 
-    if not args.dll or not args.ffx_sdk_root:
-        ap.error("--dll and --ffx-sdk-root are required unless --list-targets is set")
+    if not args.ffx_sdk_root:
+        ap.error("--ffx-sdk-root is required unless --list-targets is set")
+    if not args.dll and not (args.t18_std and args.t18_up):
+        ap.error("--dll is required unless both --t18-std and --t18-up are supplied")
 
     if args.vega_fix and args.vega_fp16:
         print("Cannot combine --vega-fix and --vega-fp16")
@@ -682,12 +688,24 @@ def main():
     manifest_path = (PUBLIC_ROOT / plugin_spec["manifest"]) if (plugin_spec and plugin_spec.get("manifest")) else LITE_MANIFEST
     manifest = json.loads(manifest_path.read_text(encoding="utf8"))
 
-    # 1. Carve t21_lite_std / t21_lite_up (and expand regions if target requests vega_fp32 or vega_fast)
-    print("== step 1/4: carve t21_lite_std/t21_lite_up from official 4.1.2 Lite DLL ==")
-    raw_t18 = carve_lite_t18(Path(args.dll), manifest["t18_size"], manifest["t18_sha256"],
-                             "t21_lite_std", 0xc04a00)
-    raw_t18_up = carve_lite_t18(Path(args.dll), LITE_UP_SIZE, LITE_UP_SHA,
-                                "t21_lite_up", 0xc24a00)
+    # 1. Load or carve t21_lite_std / t21_lite_up (and expand regions if target requests vega_fp32 or vega_fast)
+    print("== step 1/4: load/carve t21_lite_std and t21_lite_up ==")
+    if args.t18_std:
+        raw_t18 = Path(args.t18_std).read_bytes()[:manifest["t18_size"]]
+        if len(raw_t18) != manifest["t18_size"]:
+            raise ValueError(f"--t18-std must be at least {manifest['t18_size']} B, got {len(raw_t18)}")
+        print(f"  loaded custom t21_lite_std ({len(raw_t18)} B) from {args.t18_std}, sha256={hashlib.sha256(raw_t18).hexdigest()[:16]}...")
+    else:
+        raw_t18 = carve_lite_t18(Path(args.dll), manifest["t18_size"], manifest["t18_sha256"],
+                                 "t21_lite_std", 0xc04a00)
+    if args.t18_up:
+        raw_t18_up = Path(args.t18_up).read_bytes()[:LITE_UP_SIZE]
+        if len(raw_t18_up) != LITE_UP_SIZE:
+            raise ValueError(f"--t18-up must be at least {LITE_UP_SIZE} B, got {len(raw_t18_up)}")
+        print(f"  loaded custom t21_lite_up ({len(raw_t18_up)} B) from {args.t18_up}, sha256={hashlib.sha256(raw_t18_up).hexdigest()[:16]}...")
+    else:
+        raw_t18_up = carve_lite_t18(Path(args.dll), LITE_UP_SIZE, LITE_UP_SHA,
+                                    "t21_lite_up", 0xc24a00)
     if t18_layout == "vega_fp32":
         t18 = expand_t18_vega_opt(raw_t18)
         t18_up = expand_t18_vega_opt(raw_t18_up)
@@ -1055,7 +1073,10 @@ def main():
             out = dxbc_dir / f"grid_pre_cs{cs}.dxbc"
             cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_prepass",
                      "-O3", "-no-warnings", "-enable-16bit-types",
-                     f"-DFFX_MLSR_COLORSPACE={cs}", *pre_defines_for(1)]
+                     f"-DFFX_MLSR_COLORSPACE={cs}",
+                     *pre_defines_for(1),
+                     "-DVEGA_FAST_DILATE_MODE=1",
+                     "-DVEGA_FAST_HISTORY_MODE=2"]
             jobs.append(dxc_cache.CompileJob(
                 key=("grid_pre", cs), src=grid_pre_src,
                 args=tuple(cargs), out=out, verify_vega=False,
@@ -1070,16 +1091,21 @@ def main():
             args=tuple(cargs), out=out, verify_vega=False, label="grid_posta",
         ))
         for cs in (0, 1, 2, 3):
-            out = dxbc_dir / f"grid_postb_cs{cs}.dxbc"
-            cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
-                     "-O3", "-no-warnings", "-enable-16bit-types",
-                     f"-DFFX_MLSR_COLORSPACE={cs}", "-DLITE_K=1", "-DLITE_UP=0",
-                     "-I", str(SHADERS)]
-            jobs.append(dxc_cache.CompileJob(
-                key=("grid_postb", cs), src=grid_postb_src,
-                args=tuple(cargs), out=out, verify_vega=False,
-                label=f"grid_postb_cs{cs}",
-            ))
+            for gg, tag, key_name in ((0, "", "grid_postb"), (1, "_gg", "grid_postb_gg")):
+                out = dxbc_dir / f"grid_postb{tag}_cs{cs}.dxbc"
+                cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
+                         "-O3", "-no-warnings", "-enable-16bit-types",
+                         f"-DFFX_MLSR_COLORSPACE={cs}", "-DLITE_K=1", "-DLITE_UP=0",
+                         "-DVEGA_FAST_DILATE_MODE=1",
+                         "-DVEGA_FAST_POST_KERNEL=1",
+                         f"-DVEGA_FAST_GHOST_GUARD={gg}",
+                         "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_LOW_RES_MV=1",
+                         "-I", str(SHADERS)]
+                jobs.append(dxc_cache.CompileJob(
+                    key=(key_name, cs), src=grid_postb_src,
+                    args=tuple(cargs), out=out, verify_vega=False,
+                    label=f"grid_postb{tag}_cs{cs}",
+                ))
 
     try:
         blobs_by_key, n_hits, n_compiled = dxc_cache.compile_batch(
@@ -1422,6 +1448,8 @@ def main():
         emit_grid_array("fsr411_grid_posta_dxbc", blobs_by_key[("grid_posta", 0)])
         for cs in (0, 1, 2, 3):
             emit_grid_array(f"fsr411_grid_postb_cs{cs}", blobs_by_key[("grid_postb", cs)])
+        for cs in (0, 1, 2, 3):
+            emit_grid_array(f"fsr411_grid_postb_gg_cs{cs}", blobs_by_key[("grid_postb_gg", cs)])
 
         grid_cpp.append('extern "C" const struct fsr411_grid_blob fsr411_grid_pre_blobs[4] = {')
         for cs in (0, 1, 2, 3):
@@ -1435,6 +1463,11 @@ def main():
             sym = f"fsr411_grid_postb_cs{cs}"
             grid_cpp.append(f"    {{ {sym}, {sym}_size }},")
         grid_cpp.append("};")
+        grid_cpp.append('extern "C" const struct fsr411_grid_blob fsr411_grid_postb_gg_blobs[4] = {')
+        for cs in (0, 1, 2, 3):
+            sym = f"fsr411_grid_postb_gg_cs{cs}"
+            grid_cpp.append(f"    {{ {sym}, {sym}_size }},")
+        grid_cpp.append("};")
         (gen / "grid_blobs.cpp").write_text("\n".join(grid_cpp) + "\n", encoding="utf8")
         grid_hdr = [
             "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
@@ -1444,6 +1477,7 @@ def main():
             "extern const struct fsr411_grid_blob fsr411_grid_pre_blobs[4];",
             "extern const struct fsr411_grid_blob fsr411_grid_posta_blob;",
             "extern const struct fsr411_grid_blob fsr411_grid_postb_blobs[4];",
+            "extern const struct fsr411_grid_blob fsr411_grid_postb_gg_blobs[4];",
             "#ifdef __cplusplus\n}\n#endif",
             "",
         ]

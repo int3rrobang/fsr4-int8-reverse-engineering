@@ -8,7 +8,7 @@
 // int8 pv channels to u11[0] it runs CT2D inline (exact FP32 weights at
 // W_CT_F32 / raw int32 biases at B_CT_RAW, same math as lite_postpass_b_ct32)
 // for all 4 subpixels of each cell and writes:
-//   u4 rw_steer    (RGBA16F, steerW x steerH = 2*workW x 2*workH): (corr, sfx, sfy, bf)
+//   u4 rw_steer    (RGBA8_UNORM, steerW x steerH = 2*workW x 2*workH): (corr, sfx, sfy, bf)
 //   u5 rw_rec_grid (RGBA8_UNORM, steerW x steerH): sigmoid(rec[0..3])
 // POST_B_GRID then bilinearly upsamples both grids to full output resolution.
 //
@@ -131,7 +131,8 @@ void EmitCT2D(uint4 pvr, int cix, int ciy)
         float sfx = 2.0f * sigmoid_f(cf[1]);
         float sfy = 2.0f * sigmoid_f(cf[2]);
         float bf = sigmoid_f(cf[3]);
-        rw_steer[tid2] = float4(corr, sfx, sfy, bf);
+        // RGBA8_UNORM packing: corr in [-1,1], sfx/sfy in [0,2], bf in [0,1].
+        rw_steer[tid2] = float4(corr * 0.5f + 0.5f, sfx * 0.5f, sfy * 0.5f, bf);
         rw_rec_grid[tid2] = (half4)rec;
     }
 }

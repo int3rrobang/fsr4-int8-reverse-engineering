@@ -505,7 +505,8 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         // + reprojTex blend -> u1/u2/u6).
         const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
         ID3D12PipelineState* psoA = postAGridPSO_;
-        ID3D12PipelineState* psoB = postBGridPSO_[cs] ? postBGridPSO_[cs] : postBGridPSO_[0];
+        ID3D12PipelineState* const* postBArr = (ghostGuardMode_ > 0) ? postBGridGgPSO_ : postBGridPSO_;
+        ID3D12PipelineState* psoB = postBArr[cs] ? postBArr[cs] : postBArr[0];
         if (!psoA || !psoB || !steerTex_ || !recGridTex_)
             FSR411_THROW(err, "neural grid shells missing");
         const uint32_t dxA = (gridW_ + 31u) / 32u;
@@ -515,23 +516,21 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         cl->Dispatch(dxA, dyA, dz);
         TsMark(cl);
         UAVBarrier(cl, steerTex_);
-        UAVBarrier(cl, recGridTex_);
         Transition(cl, steerTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        Transition(cl, recGridTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         if (dbgStages_ && !RecordStageCopy(cl, 9, err)) return false;
+        cl->SetComputeRootSignature(rootPre_);
+        cl->SetComputeRootDescriptorTable(0, hGpu);
+        cl->SetComputeRootDescriptorTable(1, hSrv);
+        cl->SetComputeRootConstantBufferView(2, (activePostCbv_ ? activePostCbv_ : postCbv1_)->GetGPUVirtualAddress());
         cl->SetPipelineState(psoB);
         TsMark(cl);
         cl->Dispatch(dx, dy, dz);
         TsMark(cl);
-        // Restore dispatch-start invariant: grids idle as UAV.
+        // Restore dispatch-start invariant: steerTex_ idle as UAV.
         Transition(cl, steerTex_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        Transition(cl, recGridTex_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         UAVBarrier(cl, steerTex_);
-        UAVBarrier(cl, recGridTex_);
         return true;
     }
 #endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST

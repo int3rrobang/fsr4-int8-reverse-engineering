@@ -611,15 +611,20 @@ private:
     // Shells are created lazily by EnsureGridShells only when enabled; the
     // default and checkerboard paths stay byte-identical.
     int neuralGridMode_ = 0;
+    int ghostGuardMode_ = 0;
     bool gridShellsBuilt_ = false;
     bool gridActive_ = false;             // latched per frame in RecordFrameDispatch
     uint32_t gridW_ = 0, gridH_ = 0;      // workW x workH reduced cells
     uint32_t steerW_ = 0, steerH_ = 0;    // 2*workW x 2*workH steer grid
-    ID3D12Resource* steerTex_ = nullptr;    // RGBA16F steer grid (u4/t10)
-    ID3D12Resource* recGridTex_ = nullptr;  // RGBA8_UNORM rec grid (u5/t11)
+    ID3D12Resource* steerTex_ = nullptr;    // RGBA8_UNORM steer grid (u4/t10)
+    ID3D12Resource* recGridTex_ = nullptr;  // RGBA8_UNORM rec grid prev (PRE t4)
+    ID3D12Resource* recGrid2Tex_ = nullptr; // RGBA8_UNORM rec grid curr (POST_A u5)
+    ID3D12Resource* gridHistTex_ = nullptr;  // R10G10B10A2_UNORM history prev (PRE/POST_B t0)
+    ID3D12Resource* gridHist2Tex_ = nullptr; // R10G10B10A2_UNORM history curr (POST_B u1)
     ID3D12PipelineState* preGridPSO_[4] = {};   // [colorspace]
     ID3D12PipelineState* postAGridPSO_ = nullptr;
     ID3D12PipelineState* postBGridPSO_[4] = {}; // [colorspace]
+    ID3D12PipelineState* postBGridGgPSO_[4] = {}; // [colorspace], 9-tap ghost-guard
     bool EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* err);
     void ReleaseGridShells();
 #endif

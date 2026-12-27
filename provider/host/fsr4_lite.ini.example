@@ -58,6 +58,10 @@ preset = default
 # neural_grid: 0 = off; 1 = 0.5x strided neural grid (vega-fast only;
 # takes precedence over reuse_mode when enabled, falls back to 0 elsewhere)
 #neural_grid = 0
+#
+# ghost_guard: optional 3x3 temporal neighborhood clamp PSO for fast_grid POST_B
+# (vega-fast only; 0 = off / zero-overhead untouched POST_B, 1 = 9-tap 3x3 clamp)
+#ghost_guard = 0
 
 # Equivalent environment variables (always override this file and the UI):
 #   FSR411_REUSE_MODE=0|1|3
@@ -67,3 +71,4 @@ preset = default
 #   FSR411_CHECKER_FEATHER=<int>
 #   FSR411_FRAME_SKIP=<int >= 0>
 #   FSR411_NEURAL_GRID=0|1
+#   FSR411_GHOST_GUARD=0|1

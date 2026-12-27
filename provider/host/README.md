@@ -54,7 +54,8 @@ dependency and links the MinGW runtime statically (MSVC static CRT).
 
 Presets: `default`, `reuse` (mode 1), `checkerboard` (mode 3),
 `adaptive_checkerboard` (mode 3 + `checker_adapt=1` + `checker_feather=2`),
-`fast_grid` (`neural_grid=1`, `0.5x` strided U-Net + full-res PRE/POST_B,
+`fast_grid` (`neural_grid=1`, `0.5x` noreproj PRE + `0.5x` strided U-Net +
+`0.5x` recurrent + `R10G10B10A2` history + 1px/thread `cross5` POST_B,
 compiled for `vega-fast` only).
 Per-knob keys (`reuse_mode`, `checker_adapt`, `checker_adapt_log`,
 `checker_feather`, `checker_adapt_thr`, `frame_skip`, `neural_grid`) override
