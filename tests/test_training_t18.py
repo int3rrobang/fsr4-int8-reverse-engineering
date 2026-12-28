@@ -16,6 +16,12 @@ if str(TRAINING_DIR) not in sys.path:
 
 from t18_io import INT8_LAYERS, T18_SIZE, pack_t18, parse_t18
 from lite_numpy_ref import run_post_numpy, run_pre_numpy, run_unet_numpy, unpack_r11g11b10f
+from prepare_s2r_hdr import (
+    convert_s2r_depth_to_inv,
+    convert_s2r_flow_to_px,
+    select_stratified_scenes,
+    verify_scene_warp,
+)
 
 
 def _make_random_t18(seed: int = 7) -> bytes:
@@ -77,6 +83,84 @@ class TestTrainingT18(unittest.TestCase):
     def test_all_training_modules_compile_cleanly(self) -> None:
         for py in sorted(TRAINING_DIR.glob("*.py")):
             py_compile.compile(str(py), doraise=True)
+
+    def test_s2r_hdr_flow_depth_and_warp_conventions(self) -> None:
+        # Synthetic 128x160 HDR frame shifted by (+6 px X, -4 px Y) between f0 and f1
+        # curr_ndc - prev_ndc: dx_curr=+6 -> flow_R = +2*6/W; dy_curr=-4 (Y-down -> +4 Y-up) -> flow_G = +2*4/H
+        h, w = 128, 160
+        yy, xx = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
+        f0 = np.stack([
+            0.2 + 1.8 * (0.5 + 0.5 * np.sin(xx * 0.25) * np.cos(yy * 0.20)),
+            0.1 + 1.2 * (0.5 + 0.5 * np.cos(xx * 0.18 + yy * 0.15)),
+            0.3 + 2.5 * ((np.sin(xx * 0.35) > 0.7).astype(np.float32)),
+        ], axis=-1).astype(np.float16)
+        # f1(x, y) = f0(x - 6, y + 4)  => backward displacement (curr -> prev) is (-6, +4)
+        f1 = np.roll(np.roll(f0, shift=6, axis=1), shift=-4, axis=0)
+        flow_rgb = np.zeros((h, w, 3), dtype=np.float32)
+        flow_rgb[..., 0] = +2.0 * 6.0 / float(w)   # R -> dx_px = -0.5 * R * W = -6
+        flow_rgb[..., 1] = +2.0 * 4.0 / float(h)   # G -> dy_px = +0.5 * G * H = +4
+        mv_px = convert_s2r_flow_to_px(flow_rgb)
+        np.testing.assert_allclose(mv_px[..., 0], -6.0, atol=1e-4)
+        np.testing.assert_allclose(mv_px[..., 1], +4.0, atol=1e-4)
+
+        nw, ww = verify_scene_warp(np.stack([f0, f1], axis=0), np.stack([mv_px, mv_px], axis=0).astype(np.float16))
+        self.assertLess(ww, nw * 0.15)
+
+        # Depth inversion: closer (smaller cm) -> larger inv_depth; sky (>=60000) -> 0.0
+        dep_rgb = np.zeros((2, 3, 3), dtype=np.float32)
+        dep_rgb[0, 0, 0] = 200.0
+        dep_rgb[0, 1, 0] = 2000.0
+        dep_rgb[0, 2, 0] = 65504.0
+        inv_d = convert_s2r_depth_to_inv(dep_rgb)
+        self.assertGreater(inv_d[0, 0], inv_d[0, 1])
+        self.assertGreater(inv_d[0, 1], 0.0)
+        self.assertEqual(inv_d[0, 2], 0.0)
+
+    def test_s2r_hdr_stratified_scene_selection(self) -> None:
+        scenes = (
+            [f"scene_{i}_FM" for i in range(20)]
+            + [f"scene_{20 + i}_FM_Shake" for i in range(20)]
+            + [f"scene_{40 + i}_LM" for i in range(20)]
+            + [f"scene_{60 + i}_LM_Shake" for i in range(20)]
+        )
+        tr, va = select_stratified_scenes(scenes, n_train=24, n_val=4)
+        self.assertEqual(len(tr), 24)
+        self.assertEqual(len(va), 4)
+        self.assertEqual(len(set(tr) & set(va)), 0)
+        # All 4 motion categories represented in train
+        cats = {"_".join(s.split("_")[2:]) for s in tr}
+        self.assertEqual(cats, {"FM", "FM_Shake", "LM", "LM_Shake"})
+
+    def test_locked_ood_scenes_strictly_disjoint_and_r11g11b10_roundtrip(self) -> None:
+        import importlib.util
+
+        ood_path = TRAINING_DIR.parent / "provider" / "scripts" / "build_ood_clips.py"
+        spec = importlib.util.spec_from_file_location("build_ood_clips", ood_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        scenes = (
+            [f"scene_{i}_FM" for i in range(40)]
+            + [f"scene_{40 + i}_FM_Shake" for i in range(40)]
+            + [f"scene_{80 + i}_LM" for i in range(40)]
+            + [f"scene_{120 + i}_LM_Shake" for i in range(40)]
+        )
+        tr, va = select_stratified_scenes(scenes, n_train=30, n_val=4)
+        ood = mod.select_locked_ood_scenes(scenes, exclude_train=30, exclude_val=4)
+        ood_names = [s for s, _ in ood]
+        self.assertEqual(len(ood), 6)
+        self.assertEqual(len(set(ood_names)), 6)
+        self.assertEqual(len(set(ood_names) & (set(tr) | set(va))), 0)
+        self.assertEqual(sum(1 for _, m in ood if m == "static"), 1)
+        cats = {"_".join(s.split("_")[2:]) for s in ood_names}
+        self.assertEqual(cats, {"FM", "FM_Shake", "LM", "LM_Shake"})
+
+        # R11G11B10F encode -> unpack round-trip across shadows, midtones, and bright HDR
+        vals = np.array([[[0.0, 0.0, 0.0], [0.015, 0.18, 1.5], [12.0, 128.0, 400.0]]], dtype=np.float32)
+        packed = mod.encode_r11g11b10(vals)
+        unpacked = unpack_r11g11b10f(packed)
+        np.testing.assert_allclose(unpacked, vals, rtol=0.05, atol=1e-4)
 
 
 if __name__ == "__main__":

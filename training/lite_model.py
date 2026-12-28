@@ -43,6 +43,7 @@ class LiteArchConfig:
     rec_grid: str = "full"            # "full" | "half"
     hist_fmt: str = "fp16"            # "fp16" | "r11g11b10f"
     is_up: bool = False               # False: post_dw shift=8; True: shift=7
+    ghost_guard: bool = False         # True: 3x3 LR neighborhood clamp on reproj (POST_B VEGA_FAST_GHOST_GUARD)
 
     @classmethod
     def from_preset(cls, name: str) -> "LiteArchConfig":
@@ -431,6 +432,7 @@ class LiteUpscaler(nn.Module):
         reset: bool = False,
         exposure: Optional[torch.Tensor] = None,
         prev_exposure: Optional[torch.Tensor] = None,
+        ghost_guard: Optional[bool] = None,
     ) -> Dict[str, torch.Tensor]:
         """Run one full Lite frame. All tensors NCHW float32."""
         b, _, h_lr, w_lr = lr_color.shape
@@ -478,12 +480,10 @@ class LiteUpscaler(nn.Module):
                 reproj_pre = torch.where(bad_pre.unsqueeze(1), torch.zeros_like(reproj_pre), reproj_pre)
 
             # POST_B still needs full-res 1-tap bilinear warped history (no reprojTex roundtrip)
-            vel_full = self._dilate_mv(lr_depth, lr_mv, xx_full, yy_full, origin_x, origin_y, inv_sx, inv_sy)
             if reset:
-                reproj_for_post, _ = self._upscale_input_4tap(
-                    lr_mulaw, xx_full, yy_full, origin_x, origin_y, inv_sx, inv_sy, scale_x, scale_y, jitter
-                )
+                reproj_for_post = None  # HLSL POST_B sets `if (!haveReproj) reproj = up;`
             else:
+                vel_full = self._dilate_mv(lr_depth, lr_mv, xx_full, yy_full, origin_x, origin_y, inv_sx, inv_sy)
                 h_full, _, bad_full = self._warp_history(
                     history, recurrent, vel_full, xx_full, yy_full, out_hw, exposure, prev_exposure, "bilinear"
                 )
@@ -644,8 +644,11 @@ class LiteUpscaler(nn.Module):
             base_y = torch.round(lr_fy).long()
             taps = ((-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1))
 
+        use_gg = self.cfg.ghost_guard if ghost_guard is None else bool(ghost_guard)
         up = torch.zeros(b, 3, h_out, w_out, device=device, dtype=dtype)
         tw = torch.zeros(b, 1, h_out, w_out, device=device, dtype=dtype)
+        cmin: Optional[torch.Tensor] = None
+        cmax: Optional[torch.Tensor] = None
         for dx, dy in taps:
             px = base_x + dx
             py = base_y + dy
@@ -654,8 +657,31 @@ class LiteUpscaler(nn.Module):
             t = xd * (xd * sfx2 + yd * cc) + (yd * yd) * sfy2
             g = torch.exp2((GAUSS_K_POST * t).clamp(-80.0, 0.0))
             tw = tw + g
-            up = up + _gather_2d(lr_mulaw, px, py, zero_oob=False) * g
+            tap_col = _gather_2d(lr_mulaw, px, py, zero_oob=False)
+            up = up + tap_col * g
+            if use_gg:
+                cmin = tap_col if cmin is None else torch.minimum(cmin, tap_col)
+                cmax = tap_col if cmax is None else torch.maximum(cmax, tap_col)
+        if use_gg and self.cfg.post_kernel == "cross5":
+            # Exact match to lite_postpass_b_grid_vega_fast.hlsl: full 3x3 neighborhood includes 4 diagonals
+            for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                diag_col = _gather_2d(lr_mulaw, base_x + dx, base_y + dy, zero_oob=False)
+                cmin = torch.minimum(cmin, diag_col)
+                cmax = torch.maximum(cmax, diag_col)
         up = up / tw.clamp_min(1e-12)
+        if reproj_for_post is None:
+            reproj_for_post = up
+
+        if use_gg and (not reset) and cmin is not None and cmax is not None:
+            span = cmax - cmin
+            pad = torch.maximum(torch.full_like(span, 0.03), span * 0.25)
+            lo = (cmin - pad).clamp_min(0.0)
+            hi = cmax + pad
+            clamped = torch.minimum(torch.maximum(reproj_for_post, lo), hi)
+            excess = torch.maximum(lo - reproj_for_post, reproj_for_post - hi).clamp_min(0.0)
+            e_max = excess.amax(dim=1, keepdim=True)
+            clamp_alpha = (e_max * 12.0).clamp(0.0, 1.0)
+            reproj_for_post = reproj_for_post + (clamped - reproj_for_post) * clamp_alpha
 
         res_mulaw = up * (1.0 - bf) + reproj_for_post * bf
         if self.cfg.hist_fmt == "r10g10b10a2":
@@ -672,6 +698,7 @@ class LiteUpscaler(nn.Module):
             "history": new_hist,
             "recurrent": new_rec,
             "steer": steer,
+            "steer_grid": steer_grid,
         }
 
     def forward_sequence(
@@ -683,6 +710,7 @@ class LiteUpscaler(nn.Module):
         out_hw: Tuple[int, int],
         exposure: Optional[torch.Tensor] = None,
         warmup_no_grad: int = 0,
+        ghost_guard: Optional[bool] = None,
     ) -> Dict[str, torch.Tensor]:
         """Unrolled multi-frame BPTT over a sequence `(B, T, C, H_lr, W_lr)`.
 
@@ -701,6 +729,7 @@ class LiteUpscaler(nn.Module):
         outs_lin: List[torch.Tensor] = []
         outs_mu: List[torch.Tensor] = []
         steers: List[torch.Tensor] = []
+        steer_grids: List[torch.Tensor] = []
         prev_exp = None
         for t in range(t_len):
             exp_t = exposure[:, t] if exposure is not None else torch.ones(b, device=device, dtype=dtype)
@@ -717,6 +746,7 @@ class LiteUpscaler(nn.Module):
                         reset=(t == 0),
                         exposure=exp_t,
                         prev_exposure=prev_exp if prev_exp is not None else exp_t,
+                        ghost_guard=ghost_guard,
                     )
                 history = res["history"].detach()
                 recurrent = res["recurrent"].detach()
@@ -732,6 +762,7 @@ class LiteUpscaler(nn.Module):
                     reset=(t == 0),
                     exposure=exp_t,
                     prev_exposure=prev_exp if prev_exp is not None else exp_t,
+                    ghost_guard=ghost_guard,
                 )
                 history = res["history"]
                 recurrent = res["recurrent"]
@@ -739,9 +770,11 @@ class LiteUpscaler(nn.Module):
             outs_lin.append(res["out_linear"])
             outs_mu.append(res["out_mulaw"])
             steers.append(res["steer"])
+            steer_grids.append(res["steer_grid"])
 
         return {
             "out_linear": torch.stack(outs_lin, dim=1),
             "out_mulaw": torch.stack(outs_mu, dim=1),
             "steer": torch.stack(steers, dim=1),
+            "steer_grid": torch.stack(steer_grids, dim=1),
         }
