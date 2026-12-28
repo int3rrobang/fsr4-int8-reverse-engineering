@@ -177,9 +177,13 @@ bool Provider::EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* e
             FSR411_THROW(err, std::string("create grid PSO: ") + what);
         return true;
     };
+    // Class blob set: 0=C1080, 1=C2160, 2=C4320 (PRE/POST_A carry
+    // class-dependent scratch strides; POST_B is resolution-agnostic).
+    const int gridCls = (imgClass_ == ImgClass::C4320) ? 2
+                      : (imgClass_ == ImgClass::C2160) ? 1 : 0;
     for (int cs = 0; cs < 4; ++cs)
-        if (!makePso(rootPre_, fsr411_grid_pre_blobs[cs], &preGridPSO_[cs], "pre")) return false;
-    if (!makePso(rootPost_, fsr411_grid_posta_blob, &postAGridPSO_, "posta")) return false;
+        if (!makePso(rootPre_, fsr411_grid_pre_blobs[gridCls][cs], &preGridPSO_[cs], "pre")) return false;
+    if (!makePso(rootPost_, fsr411_grid_posta_blobs[gridCls], &postAGridPSO_, "posta")) return false;
     for (int cs = 0; cs < 4; ++cs) {
         if (!makePso(rootPre_, fsr411_grid_postb_blobs[cs], &postBGridPSO_[cs], "postb")) return false;
         if (!makePso(rootPre_, fsr411_grid_postb_gg_blobs[cs], &postBGridGgPSO_[cs], "postb_gg")) return false;
@@ -1525,7 +1529,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
 #if FSR411_CHECKER
         checkerNow = checkerActive_;
 #endif
-        if (neuralGridMode_ > 0 && imgClass_ == ImgClass::C1080 &&
+        if (neuralGridMode_ > 0 &&
             !isDrs_ && !isUltraPerformance_ && !checkerNow && !reuseMode_ &&
             uw8 >= 64u && uh8 >= 64u) {
             if (!gridShellsBuilt_ && !EnsureGridShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err))
