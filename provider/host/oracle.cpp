@@ -55,8 +55,11 @@ static constexpr uint64_t kDispatchUpscale = 0x00010001ull;
 static constexpr uint64_t kQueryGetVersions = 4ull;
 
 // FfxApiSurfaceFormat
+static constexpr uint32_t kFormatR16G16B16A16Float = 4;
 static constexpr uint32_t kFormatR11G11B10Float = 16;
 static constexpr uint32_t kFormatR16G16Float = 18;
+static constexpr uint32_t kFormatR16Float = 21;
+static constexpr uint32_t kFormatR8Unorm = 25;
 static constexpr uint32_t kFormatR32Float = 28;
 
 // FfxApiResourceType / FfxApiResourceState
@@ -65,6 +68,7 @@ static constexpr uint32_t kStateUnorderedAccess = 2;  // 1 << 1
 static constexpr uint32_t kStateComputeRead = 4;      // 1 << 2
 
 // FfxApiCreateContextUpscaleFlags
+static constexpr uint32_t kCreateEnableHdr = 0x1;                 // 1 << 0
 static constexpr uint32_t kCreateEnableAutoExposure = 0x20;       // 1 << 5
 static constexpr uint32_t kCreateEnableDynamicResolution = 0x40;  // 1 << 6
 static constexpr uint32_t kCreateEnableNonLinearColorspace = 0x100;  // 1 << 8
@@ -154,6 +158,11 @@ struct Options {
     int frames = 2;
     bool drs = false;
     bool ae = false;
+    bool hdr = false;
+    std::string colorFormat = "r11g11b10";  // r11g11b10 | rgba16f
+    std::string exposureFormat;             // empty | r32f | r16f | rgba16f
+    bool exposure1x1 = false;               // 1x1 exposure texture (OptiScaler AE layout) instead of 2x1
+    float exposureValue = 1.0f;             // value written into the exposure texture
     bool stages = false;
     bool json = false;
     bool reportDiff = false;
@@ -464,6 +473,11 @@ static void PrintUsage(FILE* f) {
         "                        warns and continues unlocked when unavailable)\n"
         "  --drs                 enable dynamic resolution create flag\n"
         "  --ae                  enable auto-exposure create flag\n"
+        "  --hdr                 enable HDR create flag (HDR | DepthInverted, like the XeSS/DLSS path)\n"
+        "  --color-format <f>    r11g11b10 (default) | rgba16f (DLSS/XeSS-style HDR float input)\n"
+        "  --exposure-format <f> none (default) | r32f | r16f | rgba16f | r8unorm (exposure texture = 1.0)\n"
+        "  --exposure-1x1        make the exposure texture 1x1 (OptiScaler AE layout) instead of 2x1\n"
+        "  --exposure-value <f>  value written into the exposure texture (default 1.0)\n"
         "  --colorspace 0|1|2|3  0=LINEAR 1=NON_LINEAR 2=SRGB 3=PQ\n"
         "  --sharpen <float>     enable sharpening with the given sharpness\n"
         "  --mv x,y              constant motion vector (default 0,0)\n"
@@ -862,6 +876,13 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
     r.dll_name = BaseName(dllPath);
     r.warmup_frames = o.warmup;
 
+    struct ClipFrameParam {
+        float jx = 0.0f;
+        float jy = 0.0f;
+        float preExposure = 1.0f;
+    };
+    std::vector<ClipFrameParam> clipFrameParams;
+
     if (!o.clipDir.empty()) {
         const size_t expected = (size_t)o.renderW * (size_t)o.renderH * 4;
         for (int f = 0; f < o.frames; ++f) {
@@ -875,6 +896,21 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
                     r.setup_error = true;
                     r.error = "clip-dir: missing or wrong-size file " + p.string();
                     return r;
+                }
+            }
+        }
+        std::filesystem::path fpPath = std::filesystem::path(o.clipDir) / "frame_params.txt";
+        std::error_code ec;
+        if (std::filesystem::exists(fpPath, ec)) {
+            std::ifstream fpin(fpPath);
+            std::string line;
+            while (std::getline(fpin, line)) {
+                size_t pos = line.find_first_not_of(" \t\r\n");
+                if (pos == std::string::npos || line[pos] == '#') continue;
+                ClipFrameParam fp{};
+                if (sscanf(line.c_str() + pos, "%f %f %f", &fp.jx, &fp.jy, &fp.preExposure) >= 2) {
+                    if (!(fp.preExposure > 0.0f)) fp.preExposure = 1.0f;
+                    clipFrameParams.push_back(fp);
                 }
             }
         }
@@ -1125,6 +1161,47 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
 
     // Per-frame synthetic inputs are generated and uploaded inside the loop.
     std::vector<uint8_t> colorBytes, depthBytes, mvBytes;
+    // Optional 1x1 game-style exposure texture (value 1.0) in a chosen float format.
+    ComPtr<ID3D12Resource> expoTex;
+    uint32_t expoFfxFmt = 0;
+    if (!o.exposureFormat.empty()) {
+        // 2x1 like the game's own exposure texture: texel 0 = current, texel 1 = previous
+        // (the PRE shader reads [int2(1,0)] as the previous exposure).
+        std::vector<uint8_t> eb(256, 0);
+        DXGI_FORMAT ef = DXGI_FORMAT_R32_FLOAT;
+        const float ev = o.exposureValue;
+        if (o.exposureFormat == "r32f") {
+            const float ones[2] = {ev, ev};
+            memcpy(eb.data(), ones, sizeof(ones));
+            expoFfxFmt = kFormatR32Float;
+        } else if (o.exposureFormat == "r16f") {
+            const uint16_t one = FloatToHalf(ev);
+            for (int c = 0; c < 2; ++c) memcpy(eb.data() + c * 2, &one, 2);
+            ef = DXGI_FORMAT_R16_FLOAT;
+            expoFfxFmt = kFormatR16Float;
+        } else if (o.exposureFormat == "r8unorm") {
+            // DLSS path with the game's own exposure: 1x1 R8_UNORM (quantized).
+            float c01 = ev < 0.0f ? 0.0f : (ev > 1.0f ? 1.0f : ev);
+            const uint8_t u = (uint8_t)(c01 * 255.0f + 0.5f);
+            eb[0] = u; eb[1] = u;
+            ef = DXGI_FORMAT_R8_UNORM;
+            expoFfxFmt = kFormatR8Unorm;
+        } else {
+            const uint16_t one = FloatToHalf(ev);
+            for (int c = 0; c < 8; ++c) memcpy(eb.data() + c * 2, &one, 2);
+            ef = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            expoFfxFmt = kFormatR16G16B16A16Float;
+        }
+        const UINT expoW = o.exposure1x1 ? 1u : 2u;
+        expoTex = MakeTex(ef, expoW, 1, false, eb, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!expoTex) {
+            r.setup_error = true;
+            r.error = "exposure texture creation failed";
+            CloseHandle(fenceEvent);
+            FreeLibrary(h);
+            return r;
+        }
+    }
     std::vector<uint8_t> zeroOut((size_t)ow * oh * 4, 0);
     ComPtr<ID3D12Resource> outTex = MakeTex(DXGI_FORMAT_R11G11B10_FLOAT, ow, oh, true,
                                             zeroOut, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -1176,6 +1253,7 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         _putenv("ORACLE_STAGES=");
 
     uint32_t createFlags = 0;
+    if (o.hdr) createFlags |= kCreateEnableHdr;
     if (o.ae) createFlags |= kCreateEnableAutoExposure;
     if (o.drs) createFlags |= kCreateEnableDynamicResolution;
     if (o.colorspace == 1) createFlags |= kCreateEnableNonLinearColorspace;
@@ -1218,8 +1296,29 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         fr.frame = f;
 
         GenFrameInputs(o, logical, rw, rh, colorBytes, depthBytes, mvBytes);
+        // rgba16f: decode the R11G11B10 words and store the same float values
+        // as half4 (exact: R11G11B10's 6/6/5-bit mantissas fit in half).
+        DXGI_FORMAT colorDxgi = DXGI_FORMAT_R11G11B10_FLOAT;
+        uint32_t colorFfxFmt = kFormatR11G11B10Float;
+        if (o.colorFormat == "rgba16f") {
+            const size_t npix = (size_t)rw * rh;
+            std::vector<uint8_t> rgba(npix * 8, 0);
+            const uint16_t oneHalf = FloatToHalf(1.0f);
+            for (size_t i = 0; i < npix; ++i) {
+                uint32_t w;
+                memcpy(&w, colorBytes.data() + i * 4, 4);
+                const RGB c = DecodeR11G11B10(w);
+                const uint16_t hr = FloatToHalf(c.r), hg = FloatToHalf(c.g), hb = FloatToHalf(c.b);
+                uint8_t* d = rgba.data() + i * 8;
+                memcpy(d + 0, &hr, 2); memcpy(d + 2, &hg, 2);
+                memcpy(d + 4, &hb, 2); memcpy(d + 6, &oneHalf, 2);
+            }
+            colorBytes.swap(rgba);
+            colorDxgi = DXGI_FORMAT_R16G16B16A16_FLOAT;
+            colorFfxFmt = kFormatR16G16B16A16Float;
+        }
         ComPtr<ID3D12Resource> colorTex = MakeTex(
-            DXGI_FORMAT_R11G11B10_FLOAT, rw, rh, false, colorBytes,
+            colorDxgi, rw, rh, false, colorBytes,
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         ComPtr<ID3D12Resource> depthTex = MakeTex(
             DXGI_FORMAT_R32_FLOAT, rw, rh, false, depthBytes,
@@ -1236,10 +1335,10 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         DispU dd{};
         dd.h.type = kDispatchUpscale;
         dd.commandList = list.Get();
-        dd.color = MakeRes(colorTex.Get(), kFormatR11G11B10Float, rw, rh, kStateComputeRead);
+        dd.color = MakeRes(colorTex.Get(), colorFfxFmt, rw, rh, kStateComputeRead);
         dd.depth = MakeRes(depthTex.Get(), kFormatR32Float, rw, rh, kStateComputeRead);
         dd.motionVectors = MakeRes(mvTex.Get(), kFormatR16G16Float, rw, rh, kStateComputeRead);
-        dd.exposure = Res{};
+        dd.exposure = expoTex ? MakeRes(expoTex.Get(), expoFfxFmt, o.exposure1x1 ? 1u : 2u, 1, kStateComputeRead) : Res{};
         dd.reactive = Res{};
         dd.transparencyAndComposition = Res{};
         dd.output = MakeRes(outTex.Get(), kFormatR11G11B10Float, ow, oh, kStateUnorderedAccess);
@@ -1253,6 +1352,11 @@ static RunResult RunProvider(const Options& o, const std::string& dllPath,
         dd.sharpness = o.hasSharpen ? o.sharpen : 0.0f;
         dd.frameTimeDelta = 16.666f;
         dd.preExposure = 1.0f;
+        if (logical >= 0 && (size_t)logical < clipFrameParams.size()) {
+            dd.jitterOffset = {clipFrameParams[(size_t)logical].jx,
+                               clipFrameParams[(size_t)logical].jy};
+            dd.preExposure = clipFrameParams[(size_t)logical].preExposure;
+        }
         dd.reset = isWarm ? (f == -o.warmup) : (f == 0);
         dd.cameraNear = 0.1f;
         dd.cameraFar = 1000.0f;
@@ -1509,6 +1613,30 @@ int main(int argc, char** argv) {
             o.drs = true;
         } else if (a == "--ae") {
             o.ae = true;
+        } else if (a == "--hdr") {
+            o.hdr = true;
+        } else if (a == "--exposure-1x1") {
+            o.exposure1x1 = true;
+        } else if (a == "--exposure-value") {
+            if (!ParseFloat(need("--exposure-value"), o.exposureValue)) {
+                fprintf(stderr, "[fatal] bad --exposure-value\n");
+                return 2;
+            }
+        } else if (a == "--color-format") {
+            o.colorFormat = need("--color-format");
+            if (o.colorFormat != "r11g11b10" && o.colorFormat != "rgba16f") {
+                fprintf(stderr, "[fatal] bad --color-format (want r11g11b10|rgba16f)\n");
+                return 2;
+            }
+        } else if (a == "--exposure-format") {
+            o.exposureFormat = need("--exposure-format");
+            if (o.exposureFormat != "r32f" && o.exposureFormat != "r16f" &&
+                o.exposureFormat != "rgba16f" && o.exposureFormat != "r8unorm" &&
+                o.exposureFormat != "none") {
+                fprintf(stderr, "[fatal] bad --exposure-format (want none|r32f|r16f|rgba16f|r8unorm)\n");
+                return 2;
+            }
+            if (o.exposureFormat == "none") o.exposureFormat.clear();
         } else if (a == "--colorspace") {
             char* end = nullptr;
             const long cs = strtol(need("--colorspace"), &end, 10);

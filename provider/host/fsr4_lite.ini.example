@@ -62,6 +62,12 @@ preset = default
 # ghost_guard: optional 3x3 temporal neighborhood clamp PSO for fast_grid POST_B
 # (vega-fast only; 0 = off / zero-overhead untouched POST_B, 1 = 9-tap 3x3 clamp)
 #ghost_guard = 0
+#
+# weights: embedded weight-table slot (multi-slot test builds only; default 0 =
+# first/stock table). The host swaps the bound t18 SRV on the next frame, so
+# switching slots is instant (same scene, no restart). UP/DRS contexts keep
+# their own single table (slot 0 only).
+#weights = 0
 
 # Equivalent environment variables (always override this file and the UI):
 #   FSR411_REUSE_MODE=0|1|3
@@ -72,3 +78,4 @@ preset = default
 #   FSR411_FRAME_SKIP=<int >= 0>
 #   FSR411_NEURAL_GRID=0|1
 #   FSR411_GHOST_GUARD=0|1
+#   FSR411_WEIGHTS=<slot int >= 0>

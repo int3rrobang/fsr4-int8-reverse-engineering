@@ -930,9 +930,13 @@ bool Provider::PatchDrsTensorCb(std::string* err) {
 }
 
 void Provider::BindRoot(ID3D12GraphicsCommandList* cl, RootSig root) {
-    ID3D12DescriptorHeap* heaps[] = {heap_};
+    // Frame path: the ring's middle-pass heap carries the active weight-table
+    // slot (12 raw UAV scratch + 19 raw SRV weight table); fixture path (P3
+    // selftest) keeps the static common heap_ bound to slot 0.
+    ID3D12DescriptorHeap* heap = activeMidHeap_ ? activeMidHeap_ : heap_;
+    ID3D12DescriptorHeap* heaps[] = {heap};
     cl->SetDescriptorHeaps(1, heaps);
-    D3D12_GPU_DESCRIPTOR_HANDLE hGpu = heap_->GetGPUDescriptorHandleForHeapStart();
+    D3D12_GPU_DESCRIPTOR_HANDLE hGpu = heap->GetGPUDescriptorHandleForHeapStart();
     D3D12_GPU_DESCRIPTOR_HANDLE hSrv = hGpu; hSrv.ptr += (SIZE_T)descriptorSize_ * 12;
     D3D12_GPU_VIRTUAL_ADDRESS cbv = tensorCb_->GetGPUVirtualAddress();
     switch (root) {

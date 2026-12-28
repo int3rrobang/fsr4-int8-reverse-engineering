@@ -282,10 +282,15 @@ public:
     // sized to the create-time max upscale), ring heaps (3x pre-31 + 3x
     // post-30, views written per dispatch), CBV uploads from measured bytes,
     // tensor init. P3 fixture path untouched.
+    // t18Slots/t18SlotCount (optional): multi-slot weight tables baked into
+    // the DLL; slot 0 is the primary t18 table. When null/0 the single t18
+    // buffer is the only slot. The active slot is swapped per frame from
+    // RuntimeConfig::weights (OptiScaler "Weights" dropdown).
     bool CreateFrameShells(const uint8_t* preCbv, size_t npre,
                            const uint8_t* postCbv, size_t npost,
                            const uint8_t* tensor, size_t ntensor,
                            const uint8_t* t18, size_t nt18,
+                           const uint8_t* const* t18Slots, int t18SlotCount,
                            std::string* err, uint32_t maxUpW = 1920,
                            uint32_t maxUpH = 1080);
     // Zeros history/recurrent/reproj (first frame + reset) via the immediate
@@ -339,6 +344,15 @@ public:
     bool RecordAutoExposure(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                             float preExposure, std::string* err,
                             uint32_t renderW = 0, uint32_t renderH = 0);
+    // Stock 2x1 [current, previous] exposure layout: the PRE/POST shaders read
+    // r_auto_exposure_texture[int2(1,0)] as the previous exposure for the
+    // history/reproj rescale. A 1-wide caller exposure (OptiScaler AE_Dx12
+    // writes 1x1, the stock FFX contract) leaves that read out of bounds -> 0
+    // -> expRatio inf, which rescales history/reproj into garbage (blocky).
+    // Copies the 1x1 texel into a provider-owned 2x1 ping-pong whose texel 1
+    // carries the previous frame's value, and returns that as *out.
+    bool MirrorGameExposure(ID3D12GraphicsCommandList* cl, ID3D12Resource* src,
+                            ID3D12Resource** out, std::string* err);
     // P4.9 CAS sharpen (stock FSR4 RCAS_PASS, linear/no-AE variant): runs
     // ONLY when the dispatch sets enableSharpening AND sharpness > 0.
     // Reads the POST output from the internal temp (casTemp_) + exposure,
@@ -404,6 +418,12 @@ public:
     bool is_ultra_performance() const { return isUltraPerformance_; }
     ID3D12Resource* scratch() const { return scratch_; }
     ID3D12Resource* initializer() const { return initializer_; }
+    int weight_slot_count() const { return weightSlotCount_; }
+    int active_weight_slot() const { return activeWeightSlot_; }
+    ID3D12Resource* active_weight_resource() const {
+        return weightSlots_[(activeWeightSlot_ >= 0 && activeWeightSlot_ < weightSlotCount_)
+                                ? activeWeightSlot_ : 0];
+    }
     ID3D12Resource* tensor_cb() const { return tensorCb_; }
     ID3D12Resource* framePreCbv0() const { return framePreCbv_[0]; }
     ID3D12DescriptorHeap* heap() const { return heap_; }
@@ -480,7 +500,14 @@ private:
 
     // Resources
     ID3D12Resource* scratch_ = nullptr;       // 20,880,256 B arena (planes 0 / 8,342,464, stride 15,392)
-    ID3D12Resource* initializer_ = nullptr;   // t18: 131,072 B
+    ID3D12Resource* initializer_ = nullptr;   // t18: 131,072 B (slot 0)
+    // Multi-slot weight tables (OptiScaler "Weights" dropdown): slot 0 is
+    // initializer_; extra slots are separate kInitializerSize buffers bound
+    // into the per-frame heaps by BuildFrameHeaps (instant per-frame swap).
+    static constexpr int kMaxWeightSlots = 16;
+    ID3D12Resource* weightSlots_[kMaxWeightSlots] = {};
+    int weightSlotCount_ = 1;
+    int activeWeightSlot_ = 0;
     ID3D12Resource* tensorCb_ = nullptr;      // CsTensorSizes 272/512 B
     ID3D12DescriptorHeap* heap_ = nullptr;    // 31 descriptors: UAV12 [0..11], SRV19 [12..30]
 
@@ -504,10 +531,20 @@ private:
     ID3D12Resource* recTex_ = nullptr;     // 1920x1080 RGBA8 recurrent (t4/u6)
     ID3D12Resource* reprojTex_ = nullptr;  // 1920x1080 RGBA16F reproj (u3/t9)
     ID3D12Resource* expoOnesTex_ = nullptr;// 2x1 R32F exposure=1.0 fallback
+    ID3D12Resource* expoMirror_[2] = {};   // 2x1 [current, previous] mirror of a 1-wide caller exposure (caller format)
+    DXGI_FORMAT expoMirrorFmt_ = DXGI_FORMAT_UNKNOWN;
+    int expoMirrorCur_ = 0;
+    bool expoMirrorValid_ = false;
     ID3D12DescriptorHeap* framePreHeap_[3] = {};
     ID3D12DescriptorHeap* framePostHeap_[3] = {};
+    // Middle-pass heap ring (pass1..8 bind the common raw layout: 12 raw UAV
+    // scratch + 19 raw SRV weight table). Ring-tripled like the frame heaps so
+    // the active weight slot's SRV can be swapped per frame without racing an
+    // in-flight command list.
+    ID3D12DescriptorHeap* midHeap_[3] = {};
     ID3D12DescriptorHeap* activePreHeap_ = nullptr;   // default: fixture heaps
     ID3D12DescriptorHeap* activePostHeap_ = nullptr;
+    ID3D12DescriptorHeap* activeMidHeap_ = nullptr;   // null = common fixture heap_
     // P4.1 live constants: ring-tripled upload CBVs (3x pre 35584 B + 3x post
     // 24576 B) seeded from the measured exports. Per-frame fields (jitter @+24,
     // mv_scale @+32, MV jitter cancellation @+56, reset @+72, preExposure @+84,

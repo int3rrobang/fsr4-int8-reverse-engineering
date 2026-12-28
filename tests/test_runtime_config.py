@@ -61,6 +61,20 @@ static int EnvCase() {
     return 0;
 }
 
+static int WeightEnvCase() {
+    RuntimeConfig& rc = RuntimeConfig::Instance();
+    rc.ResetForTesting();
+    rc.SetIniTextForTesting("weights=3\n");
+    CHECK(rc.Values().weights == 4);
+    CHECK(rc.EnvLocksWeights());
+    rc.SetUiWeights(1);
+    CHECK(rc.Values().weights == 4);
+    rc.ResetForTesting();
+    if (g_fail) return 1;
+    std::printf("OK\n");
+    return 0;
+}
+
 static int EnvCase2() {
     RuntimeConfig& rc = RuntimeConfig::Instance();
     rc.ResetForTesting();
@@ -78,6 +92,7 @@ static int EnvCase2() {
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "envcase") == 0) return EnvCase();
     if (argc > 1 && std::strcmp(argv[1], "envcase2") == 0) return EnvCase2();
+    if (argc > 1 && std::strcmp(argv[1], "weightenv") == 0) return WeightEnvCase();
 
     // Defaults: quality/default, all lossy modes off.
     RuntimeValues d = DefaultRuntimeValues();
@@ -160,6 +175,24 @@ int main(int argc, char** argv) {
         fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nghost_guard=1\n"),
                                   UiOverrides{}, envGg, true, true, true);
         CHECK(fg.ghostGuard == 0);
+        // weights: default 0, int parse, clamps, ini < UI < env precedence.
+        CHECK(DefaultRuntimeValues().weights == 0);
+        CHECK(ParseIniText("weights=2\n").weights == 2);
+        CHECK(ParseIniText("weights=-3\n").weights == 0);
+        CHECK(ParseIniText("weights=999\n").weights == 63);
+        {
+            UiOverrides wui;
+            wui.hasWeights = true;
+            wui.weights = 3;
+            EnvOverrides wenv;
+            wenv.hasWeights = true;
+            wenv.weights = 1;
+            RuntimeValues wv = ResolveRuntimeValues(ParseIniText("weights=2\n"), wui,
+                                                    EnvOverrides{}, true, true, true);
+            CHECK(wv.weights == 3);
+            wv = ResolveRuntimeValues(ParseIniText("weights=2\n"), wui, wenv, true, true, true);
+            CHECK(wv.weights == 1);
+        }
     }
 
     // Comments, blank lines, whitespace, BOM, inline comments, clamping.
@@ -324,6 +357,12 @@ int main(int argc, char** argv) {
     CHECK(v.reuseMode == 1);
     CHECK(v.neuralGrid == 0);
     CHECK(!v.checkerAdapt);
+    rc.SetUiWeights(2);
+    v = rc.Values();
+    CHECK(v.weights == 2);
+    CHECK(rc.UiOverridesActive());
+    rc.ClearUiOverrides();
+    CHECK(rc.Values().weights == 0);
     rc.ResetForTesting();
 
     if (g_fail) return 1;
@@ -413,6 +452,9 @@ class TestRuntimeConfig(unittest.TestCase):
                 "FSR411_CHECKER_FEATHER": "2",
             },
         )
+
+    def test_env_weights_overrides_ui_and_ini(self) -> None:
+        self._run("weightenv", extra_env={"FSR411_WEIGHTS": "4"})
 
     def test_env_invalid_threshold_keeps_default(self) -> None:
         self._run(

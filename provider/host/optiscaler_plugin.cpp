@@ -10,6 +10,7 @@
 #if FSR411_LITE_1080
 
 #include "third_party/optiscaler_plugin.h"
+#include "weight_slots.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -91,7 +92,9 @@ void DrawTab(void* /*userData*/) {
     const bool envThr = rc.EnvLocksCheckerAdaptThr();
     const bool envSkip = rc.EnvLocksFrameSkip();
     const bool envGrid = rc.EnvLocksNeuralGrid();
-    if (envReuse || envAdapt || envFeather || envThr || envSkip || envGrid) {
+    const bool envGg = rc.EnvLocksGhostGuard();
+    const bool envWeights = rc.EnvLocksWeights();
+    if (envReuse || envAdapt || envFeather || envThr || envSkip || envGrid || envGg || envWeights) {
         char locked[192] = "";
         auto append = [&](const char* name) {
             if (std::strlen(locked) + std::strlen(name) + 2 >= sizeof locked) return;
@@ -104,6 +107,8 @@ void DrawTab(void* /*userData*/) {
         if (envThr) append("FSR411_CHECKER_ADAPT_THR");
         if (envSkip) append("FSR411_FRAME_SKIP");
         if (envGrid) append("FSR411_NEURAL_GRID");
+        if (envGg) append("FSR411_GHOST_GUARD");
+        if (envWeights) append("FSR411_WEIGHTS");
         std::snprintf(line, sizeof line, "Environment overrides active (win over UI/ini): %s", locked);
         api->TextDisabled(line);
     } else {
@@ -115,7 +120,8 @@ void DrawTab(void* /*userData*/) {
     // Preset combo. Checkerboard and Fast Grid entries are greyed out on
     // targets that do not compile those blobs.
     static const char* const kPresetNames[5] = {
-        "Default", "MV Reuse", "Checkerboard", "Adaptive Checkerboard", "Fast Grid (0.5x)",
+        "Default (1.0x)", "MV Reuse (1.0x)", "Checkerboard (1.0x)", "Adaptive Checkerboard (1.0x)",
+        "Fast Grid (0.5x)",
     };
     const bool presetDisabled = envReuse || envAdapt || envFeather || envGrid;
     bool disabledItems[5] = {false, false, !checkerCompiled, !checkerCompiled, !gridCompiled};
@@ -129,7 +135,61 @@ void DrawTab(void* /*userData*/) {
         api->SaveSettings(plugin);
     }
     if (presetDisabled) api->Disabled(false);
-    api->ItemTooltip("Default = full quality; MV Reuse = reuse_mode 1; Checkerboard = reuse_mode 3; Adaptive Checkerboard = mode 3 + guard + feather 2; Fast Grid (0.5x) = quarter-area strided U-Net (vega-fast, flat frame times)");
+    api->ItemTooltip("Default (1.0x) = full quality, full-resolution neural U-Net; MV Reuse = reuse_mode 1; Checkerboard = reuse_mode 3; Adaptive Checkerboard = mode 3 + guard + feather 2; Fast Grid (0.5x) = quarter-area strided U-Net (vega-fast, flat frame times)");
+
+    // Neural grid resolution: 1.0x (full-resolution U-Net, no half res) vs 0.5x
+    // (the quarter-area strided fast grid). Per-knob override, wins over the
+    // preset; the grid is only honoured on the Default preset (reuse/checkerboard
+    // disable it) and only on the 1080 class.
+    {
+        static const char* const kGridNames[2] = { "1.0x (no half res)", "0.5x (fast grid)" };
+        int32_t grid = cur.neuralGrid > 0 ? 1 : 0;
+        const bool gridDisabled = !gridCompiled || envGrid;
+        if (gridDisabled) api->Disabled(true);
+        if (api->Combo("Neural grid", &grid, kGridNames, 2, nullptr)) {
+            if (grid < 0 || grid > 1) grid = 0;
+            rc.SetUiNeuralGrid(grid);
+            api->SetInt(plugin, "neural_grid", grid);
+            api->SaveSettings(plugin);
+        }
+        if (gridDisabled) api->Disabled(false);
+        api->ItemTooltip("1.0x = full-resolution neural U-Net (no half res, Default preset); 0.5x = quarter-area strided fast grid (needs Default preset; reuse/checkerboard disable it; 1080 class only)");
+    }
+
+    // Embedded weight-table slot combo (multi-slot test builds bake several
+    // expanded t18 tables; switching swaps the bound t18 SRV on the next frame,
+    // so A/B toggling needs no restart and no re-upload).
+    const int wcount = fsr411_weight_slot_count();
+    if (wcount > 1) {
+        const char* wnames[16] = {};
+        const int wn = wcount > 16 ? 16 : wcount;
+        for (int i = 0; i < wn; ++i) wnames[i] = fsr411_weight_slot_name(i);
+        int32_t wslot = cur.weights;
+        if (wslot < 0 || wslot >= wn) wslot = 0;
+        if (envWeights) api->Disabled(true);
+        if (api->Combo("Weights", &wslot, wnames, wn, nullptr)) {
+            if (wslot < 0 || wslot >= wn) wslot = 0;
+            rc.SetUiWeights(wslot);
+            api->SetInt(plugin, "weights", wslot);
+            api->SaveSettings(plugin);
+        }
+        if (envWeights) api->Disabled(false);
+        api->ItemTooltip("Embedded t18 weight table; swapped on the next frame (instant A/B on the same scene; standard path only - UP/DRS use their own tables)");
+    } else {
+        api->TextDisabled("Weights: single embedded table");
+    }
+
+    // fast_grid POST_B ghost-guard toggle (9-tap 3x3 temporal neighborhood clamp).
+    bool gg = cur.ghostGuard != 0;
+    const bool ggDisabled = !gridCompiled || envGg;
+    if (ggDisabled) api->Disabled(true);
+    if (api->Checkbox("Ghost guard", &gg)) {
+        rc.SetUiGhostGuard(gg ? 1 : 0);
+        api->SetInt(plugin, "ghost_guard", gg ? 1 : 0);
+        api->SaveSettings(plugin);
+    }
+    if (ggDisabled) api->Disabled(false);
+    api->ItemTooltip("fast_grid POST_B 3x3 temporal neighborhood clamp (vega-fast only; 0 = untouched POST_B)");
 
     // Adaptive guard toggle (only meaningful with checkerboard mode).
     bool adapt = cur.checkerAdapt;
@@ -187,14 +247,16 @@ void DrawTab(void* /*userData*/) {
         ResetKnobKeys(api, plugin);
         api->ResetValue(plugin, "checker_adapt_thr");
         api->ResetValue(plugin, "frame_skip");
+        api->ResetValue(plugin, "ghost_guard");
+        api->ResetValue(plugin, "weights");
         api->SaveSettings(plugin);
     }
     api->ItemTooltip("Clears live UI overrides and persisted plugin settings; falls back to fsr4_lite.ini, env vars, then defaults");
 
     std::snprintf(line, sizeof line,
-                  "Effective: mode=%d grid=%d adapt=%d feather=%u thr=%.4f skip=%d%s",
-                  cur.reuseMode, cur.neuralGrid, cur.checkerAdapt ? 1 : 0, cur.checkerFeather,
-                  cur.checkerAdaptThr, cur.frameSkip,
+                  "Effective: mode=%d grid=%d gg=%d weights=%d adapt=%d feather=%u thr=%.4f skip=%d%s",
+                  cur.reuseMode, cur.neuralGrid, cur.ghostGuard, cur.weights, cur.checkerAdapt ? 1 : 0,
+                  cur.checkerFeather, cur.checkerAdaptThr, cur.frameSkip,
                   rc.UiOverridesActive() ? " (UI override)" : "");
     api->TextDisabled(line);
 }
@@ -225,6 +287,10 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
     if (skip >= 0) rc.SetUiFrameSkip(skip);
     const int32_t grid = api->GetInt(plugin, "neural_grid", -1);
     if (grid >= 0) rc.SetUiNeuralGrid(grid);
+    const int32_t gg = api->GetInt(plugin, "ghost_guard", -1);
+    if (gg >= 0) rc.SetUiGhostGuard(gg);
+    const int32_t weights = api->GetInt(plugin, "weights", -1);
+    if (weights >= 0) rc.SetUiWeights(weights);
 
     if (!api->RegisterTab(plugin, "FSR4 Reimpl",
                           "FSR 4.1.2 Lite runtime settings (preset, checkerboard, frame skip)",

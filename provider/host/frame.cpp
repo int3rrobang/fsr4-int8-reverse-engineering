@@ -123,6 +123,13 @@ Provider::~Provider() {
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
     ReleaseGridShells();
 #endif
+    // Extra weight-slot buffers (slot 0 is initializer_, process-lifetime like
+    // the other shells).
+    for (int s = 1; s < weightSlotCount_; ++s) {
+        if (weightSlots_[s]) { weightSlots_[s]->Release(); weightSlots_[s] = nullptr; }
+    }
+    weightSlotCount_ = 1;
+    activeWeightSlot_ = 0;
 }
 
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
@@ -223,6 +230,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
                                  const uint8_t* postCbv, size_t npost,
                                  const uint8_t* tensor, size_t ntensor,
                                  const uint8_t* t18, size_t nt18,
+                                 const uint8_t* const* t18Slots, int t18SlotCount,
                                  std::string* err, uint32_t maxUpW,
                                  uint32_t maxUpH) {
     if (!device_) FSR411_THROW(err, "Init not called");
@@ -234,6 +242,40 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     if (!UploadBuffer(initializer_, t18, nt18, D3D12_RESOURCE_STATE_COMMON,
                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, err))
         FSR411_THROW(err, "upload t18 initializer");
+    // Multi-slot weight tables (OptiScaler "Weights" dropdown): slot 0 is
+    // initializer_; each extra slot gets its own kInitializerSize DEFAULT
+    // buffer uploaded once. BuildFrameHeaps binds active_weight_resource()
+    // into every t18 SRV slot each frame, so a slot change is instant.
+    weightSlotCount_ = 1;
+    weightSlots_[0] = initializer_;
+    activeWeightSlot_ = 0;
+    if (t18Slots && t18SlotCount > 0) {
+        if (t18SlotCount > kMaxWeightSlots) FSR411_THROW(err, "too many weight slots");
+        for (int s = 1; s < t18SlotCount; ++s) {
+            if (!t18Slots[s]) FSR411_THROW(err, "null weight slot");
+            D3D12_HEAP_PROPERTIES hp = {}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC rd = {};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            rd.Width = kInitializerSize; rd.Height = 1; rd.DepthOrArraySize = 1;
+            rd.MipLevels = 1; rd.SampleDesc.Count = 1;
+            rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            rd.Flags = D3D12_RESOURCE_FLAG_NONE;
+            ID3D12Resource* res = nullptr;
+            HRESULT hr = device_->CreateCommittedResource(
+                &hp, D3D12_HEAP_FLAG_NONE, &rd,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
+                IID_PPV_ARGS(&res));
+            if (FAILED(hr)) FSR411_THROW(err, "create weight slot buffer");
+            if (!UploadBuffer(res, t18Slots[s], kInitializerSize,
+                              D3D12_RESOURCE_STATE_COMMON,
+                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, err)) {
+                res->Release();
+                FSR411_THROW(err, "upload weight slot initializer");
+            }
+            weightSlots_[s] = res;
+        }
+        weightSlotCount_ = t18SlotCount;
+    }
     // Internal persistent textures (contents undefined until ZeroFrameState).
     // P4.8: sized to the create-time max upscale (history/reproj RGBA16F,
     // recurrent RGBA8), not the Quality constants - every preset at the same
@@ -260,6 +302,9 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         hd.NumDescriptors = 31;
         if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&framePostHeap_[r]))))
             FSR411_THROW(err, "create frame post heap");
+        hd.NumDescriptors = 31;
+        if (FAILED(device_->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&midHeap_[r]))))
+            FSR411_THROW(err, "create middle pass heap");
     }
     // P4.1 live-constant rings (upload heaps, CPU-visible) seeded from the
     // measured exports; per-frame fields patched by PatchFrameCbvs.
@@ -835,7 +880,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         for (int i = 0; i < 19; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
             if ((uint32_t)i == preExpoSrv) {
-                WriteTexSRV(device_, hi, frameExpoTex, DXGI_FORMAT_R32_FLOAT);
+                WriteTexSRV(device_, hi, frameExpoTex, frameExpoTex->GetDesc().Format);
                 continue;
             }
             switch (i) {
@@ -856,7 +901,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                         FSR411_THROW(err, "unsupported real depth format for SRV view");
                     WriteTexSRV(device_, hi, b.depthTex, vf);
                 } break;
-                case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
+                case 3: WriteTexSRV(device_, hi, b.colorTex, b.colorTex->GetDesc().Format); break;
                 case 4:
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
                     WriteTexSRV(device_, hi, (gridActive_ && recGridTex_) ? recGridTex_ : b.recTex,
@@ -865,7 +910,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                     WriteTexSRV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM);
 #endif
                     break;
-                default: WriteRawSRV(device_, hi, initializer_); break;
+                default: WriteRawSRV(device_, hi, active_weight_resource()); break;
             }
         }
     }
@@ -922,18 +967,18 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         for (int i = 0; i < 19; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
             if ((uint32_t)i == postExpoSrv) {
-                WriteTexSRV(device_, hi, frameExpoTex, DXGI_FORMAT_R32_FLOAT);
+                WriteTexSRV(device_, hi, frameExpoTex, frameExpoTex->GetDesc().Format);
                 continue;
             }
             switch (i) {
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
                 case 0:
                     if (bindGridViews) WriteTexSRV(device_, hi, gridHistTex_, DXGI_FORMAT_R10G10B10A2_UNORM);
-                    else WriteRawSRV(device_, hi, initializer_);
+                    else WriteRawSRV(device_, hi, active_weight_resource());
                     break;
                 case 1:
                     if (bindGridViews) WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT);
-                    else WriteRawSRV(device_, hi, initializer_);
+                    else WriteRawSRV(device_, hi, active_weight_resource());
                     break;
                 case 2:
                     if (bindGridViews) {
@@ -942,24 +987,38 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                             FSR411_THROW(err, "unsupported real depth format for POST SRV view");
                         WriteTexSRV(device_, hi, b.depthTex, vf);
                     } else {
-                        WriteRawSRV(device_, hi, initializer_);
+                        WriteRawSRV(device_, hi, active_weight_resource());
                     }
                     break;
 #endif
-                case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
+                case 3: WriteTexSRV(device_, hi, b.colorTex, b.colorTex->GetDesc().Format); break;
                 case 9: WriteTexSRV(device_, hi, b.reprojTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
                 case 10:
                     if (bindGridViews) WriteTexSRV(device_, hi, steerTex_, DXGI_FORMAT_R8G8B8A8_UNORM);
-                    else WriteRawSRV(device_, hi, initializer_);
+                    else WriteRawSRV(device_, hi, active_weight_resource());
                     break;
                 case 11:
                     if (bindGridViews) WriteTexSRV(device_, hi, recGridTex_, DXGI_FORMAT_R8G8B8A8_UNORM);
-                    else WriteRawSRV(device_, hi, initializer_);
+                    else WriteRawSRV(device_, hi, active_weight_resource());
                     break;
 #endif
-                default: WriteRawSRV(device_, hi, initializer_); break;
+                default: WriteRawSRV(device_, hi, active_weight_resource()); break;
             }
+        }
+    }
+    // ---- middle-pass heap (31): raw UAV12 scratch + raw SRV19 weight table ----
+    // pass1..8 bind the common raw layout; binding the active weight slot here
+    // is what makes the slot switch apply to the neural U-Net passes too.
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE h = midHeap_[ring]->GetCPUDescriptorHandleForHeapStart();
+        for (int i = 0; i < 12; ++i) {
+            D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
+            WriteRawUAV(device_, hi, scratch_);
+        }
+        for (int i = 0; i < 19; ++i) {
+            D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
+            WriteRawSRV(device_, hi, active_weight_resource());
         }
     }
     return true;
@@ -969,12 +1028,70 @@ void Provider::UseFrameHeaps(int ring) {
     if (ring < 0) {
         activePreHeap_ = nullptr; activePostHeap_ = nullptr;
         activePreCbv_ = nullptr; activePostCbv_ = nullptr;
+        activeMidHeap_ = nullptr;
         return;
     }
     activePreHeap_ = framePreHeap_[ring];
     activePostHeap_ = framePostHeap_[ring];
     activePreCbv_ = framePreCbv_[ring];
     activePostCbv_ = framePostCbv_[ring];
+    activeMidHeap_ = midHeap_[ring];
+}
+
+bool Provider::MirrorGameExposure(ID3D12GraphicsCommandList* cl, ID3D12Resource* src,
+                                  ID3D12Resource** out, std::string* err) {
+    if (!cl || !src || !out) FSR411_THROW(err, "exposure mirror: null input");
+    // Mirror in the caller's own format: CopyTextureRegion cannot convert
+    // formats, and the SRV is created from the bound texture's format.
+    const DXGI_FORMAT fmt = src->GetDesc().Format;
+    if (!expoMirror_[0] || expoMirrorFmt_ != fmt) {
+        for (int i = 0; i < 2; ++i) {
+            if (expoMirror_[i]) { expoMirror_[i]->Release(); expoMirror_[i] = nullptr; }
+            if (!CreateTex(device_, fmt, 2, 1, false,
+                           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                           &expoMirror_[i], err)) return false;
+        }
+        expoMirrorFmt_ = fmt;
+        expoMirrorCur_ = 0;
+        expoMirrorValid_ = false;
+    }
+    ID3D12Resource* dst = expoMirror_[expoMirrorCur_];
+    ID3D12Resource* prev = expoMirror_[1 - expoMirrorCur_];
+    D3D12_TEXTURE_COPY_LOCATION sl = {};
+    sl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    sl.pResource = src;
+    D3D12_TEXTURE_COPY_LOCATION dl = {};
+    dl.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dl.pResource = dst;
+    Transition(cl, src, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+               D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Transition(cl, dst, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+               D3D12_RESOURCE_STATE_COPY_DEST);
+    cl->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);  // caller texel -> [0,0] (current)
+    if (expoMirrorValid_) {
+        D3D12_TEXTURE_COPY_LOCATION pl = sl;
+        pl.pResource = prev;
+        // prev is 2x1: an explicit 1x1 source box (0,0) is required, otherwise
+        // the default whole-subresource box would overflow dst at x=1.
+        const D3D12_BOX one = {0, 0, 0, 1, 1, 1};
+        Transition(cl, prev, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                   D3D12_RESOURCE_STATE_COPY_SOURCE);
+        cl->CopyTextureRegion(&dl, 1, 0, 0, &pl, &one);  // last frame's [0,0] -> [1,0] (previous)
+        Transition(cl, prev, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    } else {
+        // First frame: the reset frame skips the rescale, and the next frame
+        // must see this frame's value as previous.
+        cl->CopyTextureRegion(&dl, 1, 0, 0, &sl, nullptr);
+        expoMirrorValid_ = true;
+    }
+    Transition(cl, src, D3D12_RESOURCE_STATE_COPY_SOURCE,
+               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(cl, dst, D3D12_RESOURCE_STATE_COPY_DEST,
+               D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    expoMirrorCur_ = 1 - expoMirrorCur_;
+    *out = dst;
+    return true;
 }
 
 bool Provider::RecordAutoExposure(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
@@ -1123,9 +1240,9 @@ bool Provider::BuildCasHeap(const FrameBindings& b, std::string* err) {
     }
     for (int i = 0; i < 19; ++i) {
         D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
-        if ((uint32_t)i == casExpoSrv) WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT);
+        if ((uint32_t)i == casExpoSrv) WriteTexSRV(device_, hi, b.expoTex, b.expoTex->GetDesc().Format);
         else if (i == 18) WriteTexSRV(device_, hi, casTemp_, DXGI_FORMAT_R16G16B16A16_FLOAT);
-        else WriteRawSRV(device_, hi, initializer_);
+        else WriteRawSRV(device_, hi, active_weight_resource());
     }
     return true;
 }
@@ -1210,9 +1327,9 @@ bool Provider::RecordReuse(ID3D12GraphicsCommandList* cl, const FrameBindings& b
                     FSR411_THROW(err, "unsupported real depth format for SRV view");
                 WriteTexSRV(device_, hi, b.depthTex, vf);
             } break;
-            case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
-            case 17: WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT); break;
-            default: WriteRawSRV(device_, hi, initializer_); break;
+            case 3: WriteTexSRV(device_, hi, b.colorTex, b.colorTex->GetDesc().Format); break;
+            case 17: WriteTexSRV(device_, hi, b.expoTex, b.expoTex->GetDesc().Format); break;
+            default: WriteRawSRV(device_, hi, active_weight_resource()); break;
         }
     }
     // histTex (old history) -> SRV for the read; hist2Tex_ is the spare UAV.
@@ -1311,10 +1428,10 @@ bool Provider::RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindi
                     FSR411_THROW(err, "unsupported real depth format for SRV view");
                 WriteTexSRV(device_, hi, b.depthTex, vf);
             } break;
-            case 3: WriteTexSRV(device_, hi, b.colorTex, DXGI_FORMAT_R11G11B10_FLOAT); break;
+            case 3: WriteTexSRV(device_, hi, b.colorTex, b.colorTex->GetDesc().Format); break;
             case 4: WriteTexSRV(device_, hi, b.recTex, DXGI_FORMAT_R8G8B8A8_UNORM); break;
-            case 17: WriteTexSRV(device_, hi, b.expoTex, DXGI_FORMAT_R32_FLOAT); break;
-            default: WriteRawSRV(device_, hi, initializer_); break;
+            case 17: WriteTexSRV(device_, hi, b.expoTex, b.expoTex->GetDesc().Format); break;
+            default: WriteRawSRV(device_, hi, active_weight_resource()); break;
         }
     }
     // b.histTex / b.recTex are already SRV (PRE + warp read); the SRV->UAV
@@ -1354,7 +1471,7 @@ bool Provider::RecordCheckerGuard(ID3D12GraphicsCommandList* cl, const FrameBind
     for (int i = 0; i < 19; ++i) {
         D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * (12 + i);
         if (i == 1) WriteTexSRV(device_, hi, b.velTex, DXGI_FORMAT_R16G16_FLOAT);
-        else WriteRawSRV(device_, hi, initializer_);
+        else WriteRawSRV(device_, hi, active_weight_resource());
     }
     ID3D12DescriptorHeap* heaps[] = {guardHeap_};
     cl->SetDescriptorHeaps(1, heaps);
@@ -1394,6 +1511,14 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     const RuntimeValues cfg = runtimeCfg.Values();
 #if FSR411_LITE_1080
     reuseMode_ = (cfg.reuseMode == 1);
+    // Embedded weight-table slot (OptiScaler "Weights" dropdown): out-of-range
+    // or single-slot contexts fall back to slot 0. BuildFrameHeaps binds
+    // active_weight_resource() into the t18 SRV slots for this frame.
+    {
+        int wslot = cfg.weights;
+        if (wslot < 0 || wslot >= weightSlotCount_) wslot = 0;
+        activeWeightSlot_ = wslot;
+    }
 #if FSR411_CHECKER
     checkerMode_ = (cfg.reuseMode == 3);
     checkerAdapt_ = checkerMode_ && cfg.checkerAdapt;

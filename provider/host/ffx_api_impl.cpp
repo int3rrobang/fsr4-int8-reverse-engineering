@@ -20,6 +20,7 @@
 // Balanced ~1.7x, Performance 2x, UltraPerformance 3x).
 #include "provider.h"
 #include "pass_table.h"
+#include "weight_slots.h"
 
 #include <windows.h>
 #include "com_ptr.h"
@@ -52,6 +53,7 @@ namespace {
 
 #include "cbv_blobs.inc"
 #include "t18_blob.inc"
+#include "t18_slots.inc"
 #if FSR411_WITH_DRS
 #include "t18_drs_blob.inc"
 #else
@@ -88,6 +90,13 @@ static const int kT18_UP_PRESENT = 0;
 #define FSR411_PROVIDER_ID \
     (0xF5A5CA1Eull << 32 | (FSR411_SDK_MAKE_VERSION(FSR411_VER_MAJOR, FSR411_VER_MINOR, FSR411_VER_PATCH) & 0xFFFFFFFFull))
 
+extern "C" int fsr411_weight_slot_count(void) { return kT18SlotCount; }
+
+extern "C" const char* fsr411_weight_slot_name(int slot) {
+    if (slot < 0 || slot >= kT18SlotCount) return "";
+    return kT18SlotNames[slot];
+}
+
 struct Ffx411Context {
     InternalContextHeader header;
     ComPtr<ID3D12Device> device;
@@ -118,6 +127,7 @@ struct Ffx411Context {
     bool firstMsgDone = false;
     bool refuseWarned = false;
     bool devRemovedWarned = false;
+    int lastLoggedWeightSlot = -1;  // dispatch-log dedup for the weight slot
 };
 
 void Msg(Ffx411Context* c, const wchar_t* m) {
@@ -202,6 +212,30 @@ void Transition(ID3D12GraphicsCommandList* cl, ID3D12Resource* res,
     cl->ResourceBarrier(1, &b);
 }
 
+// Float surface formats the PRE/POST/AE/reuse shaders can read as
+// Texture2D<float3>/<float> when the SRV is created with the resource's real
+// format. The native FSR4 path uses R32_FLOAT exposure / R11G11B10 color; the
+// DLSS/XeSS path through OptiScaler uses RGBA16F color and a float exposure
+// texture of its own choosing.
+bool IsFloatSurfaceFormat(uint32_t f) {
+    return f == FFX_API_SURFACE_FORMAT_R32_FLOAT || f == FFX_API_SURFACE_FORMAT_R16_FLOAT ||
+           f == FFX_API_SURFACE_FORMAT_R16G16_FLOAT || f == FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT ||
+           f == FFX_API_SURFACE_FORMAT_R32G32_FLOAT || f == FFX_API_SURFACE_FORMAT_R32G32B32A32_FLOAT ||
+           // UNORM exposures: the DLSS path with the game's own exposure texture
+           // hands 1x1 R8_UNORM (a Texture2D<float> SRV reads it normalized).
+           f == FFX_API_SURFACE_FORMAT_R8_UNORM || f == FFX_API_SURFACE_FORMAT_R8G8_UNORM ||
+           f == FFX_API_SURFACE_FORMAT_R16_UNORM || f == FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM ||
+           f == FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM || f == FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM;
+}
+bool IsFloatDxgiFormat(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R32_FLOAT || f == DXGI_FORMAT_R16_FLOAT ||
+           f == DXGI_FORMAT_R16G16_FLOAT || f == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+           f == DXGI_FORMAT_R32G32_FLOAT || f == DXGI_FORMAT_R32G32B32A32_FLOAT ||
+           f == DXGI_FORMAT_R8_UNORM || f == DXGI_FORMAT_A8_UNORM || f == DXGI_FORMAT_R8G8_UNORM ||
+           f == DXGI_FORMAT_R16_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM ||
+           f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_R10G10B10A2_UNORM;
+}
+
 bool ValidUpscaleDesc(const ffxDispatchDescUpscale* d, const Ffx411Context* c, std::string& why) {
     if (!d->commandList) { why = "null commandList"; return false; }
     if (!d->color.resource || !d->depth.resource || !d->motionVectors.resource || !d->output.resource) {
@@ -244,8 +278,14 @@ bool ValidUpscaleDesc(const ffxDispatchDescUpscale* d, const Ffx411Context* c, s
     if (d->output.description.width != uw || d->output.description.height != uh) {
         why = "output dims != upscaleSize"; return false;
     }
-    if (d->color.description.format != FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT) {
-        why = "color format != R11G11B10_FLOAT"; return false;
+    // Color input: the native FSR4 path hands us R11G11B10_FLOAT (the measured
+    // contract). Games that hand OptiScaler a DLSS/XeSS-style input pass
+    // R16G16B16A16_FLOAT (HDR) instead - the PRE/POST/reuse shaders read t3 as
+    // Texture2D<float3> and the color SRV is bound with the resource's real
+    // format, so both are the same math at different input precision.
+    if (d->color.description.format != FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT &&
+        d->color.description.format != FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT) {
+        why = "color format not R11G11B10_FLOAT/R16G16B16A16_FLOAT"; return false;
     }
     if (d->depth.description.format != FFX_API_SURFACE_FORMAT_R32_FLOAT) {
         why = "depth format != R32_FLOAT"; return false;
@@ -256,8 +296,8 @@ bool ValidUpscaleDesc(const ffxDispatchDescUpscale* d, const Ffx411Context* c, s
     if (d->output.description.format != FFX_API_SURFACE_FORMAT_R11G11B10_FLOAT) {
         why = "output format != R11G11B10_FLOAT"; return false;
     }
-    if (d->exposure.resource && d->exposure.description.format != FFX_API_SURFACE_FORMAT_R32_FLOAT) {
-        why = "exposure format != R32_FLOAT"; return false;
+    if (d->exposure.resource && !IsFloatSurfaceFormat(d->exposure.description.format)) {
+        why = "exposure format not float"; return false;
     }
     // P4.4: optional inputs downgraded from refuse to accept-and-ignore (loud
     // file log). Refusing = output never written = black/stale viewport, which
@@ -614,18 +654,22 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
     }
     const unsigned char* t18Bytes = kT18;
     size_t t18Size = kSizeT18;
+    // Multi-slot weight tables apply to the standard (non-UP, non-DRS) path;
+    // UP/DRS keep their own single table (slot 0 only).
+    const unsigned char* const* t18SlotPtrs = kT18Slots;
+    int t18SlotCount = kT18SlotCount;
 #if FSR411_WITH_UP
-    if (ctx->isUltraPerformance) { t18Bytes = kT18_UP; t18Size = kSizeT18_UP; }
+    if (ctx->isUltraPerformance) { t18Bytes = kT18_UP; t18Size = kSizeT18_UP; t18SlotPtrs = nullptr; t18SlotCount = 0; }
 #endif
 #if FSR411_WITH_DRS
-    if (ctx->isDrs) { t18Bytes = kT18_DRS; t18Size = kSizeT18_DRS; }
+    if (ctx->isDrs) { t18Bytes = kT18_DRS; t18Size = kSizeT18_DRS; t18SlotPtrs = nullptr; t18SlotCount = 0; }
 #endif
     if (!ctx->provider.Init(device, cfg, &err) ||
         !ctx->provider.CreatePassPSOs(&err) ||
         !ctx->provider.SetQueue(ctx->queue.Get(), &err) ||
         !ctx->provider.CreateFrameShells(kPreCbv1, kSizePreCbv1, kPostCbv1, kSizePostCbv1,
                                          tensorBytes, tensorSize,
-                                         t18Bytes, t18Size, &err,
+                                         t18Bytes, t18Size, t18SlotPtrs, t18SlotCount, &err,
                                          upscale->maxUpscaleSize.width,
                                          upscale->maxUpscaleSize.height) ||
         !ctx->provider.ZeroFrameState(&err)) {
@@ -643,12 +687,12 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
     }
     g_lastProvider = &ctx->provider;
     if (getenv("ORACLE_STAGES")) ctx->provider.set_dbg_stages(true);
-    FileLog("create ok maxRender=%ux%u maxUpscale=%ux%u class=%s scratch=%llu flags=0x%x drs=%d up=%d t18drs=%d t18up=%d jmul=%.3f mvmul=%.3f",
+    FileLog("create ok maxRender=%ux%u maxUpscale=%ux%u class=%s scratch=%llu flags=0x%x drs=%d up=%d t18drs=%d t18up=%d wslots=%d jmul=%.3f mvmul=%.3f",
             ctx->maxRenderW, ctx->maxRenderH, ctx->maxUpscaleW, ctx->maxUpscaleH,
             ctx->provider.img_class() == fsr411::ImgClass::C4320 ? "4320" : ctx->provider.img_class() == fsr411::ImgClass::C2160 ? "2160" : "1080",
             (unsigned long long)ctx->provider.scratch_size(), ctx->createFlags,
             ctx->isDrs ? 1 : 0, ctx->isUltraPerformance ? 1 : 0,
-            kT18_DRS_PRESENT, kT18_UP_PRESENT,
+            kT18_DRS_PRESENT, kT18_UP_PRESENT, ctx->provider.weight_slot_count(),
             ctx->jitterScaleMul, ctx->mvScaleMul);
     return FFX_API_RETURN_OK;
 }
@@ -694,14 +738,15 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
             ctx->refuseWarned = true;
             MsgA(ctx, std::string("fsr411 ffxDispatch refused (further refusals silent): ") + why);
         }
-        FileLog("refuse f%d %s flags=0x%x sharp=%d reactive=%d render=%ux%u upscale=%ux%u c=%ux%u/f%d d=%ux%u/f%d mv=%ux%u/f%d out=%ux%u/f%d",
+        FileLog("refuse f%d %s flags=0x%x sharp=%d reactive=%d render=%ux%u upscale=%ux%u c=%ux%u/f%d d=%ux%u/f%d mv=%ux%u/f%d out=%ux%u/f%d e=%ux%u/f%d",
                 (int)ctx->frameIndex, why.c_str(), d->flags, d->enableSharpening ? 1 : 0,
                 (d->reactive.resource || d->transparencyAndComposition.resource) ? 1 : 0,
                 d->renderSize.width, d->renderSize.height, d->upscaleSize.width, d->upscaleSize.height,
                 d->color.description.width, d->color.description.height, (int)d->color.description.format,
                 d->depth.description.width, d->depth.description.height, (int)d->depth.description.format,
                 d->motionVectors.description.width, d->motionVectors.description.height, (int)d->motionVectors.description.format,
-                d->output.description.width, d->output.description.height, (int)d->output.description.format);
+                d->output.description.width, d->output.description.height, (int)d->output.description.format,
+                d->exposure.description.width, d->exposure.description.height, (int)d->exposure.description.format);
         return FFX_API_RETURN_ERROR_PARAMETER;
     }
     // DRS pin (mirrors stock :2037-2039/:2088-2089): a DRS-created context
@@ -754,8 +799,9 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
         const uint32_t erh = d->renderSize.height ? d->renderSize.height : ctx->maxRenderH;
         const uint32_t euw = d->upscaleSize.width ? d->upscaleSize.width : ctx->maxUpscaleW;
         const uint32_t euh = d->upscaleSize.height ? d->upscaleSize.height : ctx->maxUpscaleH;
+        const DXGI_FORMAT realColorFmt = color->GetDesc().Format;
         const bool geomOk =
-            color->GetDesc().Format == DXGI_FORMAT_R11G11B10_FLOAT &&
+            (realColorFmt == DXGI_FORMAT_R11G11B10_FLOAT || realColorFmt == DXGI_FORMAT_R16G16B16A16_FLOAT) &&
             color->GetDesc().Width >= erw && color->GetDesc().Height >= erh &&
             mv->GetDesc().Format == DXGI_FORMAT_R16G16_FLOAT &&
             mv->GetDesc().Width >= erw && mv->GetDesc().Height >= erh &&
@@ -764,11 +810,12 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
             out->GetDesc().Width == euw && out->GetDesc().Height == euh;
         if (!geomOk) {
             why = "real resource geometry/format deviates from dispatch render/upscale";
-            char rc[64], rd2[64], rm[64], ro[64];
+            char rc[64], rd2[64], rm[64], ro[64], rex[64];
             RealDesc(color, rc, sizeof rc); RealDesc(depth, rd2, sizeof rd2);
             RealDesc(mv, rm, sizeof rm); RealDesc(out, ro, sizeof ro);
-            FileLog("refuse f%d %s | c=%s d=%s mv=%s out=%s", (int)ctx->frameIndex,
-                    why.c_str(), rc, rd2, rm, ro);
+            RealDesc(reinterpret_cast<ID3D12Resource*>(d->exposure.resource), rex, sizeof rex);
+            FileLog("refuse f%d %s | c=%s d=%s mv=%s out=%s e=%s", (int)ctx->frameIndex,
+                    why.c_str(), rc, rd2, rm, ro, rex);
             return FFX_API_RETURN_ERROR_PARAMETER;
         }
     }
@@ -813,9 +860,10 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
     // construction). Only transition caller resources we really read.
     const bool useGameExpo = (expo != ctx->provider.frameExposureOnes()) &&
                              (expo != ctx->provider.aeExposureTex());
-    if (useGameExpo && expo->GetDesc().Format != DXGI_FORMAT_R32_FLOAT) {
-        why = "real exposure format != R32_FLOAT";
-        FileLog("refuse f%d %s", (int)ctx->frameIndex, why.c_str());
+    if (useGameExpo && !IsFloatDxgiFormat(expo->GetDesc().Format)) {
+        why = "real exposure format not float";
+        FileLog("refuse f%d %s (fmt=%d)", (int)ctx->frameIndex, why.c_str(),
+                (int)expo->GetDesc().Format);
         return FFX_API_RETURN_ERROR_PARAMETER;
     }
 
@@ -894,6 +942,19 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
     Transition(cl, mv, MapBeforeState(d->motionVectors.state), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     if (useGameExpo)
         Transition(cl, expo, MapBeforeState(d->exposure.state), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    // The PRE/POST shaders read the exposure as the stock 2x1 [current,
+    // previous] pair. A 1x1 caller exposure (OptiScaler AE_Dx12) has no texel
+    // [1,0]; the out-of-bounds read returns 0 -> prevExp 0 -> expRatio inf,
+    // rescaling history/reproj into garbage. Mirror it into a provider 2x1.
+    ID3D12Resource* boundExpo = expo;
+    const bool mirroredExpo = useGameExpo && expo->GetDesc().Width < 2 && expo->GetDesc().Height == 1;
+    if (mirroredExpo) {
+        if (!ctx->provider.MirrorGameExposure(cl, expo, &boundExpo, &err)) {
+            FileLog("frame %d exposure mirror failed: %s", (int)ctx->frameIndex, err.c_str());
+            MsgA(ctx, std::string("ffxDispatch: exposure mirror failed: ") + err);
+            return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+        }
+    }
     Transition(cl, out, MapBeforeState(d->output.state), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     fsr411::Provider::FrameBindings b;
@@ -902,7 +963,7 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
     b.depthTex = depth;
     b.colorTex = color;
     b.recTex = ctx->provider.frameRecurrent();
-    b.expoTex = expo;
+    b.expoTex = boundExpo;
     b.reprojTex = ctx->provider.frameReproj();
     b.outTex = out;
     std::vector<fsr411::PassReport> reports;
@@ -920,6 +981,14 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
         for (const auto& rp : reports)
             FileLog("  pass %s dispatched=%d note=%s", rp.pix_pass.c_str(),
                     (int)rp.dispatched, rp.note.c_str());
+    }
+    {
+        const int wslot = ctx->provider.active_weight_slot();
+        if (wslot != ctx->lastLoggedWeightSlot) {
+            ctx->lastLoggedWeightSlot = wslot;
+            FileLog("frame %d weights slot -> %d/%d (%s)", (int)ctx->frameIndex, wslot,
+                    ctx->provider.weight_slot_count(), fsr411_weight_slot_name(wslot));
+        }
     }
     ctx->frameIndex++;
     // P4.1: cheap device-removal poll. If the GPU dropped us (barrier/format
@@ -941,7 +1010,7 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
                 ctx->jitterScaleMul, ctx->mvScaleMul, pe, ppe,
                 didZero ? 1 : 0, runCas ? 1 : 0, d->sharpness,
                 wantAE ? "AE-internal"
-                       : (d->exposure.resource ? "res" : "ones"),
+                       : (d->exposure.resource ? (mirroredExpo ? "res->2x1" : "res") : "ones"),
                 d->flags, rc, rd, rm, ro, re);
     }
     return FFX_API_RETURN_OK;

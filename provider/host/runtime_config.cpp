@@ -115,6 +115,11 @@ int NormalizeGhostGuard(int mode) {
     return mode > 0 ? 1 : 0;
 }
 
+int NormalizeWeights(int slot) {
+    if (slot < 0) return 0;
+    return slot > 63 ? 63 : slot;  // upper clamp at the host use site (slot count)
+}
+
 uint32_t ClampFeather(uint32_t feather) {
     return feather > 4u ? 4u : feather;
 }
@@ -272,9 +277,10 @@ RuntimeValues ParseIniText(const std::string& text) {
         start = 3;
     }
 
-    std::string presetStr, reuseStr, adaptStr, adaptLogStr, featherStr, thrStr, skipStr, gridStr, ggStr;
+    std::string presetStr, reuseStr, adaptStr, adaptLogStr, featherStr, thrStr, skipStr, gridStr, ggStr, wStr;
     bool hasPreset = false, hasReuse = false, hasAdapt = false, hasAdaptLog = false;
     bool hasFeather = false, hasThr = false, hasSkip = false, hasGrid = false, hasGg = false;
+    bool hasW = false;
 
     size_t pos = start;
     while (pos <= text.size()) {
@@ -318,6 +324,9 @@ RuntimeValues ParseIniText(const std::string& text) {
         } else if (key == "ghost_guard") {
             ggStr = val;
             hasGg = true;
+        } else if (key == "weights") {
+            wStr = val;
+            hasW = true;
         }
         // Unknown keys are ignored (forward compatible).
     }
@@ -349,6 +358,7 @@ RuntimeValues ParseIniText(const std::string& text) {
     } else if (hasGg && ParseBool(ggStr, &b)) {
         v.ghostGuard = b ? 1 : 0;
     }
+    if (hasW && ParseInt(wStr, &n)) v.weights = NormalizeWeights(n);
     return v;
 }
 
@@ -392,6 +402,10 @@ EnvOverrides ReadEnvOverrides() {
         e.hasGhostGuard = true;
         e.ghostGuard = NormalizeGhostGuard(std::atoi(s));
     }
+    if ((s = std::getenv("FSR411_WEIGHTS")) != nullptr) {
+        e.hasWeights = true;
+        e.weights = NormalizeWeights(std::atoi(s));
+    }
     return e;
 }
 
@@ -413,6 +427,7 @@ RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& 
     if (ui.hasFrameSkip) v.frameSkip = NormalizeFrameSkip(ui.frameSkip);
     if (ui.hasNeuralGrid) v.neuralGrid = NormalizeNeuralGrid(ui.neuralGrid);
     if (ui.hasGhostGuard) v.ghostGuard = NormalizeGhostGuard(ui.ghostGuard);
+    if (ui.hasWeights) v.weights = NormalizeWeights(ui.weights);
 
     if (env.hasReuseMode) {
         v.reuseMode = NormalizeMode(env.reuseMode);
@@ -425,10 +440,12 @@ RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& 
     if (env.hasFrameSkip) v.frameSkip = NormalizeFrameSkip(env.frameSkip);
     if (env.hasNeuralGrid) v.neuralGrid = NormalizeNeuralGrid(env.neuralGrid);
     if (env.hasGhostGuard) v.ghostGuard = NormalizeGhostGuard(env.ghostGuard);
+    if (env.hasWeights) v.weights = NormalizeWeights(env.weights);
 
     v.frameSkip = NormalizeFrameSkip(v.frameSkip);
     v.neuralGrid = NormalizeNeuralGrid(v.neuralGrid);
     v.ghostGuard = NormalizeGhostGuard(v.ghostGuard);
+    v.weights = NormalizeWeights(v.weights);
 
     if (!liteCompiled || !neuralGridCompiled) {
         v.neuralGrid = 0;
@@ -609,6 +626,12 @@ void RuntimeConfig::SetUiGhostGuard(int mode) {
     impl_->ui.ghostGuard = NormalizeGhostGuard(mode);
 }
 
+void RuntimeConfig::SetUiWeights(int weights) {
+    LockGuard lock(impl_->lock);
+    impl_->ui.hasWeights = true;
+    impl_->ui.weights = NormalizeWeights(weights);
+}
+
 void RuntimeConfig::ClearUiOverrides() {
     LockGuard lock(impl_->lock);
     impl_->ui = UiOverrides{};
@@ -619,7 +642,7 @@ bool RuntimeConfig::UiOverridesActive() const {
     const UiOverrides& u = impl_->ui;
     return u.hasPreset || u.hasReuseMode || u.hasCheckerAdapt || u.hasCheckerAdaptLog ||
            u.hasCheckerFeather || u.hasCheckerAdaptThr || u.hasFrameSkip || u.hasNeuralGrid ||
-           u.hasGhostGuard;
+           u.hasGhostGuard || u.hasWeights;
 }
 
 bool RuntimeConfig::HasSidecar() const {
@@ -639,6 +662,7 @@ bool RuntimeConfig::EnvLocksCheckerAdaptThr() const { return ReadEnvOverrides().
 bool RuntimeConfig::EnvLocksFrameSkip() const { return ReadEnvOverrides().hasFrameSkip; }
 bool RuntimeConfig::EnvLocksNeuralGrid() const { return ReadEnvOverrides().hasNeuralGrid; }
 bool RuntimeConfig::EnvLocksGhostGuard() const { return ReadEnvOverrides().hasGhostGuard; }
+bool RuntimeConfig::EnvLocksWeights() const { return ReadEnvOverrides().hasWeights; }
 
 void RuntimeConfig::SetIniTextForTesting(const std::string& text) {
     LockGuard lock(impl_->lock);
