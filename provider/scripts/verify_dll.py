@@ -160,8 +160,19 @@ def heldout_cases() -> list[tuple[str, str, str, int, list[str]]]:
 
 
 def real_cases(clips_dir: Path, runner: bool = False) -> list[tuple[str, str, str, int, list[str]]]:
+    indices: list[int] = []
+    if clips_dir.is_dir():
+        for entry in clips_dir.iterdir():
+            if entry.is_dir():
+                m = re.match(r"^clip(\d+)$", entry.name)
+                if m:
+                    indices.append(int(m.group(1)))
+    if not indices:
+        indices = list(range(4))
+    else:
+        indices.sort()
     out: list[tuple[str, str, str, int, list[str]]] = []
-    for i in range(4):
+    for i in indices:
         clip = clips_dir / f"clip{i}"
         path = _runner_path(clip) if runner else str(clip)
         out.append((f"real_{i}", "1280x720", "1920x1080", 8, ["--clip-dir", path]))

@@ -708,6 +708,16 @@ class TestVerifyDllOfflineGtCli(unittest.TestCase):
             self.assertAlmostEqual(gt_summary["mean_psnr_db"], expected_psnr, places=4)
             self.assertEqual(len(flip.calls), frames)
 
+    def test_real_cases_discovers_numeric_clip_dirs_and_falls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in ("clip0", "clip2", "clip10", "clip1", "_tmp", "notes"):
+                (root / name).mkdir()
+            cases = vd.real_cases(root)
+            self.assertEqual([c[0] for c in cases], ["real_0", "real_1", "real_2", "real_10"])
+            missing = vd.real_cases(root / "does_not_exist")
+            self.assertEqual([c[0] for c in missing], ["real_0", "real_1", "real_2", "real_3"])
+
 
 if __name__ == "__main__":
     unittest.main()

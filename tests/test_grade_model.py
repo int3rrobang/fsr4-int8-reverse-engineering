@@ -153,5 +153,156 @@ class TestGradeModel(unittest.TestCase):
         self.assertGreater(m["motion_hf_ratio"], 1.0)
 
 
+    def test_extract_from_ood_report(self) -> None:
+        report = {
+            "cases": {
+                "arm_bistro_perf": {
+                    "render": "1280x720",
+                    "output": "2560x1440",
+                    "legs": {
+                        "legA": {
+                            "vs_gt_flip_mean": 0.12,
+                            "vs_gt_flip_p99": 0.7,
+                            "vs_ref_flip_p99": 0.4,
+                            "alt_strobe_warped_p99": 0.3,
+                            "alt_strobe_p99": 0.9,
+                            "t_mae_p99": 0.2,
+                        }
+                    },
+                },
+                "perf_05": {
+                    "render": "1920x1080",
+                    "output": "3840x2160",
+                    "legs": {
+                        "legA": {
+                            "vs_ref_flip_p99": 0.5,
+                            "alt_strobe_p99": 0.8,
+                            "t_mae_p99": 0.4,
+                        }
+                    },
+                },
+                "full": {
+                    "render": "1920x1080",
+                    "output": "3840x2160",
+                    "legs": {
+                        "legA": {
+                            "vs_ref_flip_p99": 0.6,
+                            "alt_strobe_warped_p99": 0.25,
+                            "alt_strobe_p99": 0.95,
+                            "t_mae_p99": 0.1,
+                        }
+                    },
+                },
+                "other_scale": {
+                    "render": "1280x720",
+                    "output": "1920x1080",
+                    "legs": {
+                        "legA": {
+                            "vs_ref_flip_p99": 0.99,
+                            "alt_strobe_p99": 0.1,
+                            "t_mae_p99": 0.05,
+                        }
+                    },
+                },
+            }
+        }
+        t = grade_model.extract_from_ood_report(report, "legA")
+        self.assertAlmostEqual(t["bistro_gt_flip"], 0.12)
+        self.assertAlmostEqual(t["bistro_gt_flip_p99"], 0.7)
+        self.assertAlmostEqual(t["ood_perf_flip_p99"], 0.6)
+        self.assertAlmostEqual(t["ood_flip_p99_max"], 0.99)
+        # Prefers warped alt strobe (0.3) over unwarped (0.9) in arm_bistro_perf.
+        self.assertAlmostEqual(t["ood_alt_strobe_p99_max"], 0.8)
+        self.assertAlmostEqual(t["ood_t_mae_p99_max"], 0.4)
+        with self.assertRaises(KeyError):
+            grade_model.extract_from_ood_report(report, "missing_leg")
+
+    def test_extract_from_real_content_report(self) -> None:
+        report = {
+            "cases": {
+                "clip_a": {
+                    "legs": {
+                        "legA": {
+                            "vs_ref_flip_mean": 0.05,
+                            "vs_ref_flip_p99": 0.4,
+                            "d_temp_p99": 0.02,
+                            "alt_strobe_p99": 0.3,
+                        }
+                    }
+                },
+                "clip_b": {
+                    "legs": {
+                        "legA": {
+                            "vs_ref_flip_mean": 0.07,
+                            "vs_ref_flip_p99": 0.6,
+                            "d_temp_p99": 0.04,
+                            "alt_strobe_p99": 0.5,
+                        }
+                    }
+                },
+                "clip_v2": {
+                    "legs": {
+                        "legA": {"vs_ref_flip_mean": 0.03}
+                    }
+                },
+            }
+        }
+        t = grade_model.extract_from_real_content_report(report, "legA")
+        self.assertAlmostEqual(t["real_content_flip_mean_max"], 0.07)
+        self.assertAlmostEqual(t["real_content_flip_p99_max"], 0.6)
+        self.assertAlmostEqual(t["real_content_dt_p99_max"], 0.04)
+        self.assertAlmostEqual(t["real_content_alt_strobe_p99_max"], 0.5)
+
+        v2_only = {
+            "cases": {"clip_a": {"legs": {"legA": {"vs_ref_flip_mean": 0.02}}}}
+        }
+        t2 = grade_model.extract_from_real_content_report(v2_only, "legA")
+        self.assertEqual(set(t2), {"real_content_flip_mean_max"})
+        with self.assertRaises(KeyError):
+            grade_model.extract_from_real_content_report(report, "missing_leg")
+
+    def test_extract_from_strobe_report(self) -> None:
+        report = {
+            "legs": {
+                "legA": {
+                    "modes": {
+                        "static": {"worst_alt_p99": 0.4, "hard_gt_hf_ratio": 0.9},
+                        "pan": {"worst_alt_p99": 0.6, "hard_gt_hf_ratio": 0.7},
+                    }
+                }
+            }
+        }
+        t = grade_model.extract_from_strobe_report(report, "legA")
+        self.assertAlmostEqual(t["strobe_static_worst_alt_p99"], 0.4)
+        self.assertAlmostEqual(t["strobe_pan_worst_alt_p99"], 0.6)
+        self.assertAlmostEqual(t["strobe_worst_alt_p99"], 0.6)
+        self.assertAlmostEqual(t["strobe_hard_gt_hf_min"], 0.7)
+        with self.assertRaises(KeyError):
+            grade_model.extract_from_strobe_report(report, "missing_leg")
+
+    def test_telemetry_does_not_alter_grade_or_provisional(self) -> None:
+        metrics = {
+            "exact": True,
+            "legacy_passed": 14,
+            "motion_hf_ratio": 1.00,
+            "idle_shim": 0.00024,
+            "real_flip_max": 0.0,
+            "fvvdp_jod_min": 10.0,
+            "t_mae_ratio": 1.00,
+            "real0_flip_di": 0.0,
+            "gpu_ms": 19.65,
+        }
+        base = grade_model.grade_metrics(metrics)
+        self.assertNotIn("telemetry", base)
+
+        tele = {"strobe_worst_alt_p99": 0.95}
+        with_tele = grade_model.grade_metrics(metrics, telemetry=tele)
+        self.assertEqual(with_tele["telemetry"], tele)
+        self.assertEqual(with_tele["grade"], base["grade"])
+        self.assertEqual(with_tele["provisional"], base["provisional"])
+        self.assertEqual(with_tele["limiting_axes"], base["limiting_axes"])
+        self.assertEqual(with_tele["axis_grades"], base["axis_grades"])
+
+
 if __name__ == "__main__":
     unittest.main()

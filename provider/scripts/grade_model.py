@@ -77,7 +77,7 @@ def _format_req(rule: AxisRule, grade: str) -> str:
     return f"{op} {thr}"
 
 
-def grade_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
+def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = None) -> dict[str, Any]:
     """Compute the objective floor grade and limiting axes from a metric dict.
 
     Supported keys in `metrics`:
@@ -173,7 +173,7 @@ def grade_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         )
         summary += f" [capped by {lim_desc}]"
 
-    return {
+    result = {
         "schema": "fsr4_quality_grade_v1",
         "grade": overall,
         "provisional": provisional,
@@ -186,6 +186,9 @@ def grade_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
         "wall_ms": metrics.get("wall_ms"),
         "summary": summary,
     }
+    if telemetry:
+        result["telemetry"] = dict(telemetry)
+    return result
 
 
 def extract_from_verify_report(report: dict[str, Any], ref_t_mae: float | None = None) -> dict[str, Any]:
@@ -273,12 +276,149 @@ def extract_from_motion_report(report: dict[str, Any], leg: str, ref_leg: str = 
     return {"motion_hf_ratio": hf / ref_hf}
 
 
+def _parse_ratio(case: dict[str, Any]) -> float | None:
+    try:
+        rw, rh = (float(v) for v in str(case["render"]).split("x"))
+        ow, oh = (float(v) for v in str(case["output"]).split("x"))
+    except (KeyError, ValueError):
+        return None
+    if rw <= 0.0 or rh <= 0.0:
+        return None
+    return ow / rw
+
+
+def extract_from_ood_report(report: dict[str, Any], leg: str) -> dict[str, Any]:
+    """Extract telemetry-only OOD outlier metrics for `leg` (never graded)."""
+    cases = report.get("cases") or {}
+    found = False
+    out: dict[str, Any] = {}
+    perf_p99: list[float] = []
+    all_p99: list[float] = []
+    alt_p99: list[float] = []
+    t_mae_p99: list[float] = []
+    for cname, case in cases.items():
+        if not isinstance(case, dict):
+            continue
+        legs = case.get("legs") or {}
+        if leg not in legs:
+            continue
+        found = True
+        m = legs[leg]
+        if not isinstance(m, dict):
+            continue
+        is_bistro = cname == "arm_bistro_perf" or case.get("name") == "arm_bistro_perf"
+        if is_bistro:
+            if m.get("vs_gt_flip_mean") is not None:
+                out["bistro_gt_flip"] = float(m["vs_gt_flip_mean"])
+            if m.get("vs_gt_flip_p99") is not None:
+                out["bistro_gt_flip_p99"] = float(m["vs_gt_flip_p99"])
+        if m.get("vs_ref_flip_p99") is not None:
+            v = float(m["vs_ref_flip_p99"])
+            all_p99.append(v)
+            ratio = _parse_ratio(case)
+            if ratio is not None and abs(ratio - 2.0) < 0.15:
+                perf_p99.append(v)
+        alt = m.get("alt_strobe_warped_p99")
+        if alt is None:
+            alt = m.get("alt_strobe_p99")
+        if alt is not None:
+            alt_p99.append(float(alt))
+        if m.get("t_mae_p99") is not None:
+            t_mae_p99.append(float(m["t_mae_p99"]))
+    if not found:
+        raise KeyError(f"OOD leg {leg!r} not found (have cases: {sorted(cases)})")
+    if perf_p99:
+        out["ood_perf_flip_p99"] = max(perf_p99)
+    if all_p99:
+        out["ood_flip_p99_max"] = max(all_p99)
+    if alt_p99:
+        out["ood_alt_strobe_p99_max"] = max(alt_p99)
+    if t_mae_p99:
+        out["ood_t_mae_p99_max"] = max(t_mae_p99)
+    return out
+
+
+def extract_from_real_content_report(report: dict[str, Any], leg: str) -> dict[str, Any]:
+    """Extract telemetry-only real-content outlier metrics for `leg` (never graded)."""
+    cases = report.get("cases") or {}
+    found = False
+    flip_means: list[float] = []
+    flip_p99s: list[float] = []
+    dt_p99s: list[float] = []
+    alt_p99s: list[float] = []
+    for _cname, case in cases.items():
+        if not isinstance(case, dict):
+            continue
+        legs = case.get("legs") or {}
+        if leg not in legs:
+            continue
+        found = True
+        m = legs[leg]
+        if not isinstance(m, dict):
+            continue
+        if m.get("vs_ref_flip_mean") is not None:
+            flip_means.append(float(m["vs_ref_flip_mean"]))
+        if m.get("vs_ref_flip_p99") is not None:
+            flip_p99s.append(float(m["vs_ref_flip_p99"]))
+        if m.get("d_temp_p99") is not None:
+            dt_p99s.append(float(m["d_temp_p99"]))
+        if m.get("alt_strobe_p99") is not None:
+            alt_p99s.append(float(m["alt_strobe_p99"]))
+    if not found:
+        raise KeyError(f"Real-content leg {leg!r} not found (have cases: {sorted(cases)})")
+    out: dict[str, Any] = {}
+    if flip_means:
+        out["real_content_flip_mean_max"] = max(flip_means)
+    if flip_p99s:
+        out["real_content_flip_p99_max"] = max(flip_p99s)
+    if dt_p99s:
+        out["real_content_dt_p99_max"] = max(dt_p99s)
+    if alt_p99s:
+        out["real_content_alt_strobe_p99_max"] = max(alt_p99s)
+    return out
+
+
+def extract_from_strobe_report(report: dict[str, Any], leg: str) -> dict[str, Any]:
+    """Extract telemetry-only subpixel strobe metrics for `leg` (never graded)."""
+    legs = report.get("legs") or {}
+    if leg not in legs:
+        raise KeyError(f"Strobe leg {leg!r} not found (have: {sorted(legs)})")
+    leg_data = legs[leg] or {}
+    modes = leg_data.get("modes") if isinstance(leg_data.get("modes"), dict) else leg_data
+    static = modes.get("static") if isinstance(modes.get("static"), dict) else {}
+    pan = modes.get("pan") if isinstance(modes.get("pan"), dict) else {}
+    static_alt = static.get("worst_alt_p99")
+    pan_alt = pan.get("worst_alt_p99")
+    out: dict[str, Any] = {}
+    if static_alt is not None:
+        out["strobe_static_worst_alt_p99"] = float(static_alt)
+    if pan_alt is not None:
+        out["strobe_pan_worst_alt_p99"] = float(pan_alt)
+    alts = [float(v) for v in (static_alt, pan_alt) if v is not None]
+    if alts:
+        out["strobe_worst_alt_p99"] = max(alts)
+    hfs = [
+        float(d["hard_gt_hf_ratio"])
+        for d in (static, pan)
+        if d.get("hard_gt_hf_ratio") is not None
+    ]
+    if hfs:
+        out["strobe_hard_gt_hf_min"] = min(hfs)
+    return out
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Grade an FSR 4.1.2 Lite model under QUALITY_RUBRIC.md.")
     ap.add_argument("--verify-json", type=Path, default=None, help="verify_dll.py JSON report")
     ap.add_argument("--motion-json", type=Path, default=None, help="Synced panning motion_metrics.json")
     ap.add_argument("--motion-leg", type=str, default=None, help="Leg key inside --motion-json")
     ap.add_argument("--motion-ref-leg", type=str, default="ref_fp32")
+    ap.add_argument("--ood-json", type=Path, default=None, help="eval_ood_matrix.py JSON report (telemetry-only)")
+    ap.add_argument("--ood-leg", type=str, default=None, help="Leg key inside --ood-json")
+    ap.add_argument("--real-content-json", type=Path, default=None, help="Real-content matrix eval JSON report (telemetry-only)")
+    ap.add_argument("--real-content-leg", type=str, default=None, help="Leg key inside --real-content-json")
+    ap.add_argument("--strobe-json", type=Path, default=None, help="subpixel_strobe_probe.py JSON report (telemetry-only)")
+    ap.add_argument("--strobe-leg", type=str, default=None, help="Leg key inside --strobe-json")
     ap.add_argument("--ref-t-mae", type=float, default=None, help="Reference fp32-exact t_mae for ratio")
     ap.add_argument("--exact", action="store_true", default=None)
     ap.add_argument("--legacy-passed", type=int, default=None)
@@ -305,6 +445,22 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("--motion-json requires --motion-leg")
         mrep = json.loads(args.motion_json.read_text(encoding="utf-8"))
         metrics.update(extract_from_motion_report(mrep, args.motion_leg, args.motion_ref_leg))
+    telemetry: dict[str, Any] = {}
+    if args.ood_json is not None:
+        if not args.ood_leg:
+            raise SystemExit("--ood-json requires --ood-leg")
+        orep = json.loads(args.ood_json.read_text(encoding="utf-8"))
+        telemetry.update(extract_from_ood_report(orep, args.ood_leg))
+    if args.real_content_json is not None:
+        if not args.real_content_leg:
+            raise SystemExit("--real-content-json requires --real-content-leg")
+        rrep = json.loads(args.real_content_json.read_text(encoding="utf-8"))
+        telemetry.update(extract_from_real_content_report(rrep, args.real_content_leg))
+    if args.strobe_json is not None:
+        if not args.strobe_leg:
+            raise SystemExit("--strobe-json requires --strobe-leg")
+        srep = json.loads(args.strobe_json.read_text(encoding="utf-8"))
+        telemetry.update(extract_from_strobe_report(srep, args.strobe_leg))
 
     for key in (
         "exact", "legacy_passed", "motion_hf_ratio", "idle_shim",
@@ -315,7 +471,7 @@ def main(argv: list[str] | None = None) -> int:
         if val is not None:
             metrics[key] = val
 
-    result = grade_metrics(metrics)
+    result = grade_metrics(metrics, telemetry=telemetry)
     print(result["summary"])
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

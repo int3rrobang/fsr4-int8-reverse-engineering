@@ -19,12 +19,14 @@ FFX provider DLLs via `ffx_oracle.exe`, and scores against analytic GT:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -281,45 +283,131 @@ def run_dll(
         shutil.rmtree(tmp_dump, ignore_errors=True)
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def _zmv_cache_key(dll_sha: str, env_map: dict[str, str], frames: int) -> str:
+    payload = {
+        "schema": "fsr4_zero_mv_ghost_probe_v1",
+        "dll_sha256": dll_sha,
+        "env": {k: env_map[k] for k in sorted(env_map)},
+        "frames": int(frames),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deterministic zero-MV animated-text & translucent-smoke ghosting probe.")
     ap.add_argument("--oracle", type=Path, required=True, help="Path to ffx_oracle.exe")
     ap.add_argument(
         "--leg", action="append", required=True,
-        help="Leg spec: NAME=DLL_PATH[:KEY=VAL,KEY=VAL] (repeatable)",
+        help="Leg spec: NAME=DLL_PATH[::KEY=VAL,KEY=VAL] (repeatable)",
     )
     ap.add_argument("--frames", type=int, default=12)
     ap.add_argument("--lock-file", type=Path, default=None)
+    ap.add_argument("--cache", type=Path, default=Path("D:/fsr_work/eval_reports/zero_mv_cache.json"))
+    ap.add_argument("--cache-mirror", type=Path, default=None)
+    ap.add_argument("--no-cache", action="store_true")
+    ap.add_argument("--refresh-cache", action="store_true")
     ap.add_argument("--json-out", type=Path, default=None)
     args = ap.parse_args()
 
-    tmp_clip = Path(tempfile.mkdtemp(prefix="zmv_clip_"))
+    cache_path = None if args.no_cache else args.cache
+    cache_mirror = None if args.no_cache else args.cache_mirror
+    cache: dict[str, Any] = {"schema": "fsr4_zero_mv_cache_v1", "entries": {}}
+    if cache_path is not None and cache_path.is_file():
+        try:
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("entries"), dict):
+                cache = loaded
+        except Exception:
+            pass
+    elif cache_mirror is not None and cache_mirror.is_file():
+        try:
+            loaded = json.loads(cache_mirror.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("entries"), dict):
+                cache = loaded
+        except Exception:
+            pass
+
+    parsed_legs: list[tuple[str, Path, dict[str, str], str, str]] = []
+    sha_memo: dict[str, str] = {}
+    for spec in args.leg:
+        name, rest = spec.split("=", 1)
+        env_map: dict[str, str] = {}
+        parts = rest.split("::")
+        dll_path = Path(parts[0])
+        if len(parts) > 1 and parts[1]:
+            for kv in parts[1].split(","):
+                k, v = kv.split("=", 1)
+                env_map[k.strip()] = v.strip()
+        rp = str(dll_path.resolve())
+        if rp not in sha_memo:
+            sha_memo[rp] = _sha256_file(dll_path)
+        ckey = _zmv_cache_key(sha_memo[rp], env_map, args.frames)
+        parsed_legs.append((name, dll_path, env_map, sha_memo[rp], ckey))
+
+    need_gpu = any(
+        args.no_cache or args.refresh_cache or (ckey not in cache["entries"])
+        for _, _, _, _, ckey in parsed_legs
+    )
+
+    tmp_clip: Path | None = None
+    gt_frames = None
+    mask_frames = None
     try:
-        gt_frames, mask_frames = generate_clip(tmp_clip, frames=args.frames)
+        if need_gpu:
+            tmp_clip = Path(tempfile.mkdtemp(prefix="zmv_clip_"))
+            gt_frames, mask_frames = generate_clip(tmp_clip, frames=args.frames)
         results: dict[str, Any] = {}
         print(f"{'leg':<20} {'text_ghost↓':>12} {'text_hf_rat↑':>13} {'smoke_ghost↓':>13} {'smoke_body↓':>12} {'bg_shim↓':>10} {'badexp':>6}")
-        for spec in args.leg:
-            name, rest = spec.split("=", 1)
-            # Split optional trailing :K=V,K=V while preserving Windows drive letters like D:/...
-            env_map: dict[str, str] = {}
-            parts = rest.split("::")
-            dll_path = Path(parts[0])
-            if len(parts) > 1 and parts[1]:
-                for kv in parts[1].split(","):
-                    k, v = kv.split("=", 1)
-                    env_map[k.strip()] = v.strip()
-            res = run_dll(args.oracle, dll_path, tmp_clip, args.frames, env_map, gt_frames, mask_frames, args.lock_file)
+        for name, dll_path, env_map, dll_sha, ckey in parsed_legs:
+            cached = None if (args.no_cache or args.refresh_cache) else cache["entries"].get(ckey)
+            if cached is not None:
+                res = cached["metrics"]
+                tag = " [cached]"
+            else:
+                assert tmp_clip is not None and gt_frames is not None and mask_frames is not None
+                res = run_dll(args.oracle, dll_path, tmp_clip, args.frames, env_map, gt_frames, mask_frames, args.lock_file)
+                tag = ""
+                if cache_path is not None:
+                    cache["entries"][ckey] = {
+                        "leg_name": name,
+                        "dll_sha256": dll_sha,
+                        "env": {k: env_map[k] for k in sorted(env_map)},
+                        "frames": args.frames,
+                        "metrics": res,
+                        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    }
+                    _atomic_write_json(cache_path, cache)
+                    if cache_mirror is not None:
+                        _atomic_write_json(cache_mirror, cache)
             results[name] = res
             print(
                 f"{name:<20} {res['text_ghost_mae']:>12.6f} {res['text_body_hf_ratio']:>13.4f} "
                 f"{res['smoke_ghost_mae']:>13.6f} {res['smoke_body_mae']:>12.6f} "
-                f"{res['bg_idle_shim']:>10.6f} {res['badexp']:>6d}"
+                f"{res['bg_idle_shim']:>10.6f} {res['badexp']:>6d}{tag}"
             )
         if args.json_out is not None:
-            args.json_out.parent.mkdir(parents=True, exist_ok=True)
-            args.json_out.write_text(json.dumps({"schema": "fsr4_zero_mv_ghost_probe_v1", "legs": results}, indent=2) + "\n")
+            _atomic_write_json(args.json_out, {"schema": "fsr4_zero_mv_ghost_probe_v1", "legs": results})
     finally:
-        shutil.rmtree(tmp_clip, ignore_errors=True)
+        if tmp_clip is not None:
+            shutil.rmtree(tmp_clip, ignore_errors=True)
     return 0
 
 
