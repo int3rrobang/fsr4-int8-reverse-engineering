@@ -518,7 +518,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         UAVBarrier(cl, steerTex_);
         Transition(cl, steerTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        if (dbgStages_ && !RecordStageCopy(cl, 9, err)) return false;
+        if (dbgStageCopy_ && !RecordStageCopy(cl, 9, err)) return false;
         cl->SetComputeRootSignature(rootPre_);
         cl->SetComputeRootDescriptorTable(0, hGpu);
         cl->SetComputeRootDescriptorTable(1, hSrv);
@@ -556,7 +556,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         ub.UAV.pResource = scratch_;
         cl->ResourceBarrier(1, &ub);
     }
-    if (dbgStages_ && !RecordStageCopy(cl, 9, err)) return false;
+    if (dbgStageCopy_ && !RecordStageCopy(cl, 9, err)) return false;
 #endif
 #if FSR411_LITE_1080 && FSR411_CHECKER && FSR411_VEGA_FAST
     if (checkerActive_) {
