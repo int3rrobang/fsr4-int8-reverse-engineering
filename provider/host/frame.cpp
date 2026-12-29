@@ -130,6 +130,11 @@ Provider::~Provider() {
     }
     weightSlotCount_ = 1;
     activeWeightSlot_ = 0;
+    for (int i = 0; i < 16; ++i) {
+        if (dbgRb_[i]) { dbgRb_[i]->Release(); dbgRb_[i] = nullptr; }
+    }
+    if (tsHeap_) { tsHeap_->Release(); tsHeap_ = nullptr; }
+    if (tsResolve_) { tsResolve_->Release(); tsResolve_ = nullptr; }
 }
 
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
@@ -1709,7 +1714,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         UAVBarrier(cl, scratch_);
         UAVBarrier(cl, b.reprojTex);
     }
-    if (dbgStages_ && !RecordStageCopy(cl, 0, err)) return false;
+    if (dbgStageCopy_ && !RecordStageCopy(cl, 0, err)) return false;
     // DRS-2160 re-latches the dispatch geometry from the actual output
     // texture every frame (uw8/uh8 above), so persistent alternating 1440p/4K
     // outputs need no caller action; other paths ignore the latch.
@@ -1728,12 +1733,12 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     if (!SetLiteOutputSize(uw8, uh8, err)) return false;
 #endif
     if (!RecordMiddlePasses(cl, reports, err)) return false;
-    if (dbgStages_ && !RecordStageCopy(cl, 1, err)) return false;
+    if (dbgStageCopy_ && !RecordStageCopy(cl, 1, err)) return false;
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
     if (gridActive_) {
         // Noreproj + R11G11B10F hist + rec_grid=half + 16x16 (1px/thread) POST_B.
         if (!RecordPost(cl, (uw8 + 15) / 16, (uh8 + 15) / 16, 1, err)) return false;
-        if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+        if (dbgStageCopy_ && !RecordStageCopy(cl, 10, err)) return false;
         UAVBarrier(cl, gridHist2Tex_);
         UAVBarrier(cl, recGrid2Tex_);
         Transition(cl, gridHistTex_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
@@ -1759,7 +1764,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
             // hist2Tex_/rec2Tex_/out;
             // b.histTex / b.recTex stay SRV for the warp's reads.
             if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
-            if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+            if (dbgStageCopy_ && !RecordStageCopy(cl, 10, err)) return false;
             UAVBarrier(cl, hist2Tex_);
             UAVBarrier(cl, rec2Tex_);
             UAVBarrier(cl, b.outTex);
@@ -1783,7 +1788,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
             UAVBarrier(cl, b.histTex);
             UAVBarrier(cl, b.recTex);
             if (!RecordPost(cl, (uw8 + 31) / 32, (uh8 + 31) / 32, 1, err)) return false;
-            if (dbgStages_ && !RecordStageCopy(cl, 10, err)) return false;
+            if (dbgStageCopy_ && !RecordStageCopy(cl, 10, err)) return false;
         }
     }
     // P4.9: stock-order RCAS after POST (provider :2502-2517). POST wrote the

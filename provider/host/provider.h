@@ -243,8 +243,10 @@ public:
     // above-2160-class sizes explicitly (4320 DRS stays fail-closed).
     bool SetDrsOutputSize(uint32_t w, uint32_t h, std::string* err);
     bool SetLiteOutputSize(uint32_t w, uint32_t h, std::string* err);
-    // ORACLE_STAGES debug: enable inline scratch snapshots + hash them.
+    // ORACLE_STAGES debug: enable GPU timestamp queries (no scratch copies).
     void set_dbg_stages(bool v) { dbgStages_ = v; }
+    // ORACLE_DUMPSTAGE debug: enable inline scratch snapshots + hash them.
+    void set_dbg_stage_copies(bool v) { dbgStageCopy_ = v; }
     bool StageHash(int idx, uint64_t* out, std::string* err);
     bool ReadbackStage(int idx, std::vector<uint8_t>* out, std::string* err);
     bool TsRead(uint64_t* out64, std::string* err);
@@ -676,10 +678,12 @@ private:
     D3D12_RESOURCE_STATES initializerState_ = D3D12_RESOURCE_STATE_COMMON;
     ID3D12Fence* fence_ = nullptr;
     void* fenceEvent_ = nullptr;
-    // ORACLE_STAGES debug: per-frame scratch snapshots (0=post-PRE,
+    // ORACLE_STAGES debug: GPU timestamp queries only (TsMark/TsResolve).
+    bool dbgStages_ = false;
+    // ORACLE_DUMPSTAGE debug: per-frame scratch snapshots (0=post-PRE,
     // 1..8=after middle pass N, 9=post-POST_A, 10=post-POST_B), recorded
     // inline on the caller list, hashed/read by the caller after its fence.
-    bool dbgStages_ = false;
+    bool dbgStageCopy_ = false;
     uint32_t skipCount_ = 0;  // V3 experiment: frame-skip parity counter
     ID3D12Resource* dbgRb_[16] = {};
     bool RecordStageCopy(ID3D12GraphicsCommandList* cl, int idx, std::string* err);
