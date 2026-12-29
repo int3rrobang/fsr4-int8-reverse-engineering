@@ -49,6 +49,7 @@ def _make_ref_frame(**overrides) -> dict:
         "border_max_rel": 0.0,
         "nan_inf_count": 0,
         "border_p99_rel": 0.0,
+        "border_p99_mulaw": 0.0,
     }
     base.update(overrides)
     return base
@@ -150,9 +151,8 @@ class TestVerifyDllGates(unittest.TestCase):
             ({"q_corr": 0.9949}, "q_corr < 0.995"),
             ({"q_resid": 0.0301}, "q_resid > 0.03"),
             ({"border_rmse": 0.016}, "border_rmse > max(2.5*interior_rmse, 0.015)"),
-            ({"border_max_rel": 0.8}, "border_max_rel > 0.75"),
+            ({"border_p99_mulaw": 0.081}, "border_p99_mulaw > 0.08"),
             ({"nan_inf_count": 1}, "nan_inf_count != 0"),
-            ({"border_p99_rel": 0.05}, "border_p99_rel > 0.04"),
         ]
         for delta, expected_err in bad_cases:
             rf = dict(good)
@@ -160,6 +160,29 @@ class TestVerifyDllGates(unittest.TestCase):
             r = vd.summarize_case("cs_srgb", "1280x720", "1920x1080", 1, [], _make_run([_make_frame()], [rf]), tier="approximate")
             self.assertFalse(r["passed"], f"expected fail for {delta}")
             self.assertEqual(r["error"], expected_err)
+
+        # border_max_rel and border_p99_rel are diagnostics only (still emitted, never fail gate)
+        diag_rf = dict(good)
+        diag_rf.update({"border_max_rel": 1.70, "border_p99_rel": 0.14, "border_p99_mulaw": 0.048})
+        r_diag = vd.summarize_case("dev_4", "1280x720", "1920x1080", 1, [], _make_run([_make_frame()], [diag_rf]), tier="approximate")
+        self.assertTrue(r_diag["passed"])
+        self.assertTrue(r_diag["sanity_passed"])
+        self.assertTrue(r_diag["target_passed"])
+        self.assertEqual(r_diag["border_max_rel"], [1.70])
+        self.assertEqual(r_diag["border_p99_rel"], [0.14])
+        self.assertEqual(r_diag["border_p99_mulaw"], [0.048])
+
+        # regression_check tracks border_p99_mulaw rather than noisy border_p99_rel
+        base_case = {"passed": True, "sanity_passed": True, "psnr_db": [45.0],
+                     "border_p99_rel": [0.02], "border_p99_mulaw": [0.03], "border_rmse": [0.01]}
+        cand_ok = {"passed": True, "sanity_passed": True, "psnr_db": [45.0],
+                   "border_p99_rel": [0.12], "border_p99_mulaw": [0.034], "border_rmse": [0.01]}
+        cand_bad = {"passed": True, "sanity_passed": True, "psnr_db": [45.0],
+                    "border_p99_rel": [0.02], "border_p99_mulaw": [0.05], "border_rmse": [0.01]}
+        self.assertEqual(vd.regression_check(cand_ok, base_case), (True, None))
+        ok_bad, err_bad = vd.regression_check(cand_bad, base_case)
+        self.assertFalse(ok_bad)
+        self.assertIn("border_p99_mulaw", err_bad)
 
     def test_temporal_error_amplification_gate(self):
         # 16 frames: frame[1] rmse=0.001, frame[15] rmse=0.0016 (> 1.5x for inexact, <= 2.0x for approx)

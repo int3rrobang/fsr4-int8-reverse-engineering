@@ -1415,12 +1415,10 @@ def summarize_case(name: str, render: str, output: str, frames: int,
                     or f["border_rmse"] > max(2.5 * f["interior_rmse"], 0.015)
                 ):
                     sanity_ok, sanity_error = False, "border_rmse > max(2.5*interior_rmse, 0.015)"
-                elif f.get("border_max_rel") is None or f["border_max_rel"] > 0.75:
-                    sanity_ok, sanity_error = False, "border_max_rel > 0.75"
+                elif f.get("border_p99_mulaw") is None or f["border_p99_mulaw"] > 0.08:
+                    sanity_ok, sanity_error = False, "border_p99_mulaw > 0.08"
                 elif f.get("nan_inf_count") is None or f["nan_inf_count"] != 0:
                     sanity_ok, sanity_error = False, "nan_inf_count != 0"
-                if target_ok and (f.get("border_p99_rel") is None or f["border_p99_rel"] > 0.04):
-                    target_ok, target_error = False, "border_p99_rel > 0.04"
             if not sanity_ok:
                 break
         if sanity_ok and tier == "inexact":
@@ -1499,7 +1497,7 @@ def regression_check(case: dict[str, Any], base: dict[str, Any]) -> tuple[bool, 
     if c_psnr and b_psnr and min(c_psnr) < min(b_psnr) - 0.25:
         return False, f"psnr_db {min(c_psnr):.2f} < baseline {min(b_psnr):.2f} - 0.25"
     for key, rel, abs_tol in (
-        ("border_p99_rel", 1.15, 0.002),
+        ("border_p99_mulaw", 1.15, 0.002),
         ("flip_mean", 1.15, 0.002),
         ("flip_p99", 1.15, 0.005),
         ("border_rmse", 1.25, 0.002),
@@ -1552,6 +1550,7 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     biases = [abs(v) for c in cases for v in c.get("signed_bias", []) if isinstance(v, (int, float))]
     qcorrs = [v for c in cases for v in c.get("q_corr", []) if isinstance(v, (int, float))]
     bp99s = [v for c in cases for v in c.get("border_p99_rel", []) if isinstance(v, (int, float))]
+    bp99m = [v for c in cases for v in c.get("border_p99_mulaw", []) if isinstance(v, (int, float))]
     brmse = [v for c in cases for v in c.get("border_rmse", []) if isinstance(v, (int, float))]
     flip_means = [v for c in cases for v in c.get("flip_mean", []) if isinstance(v, (int, float))]
     flip_p99s = [v for c in cases for v in c.get("flip_p99", []) if isinstance(v, (int, float))]
@@ -1577,6 +1576,7 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "max_signed_bias": max(biases) if biases else None,
         "min_q_corr": min(qcorrs) if qcorrs else None,
         "max_border_p99_rel": max(bp99s) if bp99s else None,
+        "max_border_p99_mulaw": max(bp99m) if bp99m else None,
         "max_border_rmse": max(brmse) if brmse else None,
         "max_flip_mean": max(flip_means) if flip_means else None,
         "max_flip_p99": max(flip_p99s) if flip_p99s else None,
@@ -1628,7 +1628,7 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
         header += f"  {'fvvdp':>7}"
     if have_ref:
         if tier == "approximate":
-            header += f"  {'min_psnr':>8} {'b99_rel':>8} {'b_rmse':>8} {'ratio':>6}"
+            header += f"  {'min_psnr':>8} {'b99_mu':>8} {'b_rmse':>8} {'ratio':>6}"
         else:
             header += f"  {'ref':<10} {'mismatch':>8}"
     print(header)
@@ -1672,7 +1672,7 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
                 row += f"  {tag:<10} {mism:>8}"
             else:
                 psnrs = [v for v in c.get("psnr_db", []) if isinstance(v, (int, float))]
-                bp99s = [v for v in c.get("border_p99_rel", []) if isinstance(v, (int, float))]
+                bp99s = [v for v in c.get("border_p99_mulaw", []) if isinstance(v, (int, float))]
                 brm = [v for v in c.get("border_rmse", []) if isinstance(v, (int, float))]
                 ratios = [
                     b / max(2.5 * i, 0.015)

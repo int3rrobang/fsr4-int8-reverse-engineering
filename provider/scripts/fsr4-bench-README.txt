@@ -61,8 +61,9 @@ Accuracy gates
     reference DLL.
   * vega-fast: approximate tier vs the bundled fp32-exact DLL — psnr >= 38 dB,
     |signed_bias| <= 0.02, q_corr >= 0.995, q_resid <= 0.03,
-    border_rmse <= max(2.5*interior_rmse, 0.015), border_max_rel <= 0.75,
-    border_p99_rel <= 0.04, nan_inf_count == 0, plus temporal stability.
+    border_rmse <= max(2.5*interior_rmse, 0.015), border_p99_mulaw <= 0.08,
+    nan_inf_count == 0, plus temporal stability (border_max_rel and
+    border_p99_rel are emitted as diagnostics).
 
 Notes
 -----

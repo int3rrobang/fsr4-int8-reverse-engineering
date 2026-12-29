@@ -55,7 +55,7 @@ Start with exact wins (layout/LDS/wave/schedule), and freely explore `inexact`/`
   - `exact` — `0` mismatched bytes vs baseline.
   - `inexact` — `psnr_db >= 48`, `|signed_bias| <= 0.005`, `q_corr >= 0.9999`, `p999_abs_diff <= 0.02`, `border_max_abs_diff <= 0.05`, plus temporal stability. First-class GPU target.
   - `approximate` — the V3/V6 **3-verdict ladder** (`sanity` / `target` / `--baseline` `no-regression`):
-    - `sanity` (every case): `psnr_db >= 38`, `|signed_bias| <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, `border_rmse <= max(2.5 * interior_rmse, 0.015)`, `border_max_rel <= 0.75`, `border_p99_rel <= 0.04`, `nan_inf_count == 0`, temporal growth `<= 2.0x` on `temporal_mv_1080`.
+    - `sanity` (every case): `psnr_db >= 38`, `|signed_bias| <= 0.02`, `q_corr >= 0.995`, `q_resid <= 0.03`, `border_rmse <= max(2.5 * interior_rmse, 0.015)`, `border_p99_mulaw <= 0.08`, `nan_inf_count == 0`, temporal growth `<= 2.0x` on `temporal_mv_1080` (`border_max_rel` and `border_p99_rel` remain emitted as diagnostics).
     - `target` (absolute bar): the per-case gate above on every case of the suite.
     - `no-regression`: `--baseline <ref_report.json>` per-case metric envelope must not regress against the recorded baseline.
     - A `>= 5%` speedup, **mandatory visual side-by-side / real-scene comparison**, and HDR-FLIP on the 4 real clips (`--suite real`: `flip_mean <= 0.035`, `flip_p99 <= 0.12`).
