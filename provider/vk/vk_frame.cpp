@@ -568,8 +568,35 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
         p.depthInverted = cfg_.depthInverted;
         policy::FillMlsrConstants(uboBase + us.mlsrPre, p);
         policy::FillMlsrConstants(uboBase + us.mlsrPost, p);
+#if FSR411_LITE_1080
         const uint32_t tensorW = liteOutW_ ? liteOutW_ : uw;
         const uint32_t tensorH = liteOutH_ ? liteOutH_ : uh;
+#else
+        // Full builds mirror the DX tensor-CBV staging: UP and DRS on the
+        // 2160/4320 classes re-derive the 17-slot pyramid from the live
+        // output (per-frame re-latch, same map as DX PatchDrsTensorCb);
+        // Quality and DRS-1080 keep the class-fixed pyramid staged at create.
+        uint32_t tensorW = uw;
+        uint32_t tensorH = uh;
+        if (!isUltraPerformance_ &&
+            !(isDrs_ && (imgClass_ == policy::ImgClass::C2160 ||
+                         imgClass_ == policy::ImgClass::C4320))) {
+            switch (imgClass_) {
+                case policy::ImgClass::C1080:
+                    tensorW = policy::kMaxUpscale1080W;
+                    tensorH = policy::kMaxUpscale1080H;
+                    break;
+                case policy::ImgClass::C2160:
+                    tensorW = policy::kMaxUpscale2160W;
+                    tensorH = policy::kMaxUpscale2160H;
+                    break;
+                case policy::ImgClass::C4320:
+                    tensorW = policy::kMaxUpscale4320W;
+                    tensorH = policy::kMaxUpscale4320H;
+                    break;
+            }
+        }
+#endif
         policy::FillTensorSizesCb(uboBase + us.tensor, tensorW, tensorH);
         policy::FillAeSpdCb(uboBase + us.ae, rw, rh, preExp);
         policy::FillCasCb(uboBase + us.cas, d.sharpness, preExp);

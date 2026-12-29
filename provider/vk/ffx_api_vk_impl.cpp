@@ -49,6 +49,9 @@
 #ifndef FSR411_VEGA_FAST
 #define FSR411_VEGA_FAST 0
 #endif
+#ifndef FSR411_FULL_412
+#define FSR411_FULL_412 0
+#endif
 
 #include "cbv_blobs.inc"
 #include "t18_blob.inc"
@@ -79,6 +82,11 @@ static const int kT18_UP_PRESENT = 0;
 #define FSR411_VER_MINOR 1
 #define FSR411_VER_PATCH 2
 #define FSR411_PROVIDER_NAME "4.1.2-lite-reimpl-vk"
+#elif FSR411_FULL_412 && !FSR411_LITE_1080
+#define FSR411_VER_MAJOR 4
+#define FSR411_VER_MINOR 1
+#define FSR411_VER_PATCH 2
+#define FSR411_PROVIDER_NAME "4.1.2-full-int8-reimpl-vk"
 #else
 #define FSR411_VER_MAJOR 4
 #define FSR411_VER_MINOR 1

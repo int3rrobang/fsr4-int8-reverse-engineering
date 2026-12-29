@@ -13,6 +13,7 @@
 #include "pass_table.h"
 #include "cas_variants.h"
 #include "prepost_colorspace_blobs.h"
+#include "ae_blob.inc"
 
 #if FSR411_LITE_1080
 #include "reuse_blobs.h"
@@ -30,6 +31,13 @@
 
 namespace fsr411::vk {
 namespace {
+
+#if !FSR411_LITE_1080
+constexpr uint32_t kUltraPerformance1080H = 1080;
+constexpr uint32_t kUltraPerformance4kH = 2160;
+constexpr int kPassCount2160Full = 27;  // PRE + 12 neurals + 13 epis + POST
+constexpr int kPassCount4320Full = 27;  // PRE + 12 neurals + 13 epis + POST
+#endif
 
 void SetErr(std::string* err, const char* msg)
 {
@@ -264,19 +272,45 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
         return Fail("vk_provider: zero scratch size");
 
     if (imgClass_ == policy::ImgClass::C1080) {
+#if !FSR411_LITE_1080
+        const bool up1080 = isUltraPerformance_ &&
+                            cfg_.maxUpscaleH == kUltraPerformance1080H;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs
+                     : up1080 ? ::fsr411_pass_table_up_1080
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up
+                                           : ::fsr411_pass_table;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs
+                     : up1080 ? ::fsr411_pass_count_up_1080
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up
+                                           : ::fsr411_pass_count;
+#else
         activeTable_ = isDrs_ ? ::fsr411_pass_table_drs
                      : isUltraPerformance_ ? ::fsr411_pass_table_up
                                            : ::fsr411_pass_table;
         activeCount_ = isDrs_ ? ::fsr411_pass_count_drs
                      : isUltraPerformance_ ? ::fsr411_pass_count_up
                                            : ::fsr411_pass_count;
+#endif
     } else if (imgClass_ == policy::ImgClass::C2160) {
+#if !FSR411_LITE_1080
+        const bool up2160_4k = isUltraPerformance_ &&
+                               cfg_.maxUpscaleH == kUltraPerformance4kH;
+        activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_2160
+                     : up2160_4k ? ::fsr411_pass_table_up_2160_4k
+                     : isUltraPerformance_ ? ::fsr411_pass_table_up_2160
+                                           : ::fsr411_pass_table_2160;
+        activeCount_ = isDrs_ ? ::fsr411_pass_count_drs_2160
+                     : up2160_4k ? ::fsr411_pass_count_up_2160_4k
+                     : isUltraPerformance_ ? ::fsr411_pass_count_up_2160
+                                           : ::fsr411_pass_count_2160;
+#else
         activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_2160
                      : isUltraPerformance_ ? ::fsr411_pass_table_up_2160
                                            : ::fsr411_pass_table_2160;
         activeCount_ = isDrs_ ? ::fsr411_pass_count_drs_2160
                      : isUltraPerformance_ ? ::fsr411_pass_count_up_2160
                                            : ::fsr411_pass_count_2160;
+#endif
     } else {
         activeTable_ = isDrs_ ? ::fsr411_pass_table_drs_4320
                      : isUltraPerformance_ ? ::fsr411_pass_table_up_4320
@@ -287,6 +321,14 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
     }
     if (!activeTable_ || activeCount_ <= 0 || activeCount_ > kMaxPasses)
         return Fail("vk_provider: invalid active pass table");
+#if !FSR411_LITE_1080
+    // Class completeness gates (mirror DX CheckClassComplete): 2160/4320
+    // dispatch only with the full proven set; anything less refuses.
+    if (imgClass_ == policy::ImgClass::C2160 && activeCount_ != kPassCount2160Full)
+        return Fail("vk_provider: 2160 class pass table incomplete (fail-closed)");
+    if (imgClass_ == policy::ImgClass::C4320 && activeCount_ != kPassCount4320Full)
+        return Fail("vk_provider: 4320 class pass table incomplete (fail-closed)");
+#endif
 
     // ---- Descriptor ring ----
     if (!ring_.Init(vk_, err)) {
@@ -540,6 +582,13 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
             role = RoleLayout::Post;
         if (!mkPipe(e.dxbc, e.dxbc_size, role, &passPipes_[i]))
             return false;
+    }
+    // The 2160/4320 Full tables (27 rows) omit the AE row; DX always
+    // creates its AE PSO from the embedded kAeDxbc, so fall back to that.
+    if (!haveAe) {
+        if (!mkPipe(kAeDxbc, kAeDxbcSize, RoleLayout::Ae, &aePipe_))
+            return false;
+        haveAe = true;
     }
     if (!haveAe || !havePre || !havePost)
         return Fail("vk_provider: active pass table missing AE/PRE/POST");

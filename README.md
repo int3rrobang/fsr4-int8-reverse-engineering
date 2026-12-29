@@ -253,6 +253,8 @@ instead.
 
 ```powershell
 python provider/scripts/build_411_dll.py --dll <official_4.1.1.dll> --ffx-sdk-root <SDK> --smoke
+# Vulkan provider (SPIR-V; --full-412 stamps 4.1.2 Full):
+python provider/scripts/build_411_dll.py --backend vk --full-412 --dll <official_4.1.1.dll> --ffx-sdk-root <SDK> --vk-smoke
 # Add --vega-fix for bit-exact AMD Vega / RDNA1 Windows D3D12 support
 ```
 

@@ -37,6 +37,7 @@ if(FSR411_BUILD_PROVIDER)
   option(FSR411_VEGA_OPT "Build Vega/GCN5 FP32-matmul optimized Lite target (294912 B t18)" OFF)
   option(FSR411_VEGA_FAST "Build Vega/GCN5 packed-FP16 approximate Lite target (12-pass, 131072 B t18)" OFF)
   option(FSR411_CHECKER "Build opt-in checkerboard (mode 3) blobs for this target" OFF)
+  option(FSR411_FULL_412 "Stamp provider as FSR 4.1.2 Full" OFF)
 
   # FFX-compatible provider DLL. Lite builds also export OptiPluginInit @6
   # (ffx411.def); Full 4.1.1 keeps the historical 5 exports @1..@5 only
@@ -100,6 +101,9 @@ if(FSR411_BUILD_PROVIDER)
       endif()
   else()
       target_compile_definitions(fsr411_ffx PRIVATE FSR411_WITH_UP=1 FSR411_WITH_DRS=1 FSR411_WITH_COLOR_VARIANTS=1)
+      if(FSR411_FULL_412)
+          target_compile_definitions(fsr411_ffx PRIVATE FSR411_FULL_412=1)
+      endif()
   endif()
   set_target_properties(fsr411_ffx PROPERTIES OUTPUT_NAME amd_fidelityfx_upscaler_dx12)
   set_target_properties(fsr411_ffx PROPERTIES PREFIX "")
