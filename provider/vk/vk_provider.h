@@ -135,6 +135,23 @@ private:
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
     bool EnsureGridShells(VkCommandBuffer cmd, std::string* err);
 #endif
+    VkPipeline EnsurePrePipe(int cs, std::string* err);
+    VkPipeline EnsurePostPipe(int cs, std::string* err);
+    VkPipeline EnsureCasPipe(int cs, bool ae, std::string* err);
+#if FSR411_LITE_1080
+    VkPipeline EnsureReusePipe(int cs, std::string* err);
+#endif
+#if FSR411_LITE_1080 && FSR411_CHECKER
+    VkPipeline EnsureCheckerPassPipe(int idx, int parity, std::string* err);
+    VkPipeline EnsureCheckerPostPipe(int cs, int parity, std::string* err);
+    VkPipeline EnsureCheckerWarpPipe(int cs, int parity, int seam, std::string* err);
+    VkPipeline EnsureGuardPipe(std::string* err);
+#endif
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    VkPipeline EnsureGridPrePipe(int cs, std::string* err);
+    VkPipeline EnsureGridPostAPipe(std::string* err);
+    VkPipeline EnsureGridPostBPipe(int cs, bool gg, std::string* err);
+#endif
 
     VkProviderConfig cfg_;
     VkFuncs vk_;
@@ -147,8 +164,12 @@ private:
     bool isUltraPerformance_ = false;
     const fsr411_pass_entry* activeTable_ = nullptr;
     int activeCount_ = 0;
+    const fsr411_pass_entry* preEntry_ = nullptr;
+    const fsr411_pass_entry* postEntry_ = nullptr;
 
-    // Persistent compute pipelines (created at Init, never mid-flight).
+    // Compute pipelines: the core linear pass table (AE/PRE/POST/middle) is
+    // eager at Init; optional and secondary variants are created lazily on
+    // first use.
     VkPipeline passPipes_[kMaxPasses] = {};
     VkPipeline prePipes_[4] = {};
     VkPipeline postPipes_[4] = {};

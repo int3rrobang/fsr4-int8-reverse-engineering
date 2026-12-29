@@ -618,6 +618,79 @@ def spirv_extra_args() -> list[str]:
     ]
 
 
+def spirv_unroll_extra_args() -> list[str]:
+    """DXC flags for hot vega-fast shaders that benefit from post-SSA unrolling.
+
+    Extends the explicit legalization/SSA pass list from spirv_extra_args()
+    with loop unrolling, scalar replacement and dead-code cleanup. Never uses
+    -O1/-O2/-O3, and omits --redundancy-elimination (which times out on large
+    unrolled shaders).
+    """
+    return [
+        "-spirv",
+        "-fspv-target-env=vulkan1.3",
+        "-fvk-use-dx-layout",
+        "-Oconfig="
+        "--wrap-opkill,"
+        "--eliminate-dead-branches,"
+        "--merge-return,"
+        "--inline-entry-points-exhaustive,"
+        "--eliminate-dead-functions,"
+        "--eliminate-local-single-block,"
+        "--eliminate-local-single-store,"
+        "--eliminate-local-multi-store,"
+        "--eliminate-dead-code-aggressive,"
+        "--ccp,"
+        "--simplify-instructions,"
+        "--cfg-cleanup,"
+        "--loop-unroll,"
+        "--scalar-replacement=100,"
+        "--eliminate-local-single-block,"
+        "--eliminate-local-single-store,"
+        "--eliminate-local-multi-store,"
+        "--eliminate-dead-code-aggressive,"
+        "--ccp,"
+        "--simplify-instructions,"
+        "--cfg-cleanup,"
+        "--eliminate-dead-const,"
+        "--merge-blocks,"
+        "--combine-access-chains,"
+        "--eliminate-dead-code-aggressive,"
+        "--eliminate-dead-const,"
+        "--compact-ids",
+        "-fvk-t-shift", "0", "0",
+        "-fvk-u-shift", "32", "0",
+        "-fvk-b-shift", "64", "0",
+        "-fvk-s-shift", "80", "0",
+    ]
+
+
+_HOT_VFAST_UNROLL_PIX = frozenset({
+    "FFX_FSR4_PASS_2",
+    "FFX_FSR4_PASS_4",
+    "FFX_FSR4_PASS_6",
+    "FFX_FSR4_PASS_7",
+    "FFX_FSR4_PASS_25",
+})
+
+
+def should_unroll_spirv(job_key: tuple, vega_fast: bool) -> bool:
+    """Selective post-SSA unroll for hot vega-fast FP16 k1/k2 neural/POST_A passes.
+
+    Those five passes drop from ~120 VGPR (2 waves) to <=84 VGPR (3 waves) and
+    eliminate >1,000 scalarized s_buffer_load_dword ops when unrolled, while
+    8K (k=4), checker, reuse, cas, grid, PRE and POST_B stay on base args.
+    """
+    if not vega_fast:
+        return False
+    kind = job_key[0]
+    if kind == "base":
+        return job_key[1] in _HOT_VFAST_UNROLL_PIX
+    if kind == "var":
+        return job_key[1] in (1, 2) and job_key[2] in _HOT_VFAST_UNROLL_PIX
+    return False
+
+
 def spirv_manifest_entry(spv_bytes: bytes) -> dict:
     """Capabilities/extensions summary for vk_shader_manifest.json."""
     info = parse_spirv(spv_bytes)
@@ -1393,11 +1466,13 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
         # Same job set, compiled to SPIR-V with the register-shift binding map.
         # Drop -O3/-O2/-O1/-O0/-Od before appending -Oconfig=... (mutually exclusive in DXC).
         spirv_args = tuple(spirv_extra_args())
+        spirv_unroll_args = tuple(spirv_unroll_extra_args())
         opt_flags = {"-O3", "-O2", "-O1", "-O0", "-Od"}
         jobs = [
             dataclasses.replace(
                 job,
-                args=tuple(a for a in job.args if a not in opt_flags) + spirv_args,
+                args=tuple(a for a in job.args if a not in opt_flags)
+                + (spirv_unroll_args if should_unroll_spirv(job.key, vega_fast) else spirv_args),
                 out=job.out.with_suffix(".spv"),
                 verify_vega=False,
             )
@@ -1909,6 +1984,7 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
             "target": target,
             "dxc_version": dxc_cache.dxc_version_id(dxc),
             "spirv_args": spirv_extra_args(),
+            **({"spirv_unroll_args": spirv_unroll_extra_args()} if vega_fast else {}),
             "shader_count": len(manifest_entries),
             "shaders": manifest_entries,
         }

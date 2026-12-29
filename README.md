@@ -2,15 +2,18 @@
 
 An open-source, from-scratch rewrite of AMD's **FSR 4** AI upscaler shaders
 (the fast 10-step **FSR 4.1.2 Lite** and the full 28-step **FSR 4.1.1 / 4.1.2**),
-packaged into a buildable DirectX 12 DLL plus a built-in benchmark & optimization
-harness.
+packaged into buildable DirectX 12 and Vulkan provider DLLs — the DX12 provider
+`amd_fidelityfx_upscaler_dx12.dll` and the Vulkan provider
+`amd_fidelityfx_upscaler_vk.dll` (plus an `amd_fidelityfx_vk.dll` alias), whose
+Vulkan entry points are resolved dynamically via `VK_NO_PROTOTYPES` with no
+static `vulkan-1` dependency — plus a built-in benchmark & optimization harness.
 
-The goal is simple: **run FSR 4 on almost any DirectX 12 GPU** (AMD, NVIDIA, or
-Intel — including older cards where AMD's file gives a black screen), and **make
-it as fast as your specific graphics card allows** — starting with exact wins
-(layout/LDS/wave/schedule) and freely exploring `inexact`/`approximate` wins
-(e.g. FP16 accumulators, algebraic reductions) whenever they unlock real speed
-and pass the V3 verification ladder.
+The goal is simple: **run FSR 4 on almost any DirectX 12 or Vulkan GPU** (AMD,
+NVIDIA, or Intel — including older cards where AMD's file gives a black screen),
+and **make it as fast as your specific graphics card allows** — starting with
+exact wins (layout/LDS/wave/schedule) and freely exploring `inexact`/`approximate`
+wins (e.g. FP16 accumulators, algebraic reductions) whenever they unlock real
+speed and pass the V3 verification ladder.
 
 > [!TIP]
 > **Want to make FSR 4 faster on your own GPU? Just point a coding agent at this repo.**
@@ -52,16 +55,33 @@ coding agents under human direction.
 ## Performance & Modes
 
 Optimized for older and non-FP8 GPUs (AMD GCN/Vega, NVIDIA Turing, and other
-wave64/FP16-capable hardware) with two user-facing modes:
+wave64/FP16-capable hardware) with these user-facing presets:
 
-- **Default (Recommended):** Near-exact reference quality with proper HDR/PQ and
-  sharpening support — tuned packed-FP16 kernels instead of slow FP32 fallbacks.
-- **Performance Mode (opt-in):** Adaptive Checkerboard refreshes half the screen
-  tiles every frame for smooth frame pacing and automatically falls back to full
-  quality on fast camera turns. Select the `adaptive_checkerboard` preset in
-  `fsr4_lite.ini` or the OptiScaler **FSR4 Reimpl** tab, or set the equivalent
-  environment variables (`FSR411_REUSE_MODE=3 FSR411_CHECKER_ADAPT=1
-  FSR411_CHECKER_FEATHER=2`).
+- **Default (Recommended for quality):** Near-exact reference quality with
+  proper HDR/PQ and sharpening support — tuned packed-FP16 kernels instead of
+  slow FP32 fallbacks.
+- **Fast Grid (`fast_grid`, recommended performance mode, opt-in):** Runs PRE,
+  the neural U-Net, and recurrent work on a 0.5× grid (`neural_grid=1`) while
+  POST stays full-resolution. On Vega 8 it is **much faster with flat
+  frame pacing: `5.94 ms`** with `ghost_guard=1` (`5.50 ms` with it off) vs
+  `10.4 ms` (`13.4 ms` on fast pans) for `adaptive_checkerboard`, and `37.9 ms`
+  sustained TDP vs `45.7 ms` normal / `57.0 ms` fast-pan fallback — **zero
+  fast-pan fallback spike**. It also grades higher: **Grade B** on
+  [`docs/QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md) vs **Grade C** for
+  `mode3_adapt`, cutting worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
+  `0.2226`) and matching or beating `t_mae` on all 4 clips. Select the
+  `fast_grid` preset in `fsr4_lite.ini` or the OptiScaler **FSR4 Reimpl** tab
+  and enable **Ghost guard** (`ghost_guard=1` / `FSR411_GHOST_GUARD=1`), or set
+  `FSR411_NEURAL_GRID=1 FSR411_GHOST_GUARD=1` directly (`vega-fast` only).
+- **Adaptive Checkerboard (`adaptive_checkerboard`, legacy opt-in):** Refreshes
+  half the screen tiles every frame and falls back to the full chain on fast
+  camera turns. `fast_grid` supersedes `MODE=3` checkerboard for general use
+  (faster, flatter pacing, higher quality grade and lower motion FLIP); keep
+  `MODE=3` only if you specifically want its static-camera sharpness (higher
+  static FovVideoVDP JOD on untrained stock weights, `9.19` vs `8.84` avg).
+  Select the `adaptive_checkerboard` preset in `fsr4_lite.ini` or the
+  OptiScaler **FSR4 Reimpl** tab, or set `FSR411_REUSE_MODE=3
+  FSR411_CHECKER_ADAPT=1 FSR411_CHECKER_FEATHER=2`.
 
 ### Benchmark Spotlight: AMD Vega 8 (`gfx902`, 720p → 1080p)
 
@@ -80,17 +100,29 @@ clock; sustained 15 W TDP: default 55.0 ms vs. exact reference 73.7 ms = **1.34�
 |---|---:|---:|:---:|:---:|:---:|:---:|
 | HelixSR 3.4.1 (`HLX FSR 4`)\* | 22.23 ms | 1.00× | 11/14 | 2/6 | 0/4 | 7/10 |
 | **Default (`5f46955`)** | **13.27 ms** | **1.68×** | **14/14** | **5/6** | **3/4** | **9/10** |
+| **Fast Grid (`fast_grid` v2 + `ghost_guard=1`, opt-in, DX12)** | **5.94 ms** (`5.50 ms` guard off) | **3.74×** | 13/14 | 3/6 | 0/4 | 4/10 |
+| **Vulkan (`--backend vk`, `vega-fast`, `fast_grid` / 1×)** | **5.70 ms** (`14.80 ms` 1×) | **3.90×** (`1.50×`) | 14/14 *(1×)* | 3/6 *(1×)* | 3/4 *(1×; 4/4 FLIP)* | — |
 | **Performance (`MODE=3`, opt-in)** | **10.35 ms** | **2.15×** | 7/14 | 0/6 | 0/4 | 0/10 |
 | Performance + adaptive guard (`MODE=3`, `ADAPT=1`, `FEATHER=2`) | 10.4 ms (13.4 ms fast pan) | 2.14× | 13/14 | 2/6 | 0/4 | 4/10 |
 
-\* *HelixSR 3.4.1 falls back to FP32 on Vega; `HLX FSR 4 Full` outputs all zeros on Vega (~66 ms/frame). More GPU targets (e.g. NVIDIA Turing) will be added to this section as verified. Full logs: [`VEGA_FAST_V6_SCORECARD.md`](docs/VEGA_FAST_V6_SCORECARD.md), [`HELIXSR_VEGA_SCORE.md`](docs/HELIXSR_VEGA_SCORE.md).*
+\* *HelixSR 3.4.1 falls back to FP32 on Vega; `HLX FSR 4 Full` outputs all zeros on Vega (~66 ms/frame). More GPU targets (e.g. NVIDIA Turing) will be added to this section as verified. Full logs: [`VEGA_FAST_V6_SCORECARD.md`](docs/VEGA_FAST_V6_SCORECARD.md), [`VEGA_FAST_TRACK2_GRID_SCORECARD.md`](docs/VEGA_FAST_TRACK2_GRID_SCORECARD.md), [`HELIXSR_VEGA_SCORE.md`](docs/HELIXSR_VEGA_SCORE.md), [`QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md).*
+
+**Fast Grid vs. Checkerboard:** `fast_grid` grades **B** on the rubric (vs **C**
+for `mode3_adapt`), cuts worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
+`0.2226`), matches or beats `t_mae` on all 4 clips (`0.0362` vs `0.0363` max),
+and has zero fast-pan fallback. `adaptive_checkerboard` keeps only its
+static-camera sharpness edge (`real_0` static FLIP `0.038` vs `0.133`; avg
+FovVideoVDP JOD `9.19` vs `8.84`).
 
 Quality ladder: `verify_dll.py --tier approximate` against the exact `fp32-exact`
 (alias `vega-opt`) reference (matrix = sanity + absolute bar). Timing: paired `ffx_oracle` `wall_ms`
 per frame (4 warmup excluded, 5 alternating pairs, boosted clock; HelixSR exports
 no debug timestamps, so all three use the same wall harness). The adaptive guard
 switches to the full chain on fast pans (13.4 ms on `real_1`), which is why its
-quality row rises while normal-motion clips stay at ~10.4 ms.
+quality row rises while normal-motion clips stay at ~10.4 ms. `fast_grid` and
+`MODE=3` rows use the rubric's 1080p Quality GPU timings; sustained 15 W TDP
+pacing (grid `37.9 ms` vs checkerboard `45.7 ms` normal / `57.0 ms` fast-pan
+fallback) is from [`VEGA_FAST_TRACK2_GRID_SCORECARD.md`](docs/VEGA_FAST_TRACK2_GRID_SCORECARD.md).
 
 #### Versus AMD's original 4.1.2 Lite baseline (Vega-patched, byte-exact)
 
@@ -117,11 +149,12 @@ passes down at sub-1080p resolutions like 720p).*
 
 ## Supported GPUs & Targets
 
-Any DirectX 12 **Shader Model 6.6** GPU can run and optimize these shaders:
+Any DirectX 12 **Shader Model 6.6** GPU can run and optimize these shaders;
+the same targets also build for **Vulkan** (`--backend vk`, SPIR-V):
 
 | GPU Family | Recommended Target | Status | Notes |
 |---|---|---|---|
-| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target fp32-exact` *(exact, aliases `vega-opt`, `vega_gfx9`)* · `--target vega-fix` *(legacy exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `fp32-exact`: zero-DP4a portable SM6.x FP32 matmul, `~2×` faster, `0` mismatches ([`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `10.35 ms` with `MODE=3`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). `vega-fix`: legacy dot4 workaround, superseded. |
+| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target fp32-exact` *(exact, aliases `vega-opt`, `vega_gfx9`)* · `--target vega-fix` *(legacy exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `fp32-exact`: zero-DP4a portable SM6.x FP32 matmul, `~2×` faster, `0` mismatches ([`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `5.94 ms` with `fast_grid` + `ghost_guard=1` (Grade B), legacy `MODE=3` checkerboard `10.35 ms`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). Builds for DX12 and Vulkan (`--backend vk`). `vega-fix`: legacy dot4 workaround, superseded. |
 | **AMD RDNA 1** (`RX 5600/5700 XT`) | `--target fp32-exact` (alias `vega-opt`) or `--target vega-fix` *(legacy)* | **Ready to test** | Same lack of hardware `v_dot4_i32_i8` & Windows `amdxc64.dll` bug as Vega — reports & tuning PRs welcome! |
 | **AMD RDNA 2 / 3 / 3.5** (`RX 6000/7000`, `Steam Deck`, `780M/890M`) | `--target generic` | **Supported (reports welcome)** | Uses native hardware `dot4add_i8packed` + folded LDS/wave wins. Great candidate for dedicated `targets/rdna2` / `targets/rdna3` tuning! |
 | **NVIDIA GeForce** (`GTX 16xx`, `RTX 20xx–50xx`) | `--target generic` | **Supported** | Uses native hardware DP4A (`dot4add_i8packed`). Historical 4.1.1/4.0.2 GTX 1650 evidence is preserved in [`docs/evidence411/`](docs/evidence411/). |
@@ -143,7 +176,9 @@ Pick the archive for your GPU family:
 **Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
 and select `fsr4-reimpl`; or use the ASI at `plugins\fsr4_reimpl.asi` with the
 provider DLL at `plugins\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` and select
-`FSR4 Reimpl`. `fsr4_lite.ini` goes next to the DLL.
+`FSR4 Reimpl`. `fsr4_lite.ini` goes next to the DLL. Vulkan providers build as
+`amd_fidelityfx_upscaler_vk.dll` with an `amd_fidelityfx_vk.dll` convenience
+alias; `fsr4_lite.ini` goes next to whichever provider DLL you load.
 
 **No Python? Run the standalone GPU report bundle:** grab `fsr4-bench-<tag>.zip`
 from the release, unzip, double-click `run_report.bat`, and paste the generated
@@ -158,21 +193,27 @@ The Lite provider reads runtime settings from four layers, highest priority firs
 1. **`FSR411_*` environment variables** — always win deterministically:
    `FSR411_REUSE_MODE` (`0`/`1`/`3`), `FSR411_CHECKER_ADAPT`,
    `FSR411_CHECKER_ADAPT_LOG`, `FSR411_CHECKER_ADAPT_THR`,
-   `FSR411_CHECKER_FEATHER`, `FSR411_FRAME_SKIP`.
+   `FSR411_CHECKER_FEATHER`, `FSR411_FRAME_SKIP`, `FSR411_NEURAL_GRID`
+   (`0`/`1`), `FSR411_GHOST_GUARD` (`0`/`1`).
 2. **OptiScaler plugin tab** (`FSR4 Reimpl`, live in-memory overrides).
-3. **`fsr4_lite.ini`** next to `amd_fidelityfx_upscaler_dx12.dll` (optional
-   sidecar; never auto-created; last-write time polled every 60 frames and
-   reloaded between frames).
+3. **`fsr4_lite.ini`** next to the provider DLL
+   (`amd_fidelityfx_upscaler_dx12.dll` or `amd_fidelityfx_upscaler_vk.dll`;
+   optional sidecar; never auto-created; last-write time polled every 60 frames
+   and reloaded between frames).
 4. **Defaults** — `default` preset, all lossy modes off.
 
 Copy [`provider/host/fsr4_lite.ini.example`](provider/host/fsr4_lite.ini.example)
 next to the DLL as `fsr4_lite.ini` to use it. Presets:
-`default`, `reuse` (MV reuse, mode 1), `checkerboard` (mode 3), and
-`adaptive_checkerboard` (mode 3 + adaptive guard + feather 2). Per-knob keys
+`default`, `reuse` (MV reuse, mode 1), `checkerboard` (mode 3),
+`adaptive_checkerboard` (mode 3 + adaptive guard + feather 2), and
+`fast_grid` (`neural_grid=1`, recommended performance mode). Per-knob keys
 (`reuse_mode`, `checker_adapt`, `checker_feather`, `checker_adapt_thr`,
-`frame_skip`) override the preset. Checkerboard blobs are compiled for
-`generic`, `fp32-exact`, and `vega-fast`; `vega-fix`, `vega-fp16`, and Full
-4.1.1 builds fall back safely to the full chain if mode 3 is requested.
+`frame_skip`, `neural_grid`, `ghost_guard`) override the preset, and
+`ghost_guard=1` is recommended with `fast_grid` (Grade B, `5.94 ms`; `5.50 ms`
+with it off). `fast_grid` blobs are compiled for `vega-fast` only; checkerboard
+blobs are compiled for `generic`, `fp32-exact`, and `vega-fast`. `vega-fix`,
+`vega-fp16`, and Full 4.1.1 builds fall back safely to the full chain if mode 3
+or `fast_grid` is requested.
 
 ### OptiScaler install
 
@@ -186,9 +227,10 @@ next to the DLL as `fsr4_lite.ini` to use it. Presets:
   `amd_fidelityfx_upscaler_dx12.dll` in `plugins\fsr4_reimpl\` or directly next
   to the `.asi`. The ASI registers `FSR4 Reimpl` as an FFX provider and
   forwards `OptiPluginInit` to the DLL for the plugin tab.
-- The **FSR4 Reimpl** tab exposes Preset, Adaptive guard, Feather, Adapt
-  threshold, Frame skip, and Reset (back to `fsr4_lite.ini` / env / defaults).
-  Checkerboard options are greyed out on targets that do not compile them, and
+- The **FSR4 Reimpl** tab exposes Preset (including **Fast Grid (0.5x)**),
+  Neural grid, Ghost guard, Adaptive guard, Feather, Adapt threshold, Frame
+  skip, and Reset (back to `fsr4_lite.ini` / env / defaults). Checkerboard and
+  fast-grid options are greyed out on targets that do not compile them, and
   active `FSR411_*` environment variables are shown as locks.
 
 ---
@@ -223,7 +265,15 @@ python provider/scripts/build_412_lite_dll.py --target generic --dll <official_4
 
 # Zero-DP4a portable FP32 matmul (100% bit-exact; aliases vega-opt / vega_gfx9 still work):
 python provider/scripts/build_412_lite_dll.py --target fp32-exact --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --smoke
+
+# Vulkan providers (SPIR-V; emits amd_fidelityfx_upscaler_vk.dll + amd_fidelityfx_vk.dll alias):
+python provider/scripts/build_412_lite_dll.py --backend vk --target vega-fast --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --vk-smoke
+python provider/scripts/build_412_lite_dll.py --backend vk --target generic --dll <official_4.1.2_lite.dll> --ffx-sdk-root <SDK> --vk-smoke
 ```
+
+The Vulkan counterparts to the DX12 tools are `ffx_vk_oracle.exe` (headless
+Vulkan 1.3 end-to-end verifier, run by `--vk-oracle`) and `ffx_vk_smoke.exe`
+(CPU-only exports/query smoke check, run by `--vk-smoke`).
 
 ### 2. Verify accuracy & time every pass on your GPU
 
@@ -246,6 +296,9 @@ optionally against `--ref`), reports the 3-verdict ladder (sanity / target /
 `measured_frames`, and a deterministic `suite_hash` over the case list; pass
 `--target`, `--stable-power`, `--git-sha`, and `--release-tag` as needed.
 `validate_report.py gpu_report.json --markdown` renders the summary table.
+Vulkan providers are checked by the same script via `ffx_vk_oracle.exe` (the
+Vulkan counterpart to `ffx_oracle.exe`), alongside the CPU-only
+`ffx_vk_smoke.exe` check.
 No Python installed? Use the release's `fsr4-bench-<tag>.zip` (`run_report.bat`)
 instead.
 
@@ -296,7 +349,8 @@ flowchart LR
 
 | Path | What it is |
 |---|---|
-| [`provider/host/`](provider/host/README.md) | FFX-compatible provider C++ host code, CMake build, CPU smoke test (`ffx411_smoke`), and synthetic GPU verifier (`ffx_oracle`) |
+| [`provider/host/`](provider/host/README.md) | FFX-compatible DX12 provider C++ host code, CMake build, CPU smoke test (`ffx411_smoke`), and synthetic GPU verifier (`ffx_oracle`) |
+| [`provider/vk/`](provider/vk/) | Vulkan 1.3 (SPIR-V) provider host with dynamic entry points (`VK_NO_PROTOTYPES`), CPU smoke (`ffx_vk_smoke`), and headless GPU verifier (`ffx_vk_oracle`) |
 | [`provider/shaders/reimpl412_lite/`](docs/FSR412_LITE_NOTES.md) | Hardware-agnostic DP4A 10-pass **FSR 4.1.2 Lite** kernels (`1080/2160/4320 × Std/UP/DRS`) |
 | [`provider/shaders/targets/`](provider/shaders/targets/vega_gfx9/README.md) | Auto-discovered per-GPU shader targets (`target.json` + HLSL + hardware notes) |
 | [`provider/shaders/reimpl411/`](provider/shaders/reimpl411/README.md) | Pinned 28-pass **FSR 4.1.1 / 4.1.2 Full** kernels (`FULL_K=1/2/4` for `1080/2160/4320`, 36 parameterized sources, `*_up/`, `kernel_pins.json`) |

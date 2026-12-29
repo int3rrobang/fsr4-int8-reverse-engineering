@@ -160,6 +160,66 @@ class TestVkSpirvProbing(unittest.TestCase):
             idx = args.index(flag)
             self.assertEqual(args[idx + 1 : idx + 3], [shift, "0"])
 
+    def test_spirv_unroll_extra_args_extends_pass_list_without_forbidden_opts(self):
+        args = lite_bld.spirv_unroll_extra_args()
+        self.assertIn("-spirv", args)
+        self.assertIn("-fspv-target-env=vulkan1.3", args)
+        self.assertIn("-fvk-use-dx-layout", args)
+        oconfig = next(a for a in args if a.startswith("-Oconfig="))
+        passes = oconfig[len("-Oconfig=") :].split(",")
+        self.assertIn("--loop-unroll", passes)
+        self.assertIn("--scalar-replacement=100", passes)
+        self.assertIn("--compact-ids", passes)
+        self.assertNotIn("--redundancy-elimination", passes)
+        for forbidden in ("-O3", "-O2", "-O1"):
+            self.assertNotIn(forbidden, args)
+        for flag, shift in (
+            ("-fvk-t-shift", "0"),
+            ("-fvk-u-shift", "32"),
+            ("-fvk-b-shift", "64"),
+            ("-fvk-s-shift", "80"),
+        ):
+            idx = args.index(flag)
+            self.assertEqual(args[idx + 1 : idx + 3], [shift, "0"])
+
+    def test_should_unroll_spirv_selects_only_hot_vega_fast_passes(self):
+        hot_pix = (
+            "FFX_FSR4_PASS_2",
+            "FFX_FSR4_PASS_4",
+            "FFX_FSR4_PASS_6",
+            "FFX_FSR4_PASS_7",
+            "FFX_FSR4_PASS_25",
+        )
+        for pix in hot_pix:
+            self.assertTrue(lite_bld.should_unroll_spirv(("base", pix), True))
+            for scale in (1, 2):
+                self.assertTrue(
+                    lite_bld.should_unroll_spirv(("var", scale, pix, False), True)
+                )
+            self.assertFalse(lite_bld.should_unroll_spirv(("var", 4, pix, False), True))
+        for stem in ("post_lite", "post_lite_k2", "post_lite_k4", "pre_lite_k1", "pre_lite_k2"):
+            self.assertFalse(lite_bld.should_unroll_spirv(("color", stem, 0), True))
+        for key in (
+            ("base", "FFX_FSR4_PASS_0"),
+            ("base", "FFX_FSR4_PASS_1"),
+            ("base", "FFX_FSR4_PASS_26"),
+            ("base", "FFX_FSR4_SPD_AUTOEXPOSURE_PASS"),
+            ("checker", "checker_a", 0),
+            ("checker_postb", 0, 0),
+            ("checker_guard", 0),
+            ("reuse", 0),
+            ("cas", "default"),
+            ("grid_pre", 1, 0),
+            ("grid_posta", 1),
+            ("grid_postb", 0),
+            ("grid_postb_gg", 0),
+        ):
+            self.assertFalse(lite_bld.should_unroll_spirv(key, True))
+        # Non-vega-fast targets always use the base legalization args.
+        self.assertFalse(lite_bld.should_unroll_spirv(("base", "FFX_FSR4_PASS_25"), False))
+        self.assertFalse(lite_bld.should_unroll_spirv(("color", "post_lite", 0), False))
+        self.assertFalse(lite_bld.should_unroll_spirv(("var", 1, "FFX_FSR4_PASS_2", False), False))
+
 
 class TestVkBackendContracts(unittest.TestCase):
     def test_vk_def_exports_match_abi_contract(self):

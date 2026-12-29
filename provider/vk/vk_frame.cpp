@@ -867,10 +867,11 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
         VkDescriptorSet cset = ensureCasSet();
         if (cset == VK_NULL_HANDLE)
             return false;
-        VkPipeline cpipe = (colorspace_ > 0) ? casCsPipes_[colorspace_]
-                                             : casAePipes_[autoExp ? 1 : 0];
+        VkPipeline cpipe = (colorspace_ > 0)
+                               ? EnsureCasPipe(colorspace_, false, err)
+                               : EnsureCasPipe(autoExp ? 1 : 0, true, err);
         if (cpipe == VK_NULL_HANDLE)
-            return Fail("vk_provider: CAS pipeline missing");
+            return false;
         vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cpipe);
         vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
                                   ring_.PipeLayout(RoleLayout::Cas), 0, 1, &cset, 0, nullptr);
@@ -893,12 +894,12 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             restoreCallerOut();
             return false;
         }
-        VkPipeline rpipe = reusePipes_[colorspace_];
+        VkPipeline rpipe = EnsureReusePipe(colorspace_, err);
         if (rpipe == VK_NULL_HANDLE) {
             if (autoExp)
                 TransitionImg(vk_, d.cmd, aeTex_, VK_IMAGE_LAYOUT_GENERAL);
             restoreCallerOut();
-            return Fail("vk_provider: reuse pipeline missing");
+            return false;
         }
         vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rpipe);
         vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -988,10 +989,10 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             return false;
         }
         bindPreSet(pset, gridHistTex_.view, recGridTex_.view);
-        VkPipeline pp = gridPrePipes_[colorspace_];
+        VkPipeline pp = EnsureGridPrePipe(colorspace_, err);
         if (pp == VK_NULL_HANDLE) {
             restoreCallerOut();
-            return Fail("vk_provider: grid PRE pipeline missing");
+            return false;
         }
         vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pp);
         vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -1009,10 +1010,10 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             return false;
         }
         bindPreSet(pset, histTex_.view, recTex_.view);
-        VkPipeline pp = prePipes_[colorspace_];
+        VkPipeline pp = EnsurePrePipe(colorspace_, err);
         if (pp == VK_NULL_HANDLE) {
             restoreCallerOut();
-            return Fail("vk_provider: PRE pipeline missing");
+            return false;
         }
         vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pp);
         vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -1061,7 +1062,12 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
 #endif
         }
         if (checkerIdx >= 0) {
-            pipe = checkerPassPipes_[checkerIdx][checkerParity_ & 1u];
+            pipe = EnsureCheckerPassPipe(checkerIdx,
+                                         static_cast<int>(checkerParity_ & 1u), err);
+            if (pipe == VK_NULL_HANDLE) {
+                restoreCallerOut();
+                return false;
+            }
             if (!policy::CheckerTileDispatch(num, liteOutW_, liteOutH_,
                                              (FSR411_VEGA_FAST != 0), dx) ||
                 dx[0] == 0u) {
@@ -1110,11 +1116,12 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             w.UniformBuffer(kBindB(1), uboRing_.buf, us.mlsrPost, kMlsrUboSize);
             w.Commit(vk_, aset);
         }
-        if (gridPostAPipe_ == VK_NULL_HANDLE) {
+        VkPipeline gpipeA = EnsureGridPostAPipe(err);
+        if (gpipeA == VK_NULL_HANDLE) {
             restoreCallerOut();
-            return Fail("vk_provider: grid POST_A pipeline missing");
+            return false;
         }
-        vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gridPostAPipe_);
+        vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gpipeA);
         vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
                                   ring_.PipeLayout(RoleLayout::PostAGrid), 0, 1, &aset, 0, nullptr);
         vk_.CmdDispatch(d.cmd, (gridW_ + 31u) / 32u, (gridH_ + 7u) / 8u, 1u);
@@ -1141,11 +1148,10 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             w.Sampler(kBindS(0), sampler_);
             w.Commit(vk_, bset);
         }
-        VkPipeline bpipe = (ghostGuardMode_ > 0) ? gridPostBGgPipes_[colorspace_]
-                                                 : gridPostBPipes_[colorspace_];
+        VkPipeline bpipe = EnsureGridPostBPipe(colorspace_, ghostGuardMode_ > 0, err);
         if (bpipe == VK_NULL_HANDLE) {
             restoreCallerOut();
-            return Fail("vk_provider: grid POST_B pipeline missing");
+            return false;
         }
         vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bpipe);
         vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -1175,10 +1181,13 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             VkPipelineLayout postLayout = ring_.PipeLayout(RoleLayout::Post);
 #if FSR411_VEGA_FAST
             {
-                VkPipeline pa = checkerPassPipes_[4][checkerParity_ & 1u];
+                VkPipeline pa = EnsureCheckerPassPipe(4, static_cast<int>(checkerParity_ & 1u), err);
+                if (pa == VK_NULL_HANDLE) {
+                    restoreCallerOut();
+                    return false;
+                }
                 uint32_t dx25[3] = {0, 0, 0};
-                if (pa == VK_NULL_HANDLE ||
-                    !policy::CheckerTileDispatch(25, liteOutW_, liteOutH_, true, dx25) ||
+                if (!policy::CheckerTileDispatch(25, liteOutW_, liteOutH_, true, dx25) ||
                     dx25[0] == 0u) {
                     restoreCallerOut();
                     return Fail("vk_provider: checker POST_A dispatch unresolved");
@@ -1192,10 +1201,14 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             }
 #endif
             {
-                VkPipeline pb = checkerPostPipes_[colorspace_][checkerParity_ & 1u];
+                VkPipeline pb = EnsureCheckerPostPipe(colorspace_,
+                                                      static_cast<int>(checkerParity_ & 1u), err);
+                if (pb == VK_NULL_HANDLE) {
+                    restoreCallerOut();
+                    return false;
+                }
                 uint32_t dx26[3] = {0, 0, 0};
-                if (pb == VK_NULL_HANDLE ||
-                    !policy::CheckerTileDispatch(26, liteOutW_, liteOutH_,
+                if (!policy::CheckerTileDispatch(26, liteOutW_, liteOutH_,
                                                  (FSR411_VEGA_FAST != 0), dx26) ||
                     dx26[0] == 0u) {
                     restoreCallerOut();
@@ -1217,14 +1230,17 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
                 restoreCallerOut();
                 return false;
             }
-            VkPipeline wpipe = checkerWarpPipes_[colorspace_][checkerParity_ & 1u]
-                                                 [checkerFeather_ & 3u];
-            if (wpipe == VK_NULL_HANDLE) {
-                wpipe = checkerWarpPipes_[0][checkerParity_ & 1u][checkerFeather_ & 3u];
+            const int wpar = static_cast<int>(checkerParity_ & 1u);
+            const int wseam = static_cast<int>(checkerFeather_ & 3u);
+            VkPipeline wpipe = EnsureCheckerWarpPipe(colorspace_, wpar, wseam, err);
+            if (wpipe == VK_NULL_HANDLE && colorspace_ != 0) {
+                if (err)
+                    err->clear();
+                wpipe = EnsureCheckerWarpPipe(0, wpar, wseam, err);
             }
             if (wpipe == VK_NULL_HANDLE) {
                 restoreCallerOut();
-                return Fail("vk_provider: checker warp pipeline missing");
+                return false;
             }
             vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wpipe);
             vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -1280,10 +1296,10 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             }
 #endif
             {
-                VkPipeline pb = postPipes_[colorspace_];
+                VkPipeline pb = EnsurePostPipe(colorspace_, err);
                 if (pb == VK_NULL_HANDLE) {
                     restoreCallerOut();
-                    return Fail("vk_provider: POST pipeline missing");
+                    return false;
                 }
                 const uint32_t dx26 = (uw + 31u) / 32u;
                 const uint32_t dy26 = (uh + 31u) / 32u;
@@ -1306,7 +1322,12 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
 
     // ---- Checker adaptive guard ----
 #if FSR411_LITE_1080 && FSR411_CHECKER
-    if (checkerAdapt_ && guardPipe_ != VK_NULL_HANDLE && guardOut_.buf != VK_NULL_HANDLE) {
+    if (checkerAdapt_ && guardOut_.buf != VK_NULL_HANDLE) {
+        VkPipeline gpipe = EnsureGuardPipe(err);
+        if (gpipe == VK_NULL_HANDLE) {
+            restoreCallerOut();
+            return false;
+        }
         VkDescriptorSet gset = ring_.AllocSet(vk_, slot, RoleLayout::CheckerGuard, err);
         if (gset == VK_NULL_HANDLE) {
             restoreCallerOut();
@@ -1319,7 +1340,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             w.UniformBuffer(kBindB(1), uboRing_.buf, us.mlsrPost, kMlsrUboSize);
             w.Commit(vk_, gset);
         }
-        vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, guardPipe_);
+        vk_.CmdBindPipeline(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, gpipe);
         vk_.CmdBindDescriptorSets(d.cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
                                   ring_.PipeLayout(RoleLayout::CheckerGuard), 0, 1, &gset, 0, nullptr);
         vk_.CmdDispatch(d.cmd, 1u, 1u, 1u);

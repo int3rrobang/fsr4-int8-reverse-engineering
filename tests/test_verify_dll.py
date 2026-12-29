@@ -209,6 +209,67 @@ class TestVerifyDllGates(unittest.TestCase):
         self.assertFalse(r_approx_fail["passed"])
         self.assertEqual(r_approx_fail["error"], "temporal error amplification")
 
+    def test_hdr_flip_target_gates_by_tier(self):
+        ref = _make_ref_frame(
+            exact=False, mismatch_bytes=100,
+            psnr_db=50.0, signed_bias=0.0, q_corr=0.99995,
+            p999_abs_diff=0.005, q_resid=0.005, border_max_abs_diff=0.01,
+        )
+        run = _make_run([_make_frame()], [ref])
+
+        def gate(tier, mean, p99):
+            return vd.summarize_case(
+                "real_0", "1280x720", "1920x1080", 1, ["--clip-dir", "clip0"], run,
+                tier=tier, flip_means=[mean], flip_p99s=[p99],
+            )
+
+        # inexact: flip_mean <= 0.035, flip_p99 <= 0.12
+        r = gate("inexact", 0.034, 0.11)
+        self.assertTrue(r["passed"])
+        self.assertTrue(r["sanity_passed"])
+        self.assertTrue(r["target_passed"])
+
+        r = gate("inexact", 0.045, 0.11)
+        self.assertFalse(r["passed"])
+        self.assertTrue(r["sanity_passed"])
+        self.assertFalse(r["target_passed"])
+        self.assertEqual(r["target_error"], "HDR-FLIP mean > 0.035")
+
+        r = gate("inexact", 0.030, 0.15)
+        self.assertFalse(r["passed"])
+        self.assertTrue(r["sanity_passed"])
+        self.assertFalse(r["target_passed"])
+        self.assertEqual(r["target_error"], "HDR-FLIP p99 > 0.12")
+
+        # approximate: flip_mean <= 0.065, flip_p99 <= 0.20 (Grade A near-ref builds)
+        r = gate("approximate", 0.055, 0.18)
+        self.assertTrue(r["passed"])
+        self.assertTrue(r["sanity_passed"])
+        self.assertTrue(r["target_passed"])
+
+        r = gate("approximate", 0.066, 0.18)
+        self.assertFalse(r["passed"])
+        self.assertTrue(r["sanity_passed"])
+        self.assertFalse(r["target_passed"])
+        self.assertEqual(r["target_error"], "HDR-FLIP mean > 0.065")
+
+        r = gate("approximate", 0.050, 0.21)
+        self.assertFalse(r["passed"])
+        self.assertTrue(r["sanity_passed"])
+        self.assertFalse(r["target_passed"])
+        self.assertEqual(r["target_error"], "HDR-FLIP p99 > 0.20")
+
+        # Temporal growth (> 2.0x) is a sanity failure on both tiers
+        for tier in ("inexact", "approximate"):
+            r = vd.summarize_case(
+                "real_0", "1280x720", "1920x1080", 3, ["--clip-dir", "clip0"],
+                _make_run([_make_frame() for _ in range(3)], [dict(ref) for _ in range(3)]),
+                tier=tier, flip_means=[0.01, 0.01, 0.025], flip_p99s=[0.05, 0.05, 0.05],
+            )
+            self.assertFalse(r["passed"])
+            self.assertFalse(r["sanity_passed"])
+            self.assertEqual(r["sanity_error"], "HDR-FLIP temporal growth")
+
     def test_suite_hash_is_deterministic_and_matches_validator(self):
         cases = [
             {"name": "std_1080_q", "render": "1280x720", "output": "1920x1080",

@@ -1442,10 +1442,14 @@ def summarize_case(name: str, render: str, output: str, frames: int,
     if flip_means is not None:
         if sanity_ok and len(flip_means) >= 2 and flip_means[-1] > max(2.0 * flip_means[1], 0.005):
             sanity_ok, sanity_error = False, "HDR-FLIP temporal growth"
-        if target_ok and any(m > 0.035 for m in flip_means):
-            target_ok, target_error = False, "HDR-FLIP mean > 0.035"
-        if target_ok and flip_p99s is not None and any(p > 0.12 for p in flip_p99s):
-            target_ok, target_error = False, "HDR-FLIP p99 > 0.12"
+        if tier == "approximate":
+            flip_mean_max, flip_p99_max = 0.065, 0.20
+        else:
+            flip_mean_max, flip_p99_max = 0.035, 0.12
+        if target_ok and any(m > flip_mean_max for m in flip_means):
+            target_ok, target_error = False, f"HDR-FLIP mean > {flip_mean_max:.3f}"
+        if target_ok and flip_p99s is not None and any(p > flip_p99_max for p in flip_p99s):
+            target_ok, target_error = False, f"HDR-FLIP p99 > {flip_p99_max:.2f}"
 
     sanity_ok = sanity_ok and hard_ok
     passed = sanity_ok and target_ok

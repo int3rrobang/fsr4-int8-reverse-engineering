@@ -120,6 +120,7 @@ struct Options {
     std::string gitSha;
     std::string releaseTag;
     std::string targetId;
+    uint64_t versionOverride = 0;  // ffxOverrideVersion.versionId (0 = provider default)
     bool nonInvertedDepth = false;
     bool legacyDesc = false;
     bool help = false;
@@ -1395,6 +1396,42 @@ static FfxApiResource MakeFfxResource(VkImage image, uint32_t ffxFormat, uint32_
 // Oracle harness.
 // ---------------------------------------------------------------------------
 
+static constexpr uint32_t kMaxTimedDispatches = 64;
+struct DispatchTsHook {
+    PFN_vkGetDeviceProcAddr realGdpa = nullptr;
+    PFN_vkCmdDispatch realCmdDispatch = nullptr;
+    PFN_vkCmdWriteTimestamp cmdWriteTs = nullptr;
+    VkCommandBuffer targetCmd = VK_NULL_HANDLE;
+    VkQueryPool queryPool = VK_NULL_HANDLE;
+    uint32_t count = 0;
+    bool active = false;
+};
+static DispatchTsHook g_tsHook;
+
+static void VKAPI_CALL HookedCmdDispatch(VkCommandBuffer cmd, uint32_t x, uint32_t y, uint32_t z)
+{
+    const bool record = (g_tsHook.active && cmd == g_tsHook.targetCmd &&
+                         g_tsHook.cmdWriteTs && g_tsHook.queryPool != VK_NULL_HANDLE &&
+                         g_tsHook.count < kMaxTimedDispatches);
+    uint32_t slot = 0;
+    if (record) {
+        slot = g_tsHook.count++;
+        g_tsHook.cmdWriteTs(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsHook.queryPool, slot * 2u);
+    }
+    g_tsHook.realCmdDispatch(cmd, x, y, z);
+    if (record) {
+        g_tsHook.cmdWriteTs(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsHook.queryPool, slot * 2u + 1u);
+    }
+}
+
+static PFN_vkVoidFunction VKAPI_CALL HookedGetDeviceProcAddr(VkDevice dev, const char* name)
+{
+    if (name && std::strcmp(name, "vkCmdDispatch") == 0 && g_tsHook.realCmdDispatch) {
+        return reinterpret_cast<PFN_vkVoidFunction>(&HookedCmdDispatch);
+    }
+    return g_tsHook.realGdpa ? g_tsHook.realGdpa(dev, name) : nullptr;
+}
+
 class OracleHarness {
 public:
     Options opts_;
@@ -1895,7 +1932,7 @@ bool OracleHarness::InitVulkan(std::string* err)
         VkQueryPoolCreateInfo qpi{};
         qpi.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qpi.queryCount = 2;
+        qpi.queryCount = kMaxTimedDispatches * 2u + 2u;
         if (vk_.CreateQueryPool(device_, &qpi, nullptr, &queryPool_) == VK_SUCCESS) {
             hasQueryPool_ = true;
         } else {
@@ -2941,19 +2978,37 @@ bool OracleHarness::RunSingleCaseProvider(const std::string& dllPath, const char
     upscaleDesc.maxUpscaleSize = {ow, oh};
     upscaleDesc.fpMessage = nullptr;
 
+    PFN_vkGetDeviceProcAddr providerGdpa = vk_.GetDeviceProcAddr;
+    if (hasQueryPool_ && queryPool_ != VK_NULL_HANDLE && vk_.GetDeviceProcAddr) {
+        PFN_vkCmdDispatch realDispatch =
+            reinterpret_cast<PFN_vkCmdDispatch>(vk_.GetDeviceProcAddr(device_, "vkCmdDispatch"));
+        if (realDispatch) {
+            g_tsHook = DispatchTsHook{};
+            g_tsHook.realGdpa = vk_.GetDeviceProcAddr;
+            g_tsHook.realCmdDispatch = realDispatch;
+            g_tsHook.cmdWriteTs = vk_.CmdWriteTimestamp;
+            providerGdpa = &HookedGetDeviceProcAddr;
+        }
+    }
+
+    ffxOverrideVersion ovVer{};
+    ovVer.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+    ovVer.header.pNext = nullptr;
+    ovVer.versionId = opts_.versionOverride;
+
     ffxCreateBackendVKDesc newBackend{};
     newBackend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
-    newBackend.header.pNext = nullptr;
+    newBackend.header.pNext = opts_.versionOverride ? &ovVer.header : nullptr;
     newBackend.deviceContext.vkDevice = device_;
     newBackend.deviceContext.vkPhysicalDevice = phys_;
-    newBackend.deviceContext.vkDeviceProcAddr = vk_.GetDeviceProcAddr;
+    newBackend.deviceContext.vkDeviceProcAddr = providerGdpa;
 
     ffxCreateBackendVKDesc_DEPRECATED legacyBackend{};
     legacyBackend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK_DEPRECATED;
-    legacyBackend.header.pNext = nullptr;
+    legacyBackend.header.pNext = opts_.versionOverride ? &ovVer.header : nullptr;
     legacyBackend.vkDevice = device_;
     legacyBackend.vkPhysicalDevice = phys_;
-    legacyBackend.vkDeviceProcAddr = vk_.GetDeviceProcAddr;
+    legacyBackend.vkDeviceProcAddr = providerGdpa;
 
     upscaleDesc.header.pNext = tc.legacyDesc ? &legacyBackend.header : &newBackend.header;
 
@@ -2964,6 +3019,22 @@ bool OracleHarness::RunSingleCaseProvider(const std::string& dllPath, const char
         return true;
     }
     ctxCreated = true;
+
+    // Query active provider version for this context (FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION = 6).
+    {
+        struct QProvVer {
+            ffxQueryDescHeader header;
+            uint64_t versionId;
+            const char* versionName;
+        };
+        QProvVer pv{};
+        pv.header.type = 6ull;
+        pv.header.pNext = nullptr;
+        if (pQuery(&ctx, &pv.header) == FFX_API_RETURN_OK && pv.versionName) {
+            out->provider_version_id = pv.versionId;
+            out->provider_version = pv.versionName;
+        }
+    }
 
     const int jitterPhase = (opts_.archetype == "random") ? (int)(opts_.seed % 16u) : 0;
     std::vector<uint8_t> colorCanon, depthCanon, mvCanon;
@@ -3032,9 +3103,14 @@ bool OracleHarness::RunSingleCaseProvider(const std::string& dllPath, const char
 
         const bool wantTimestamps = (!isWarm && f == opts_.frames - 1 && hasQueryPool_ &&
                                      queryPool_ != VK_NULL_HANDLE);
+        const uint32_t fallbackBase = kMaxTimedDispatches * 2u;
         if (wantTimestamps) {
-            vk_.CmdResetQueryPool(cmd_, queryPool_, 0, 2);
-            vk_.CmdWriteTimestamp(cmd_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool_, 0);
+            vk_.CmdResetQueryPool(cmd_, queryPool_, 0, fallbackBase + 2u);
+            vk_.CmdWriteTimestamp(cmd_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queryPool_, fallbackBase);
+            g_tsHook.targetCmd = cmd_;
+            g_tsHook.queryPool = queryPool_;
+            g_tsHook.count = 0;
+            g_tsHook.active = true;
         }
 
         ffxDispatchDescUpscale dd{};
@@ -3074,6 +3150,7 @@ bool OracleHarness::RunSingleCaseProvider(const std::string& dllPath, const char
         dd.flags = dispatchFlags;
 
         fr.rc = pDispatch(&ctx, &dd.header);
+        g_tsHook.active = false;
         if (fr.rc != FFX_API_RETURN_OK) {
             vk_.EndCommandBuffer(cmd_);
             VkSubmitInfo si{};
@@ -3094,7 +3171,7 @@ bool OracleHarness::RunSingleCaseProvider(const std::string& dllPath, const char
         }
 
         if (wantTimestamps) {
-            vk_.CmdWriteTimestamp(cmd_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool_, 1);
+            vk_.CmdWriteTimestamp(cmd_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool_, fallbackBase + 1u);
         }
 
         CmdLayoutCheck(cmd_, colorImg, tc.colorState);
@@ -3233,19 +3310,37 @@ bool OracleHarness::RunSingleCaseProvider(const std::string& dllPath, const char
         }
 
         if (wantTimestamps) {
-            uint64_t ts[2] = {0, 0};
-            const VkResult qvr = vk_.GetQueryPoolResults(
-                device_, queryPool_, 0, 2, sizeof(ts), ts, sizeof(uint64_t),
-                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-            if (qvr == VK_SUCCESS) {
-                const uint64_t mask = (timestampValidBits_ >= 64)
-                                          ? ~0ull
-                                          : ((1ull << timestampValidBits_) - 1ull);
-                const uint64_t t0 = ts[0] & mask;
-                const uint64_t t1 = ts[1] & mask;
-                if (t1 >= t0) {
-                    const double us = (double)(t1 - t0) * (double)props_.limits.timestampPeriod / 1000.0;
-                    if (std::isfinite(us)) fr.passes_us.push_back(us);
+            const uint64_t mask = (timestampValidBits_ >= 64)
+                                      ? ~0ull
+                                      : ((1ull << timestampValidBits_) - 1ull);
+            if (g_tsHook.count > 0) {
+                std::vector<uint64_t> ts((size_t)g_tsHook.count * 2u, 0);
+                const VkResult qvr = vk_.GetQueryPoolResults(
+                    device_, queryPool_, 0, g_tsHook.count * 2u,
+                    ts.size() * sizeof(uint64_t), ts.data(), sizeof(uint64_t),
+                    VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+                if (qvr == VK_SUCCESS) {
+                    for (uint32_t pi = 0; pi < g_tsHook.count; ++pi) {
+                        const uint64_t t0 = ts[(size_t)pi * 2u] & mask;
+                        const uint64_t t1 = ts[(size_t)pi * 2u + 1u] & mask;
+                        const double us = (t1 >= t0)
+                            ? (double)(t1 - t0) * (double)props_.limits.timestampPeriod / 1000.0
+                            : 0.0;
+                        fr.passes_us.push_back(std::isfinite(us) ? us : 0.0);
+                    }
+                }
+            } else {
+                uint64_t ts[2] = {0, 0};
+                const VkResult qvr = vk_.GetQueryPoolResults(
+                    device_, queryPool_, fallbackBase, 2, sizeof(ts), ts, sizeof(uint64_t),
+                    VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+                if (qvr == VK_SUCCESS) {
+                    const uint64_t t0 = ts[0] & mask;
+                    const uint64_t t1 = ts[1] & mask;
+                    if (t1 >= t0) {
+                        const double us = (double)(t1 - t0) * (double)props_.limits.timestampPeriod / 1000.0;
+                        if (std::isfinite(us)) fr.passes_us.push_back(us);
+                    }
                 }
             }
         }
@@ -3794,6 +3889,16 @@ static bool ParseArgs(int argc, char** argv, Options* o, std::string* err)
                 return false;
             }
             o->archetype = av;
+        } else if (a == "--version-id") {
+            const char* sv = nullptr;
+            if (!nextValue("--version-id", sv)) return false;
+            char* end = nullptr;
+            const unsigned long long vid = strtoull(sv, &end, 16);
+            if (!sv[0] || !end || *end || vid == 0) {
+                *err = "invalid --version-id (expected nonzero hex uint64)";
+                return false;
+            }
+            o->versionOverride = (uint64_t)vid;
         } else if (a == "--adapter") {
             const char* v = nullptr;
             if (!nextValue("--adapter", v)) return false;

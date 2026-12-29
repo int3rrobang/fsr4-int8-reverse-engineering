@@ -593,145 +593,10 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
     if (!haveAe || !havePre || !havePost)
         return Fail("vk_provider: active pass table missing AE/PRE/POST");
 
-    const fsr411_pass_entry* preEntry = FindEntry(activeTable_, activeCount_, "FFX_FSR4_PASS_0");
-    const fsr411_pass_entry* postEntry = FindEntry(activeTable_, activeCount_, "FFX_FSR4_PASS_26");
-    if (!preEntry || !postEntry)
+    preEntry_ = FindEntry(activeTable_, activeCount_, "FFX_FSR4_PASS_0");
+    postEntry_ = FindEntry(activeTable_, activeCount_, "FFX_FSR4_PASS_26");
+    if (!preEntry_ || !postEntry_)
         return Fail("vk_provider: PRE/POST pass entries missing");
-
-    for (int cs = 1; cs <= 3; ++cs) {
-        const fsr411_prepost_blob* pb =
-            ::fsr411_prepost_variant(preEntry->dxbc, static_cast<unsigned>(cs));
-        if (!pb || !pb->dxbc || pb->size <= 4u)
-            return Fail("vk_provider: missing PRE colorspace variant " + std::to_string(cs));
-        if (!mkPipe(pb->dxbc, pb->size, RoleLayout::Pre, &prePipes_[cs]))
-            return false;
-        pb = ::fsr411_prepost_variant(postEntry->dxbc, static_cast<unsigned>(cs));
-        if (!pb || !pb->dxbc || pb->size <= 4u)
-            return Fail("vk_provider: missing POST colorspace variant " + std::to_string(cs));
-        if (!mkPipe(pb->dxbc, pb->size, RoleLayout::Post, &postPipes_[cs]))
-            return false;
-    }
-
-    // ---- RCAS pipelines ----
-    for (int i = 0; i < 2; ++i) {
-        const fsr411_cas_blob& bl = ::fsr411_cas_variant_by_ae[i];
-        if (!bl.dxbc || bl.size <= 4u)
-            return Fail("vk_provider: missing CAS AE variant");
-        if (!mkPipe(bl.dxbc, bl.size, RoleLayout::Cas, &casAePipes_[i]))
-            return false;
-    }
-    for (int cs = 1; cs <= 3; ++cs) {
-        const fsr411_cas_blob& bl = ::fsr411_cas_variant_by_cs[cs];
-        if (!bl.dxbc || bl.size <= 4u)
-            return Fail("vk_provider: missing CAS colorspace variant " + std::to_string(cs));
-        if (!mkPipe(bl.dxbc, bl.size, RoleLayout::Cas, &casCsPipes_[cs]))
-            return false;
-    }
-
-#if FSR411_LITE_1080
-    // ---- Temporal reuse pipelines ----
-    for (int cs = 0; cs < 4; ++cs) {
-        const fsr411_reuse_blob& bl = ::fsr411_reuse_blobs[cs];
-        if (!bl.dxbc || bl.size <= 4u)
-            return Fail("vk_provider: missing reuse blob " + std::to_string(cs));
-        if (!mkPipe(bl.dxbc, bl.size, RoleLayout::Reuse, &reusePipes_[cs]))
-            return false;
-    }
-#endif
-
-#if FSR411_LITE_1080 && FSR411_CHECKER
-    // ---- Checkerboard pipelines ----
-    {
-#if FSR411_VEGA_FAST
-        const fsr411_checker_blob* passBlobs[5] = {
-            ::fsr411_checker_pass1, ::fsr411_checker_pass2, ::fsr411_checker_pass3a,
-            ::fsr411_checker_pass3b, ::fsr411_checker_posta,
-        };
-        const RoleLayout passRoles[5] = {
-            RoleLayout::Middle, RoleLayout::Middle, RoleLayout::Middle,
-            RoleLayout::Middle, RoleLayout::Post,
-        };
-        const int passCount = 5;
-#else
-        const fsr411_checker_blob* passBlobs[3] = {
-            ::fsr411_checker_pass1, ::fsr411_checker_pass2, ::fsr411_checker_pass3,
-        };
-        const RoleLayout passRoles[3] = {
-            RoleLayout::Middle, RoleLayout::Middle, RoleLayout::Middle,
-        };
-        const int passCount = 3;
-#endif
-        for (int i = 0; i < passCount; ++i) {
-            for (int p = 0; p < 2; ++p) {
-                if (!passBlobs[i][p].dxbc || passBlobs[i][p].size <= 4u)
-                    return Fail("vk_provider: missing checker pass blob");
-                if (!mkPipe(passBlobs[i][p].dxbc, passBlobs[i][p].size, passRoles[i],
-                            &checkerPassPipes_[i][p]))
-                    return false;
-            }
-        }
-        for (int cs = 0; cs < 4; ++cs) {
-            for (int p = 0; p < 2; ++p) {
-#if FSR411_VEGA_FAST
-                const fsr411_checker_blob& pb = ::fsr411_checker_postb_blobs[cs][p];
-#else
-                const fsr411_checker_blob& pb = ::fsr411_checker_post_blobs[cs][p];
-#endif
-                if (!pb.dxbc || pb.size <= 4u)
-                    return Fail("vk_provider: missing checker POST blob");
-                if (!mkPipe(pb.dxbc, pb.size, RoleLayout::Post, &checkerPostPipes_[cs][p]))
-                    return false;
-                for (int s = 0; s < 4; ++s) {
-                    const fsr411_checker_blob& wb = ::fsr411_checker_warp_blobs[cs][p][s];
-                    if (!wb.dxbc || wb.size <= 4u)
-                        return Fail("vk_provider: missing checker warp blob");
-                    if (!mkPipe(wb.dxbc, wb.size, RoleLayout::Reuse,
-                                &checkerWarpPipes_[cs][p][s]))
-                        return false;
-                }
-            }
-        }
-        if (!::fsr411_checker_guard.dxbc || ::fsr411_checker_guard.size <= 4u)
-            return Fail("vk_provider: missing checker guard blob");
-        if (!mkPipe(::fsr411_checker_guard.dxbc, ::fsr411_checker_guard.size,
-                    RoleLayout::CheckerGuard, &guardPipe_))
-            return false;
-    }
-#endif
-
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
-    // ---- Neural-grid pipelines ----
-    {
-        const int kIdx = (imgClass_ == policy::ImgClass::C4320) ? 2
-                       : (imgClass_ == policy::ImgClass::C2160) ? 1 : 0;
-        for (int cs = 0; cs < 4; ++cs) {
-            const fsr411_grid_blob& bl = ::fsr411_grid_pre_blobs[kIdx][cs];
-            if (!bl.dxbc || bl.size <= 4u)
-                return Fail("vk_provider: missing grid PRE blob");
-            if (!mkPipe(bl.dxbc, bl.size, RoleLayout::Pre, &gridPrePipes_[cs]))
-                return false;
-        }
-        {
-            const fsr411_grid_blob& bl = ::fsr411_grid_posta_blobs[kIdx];
-            if (!bl.dxbc || bl.size <= 4u)
-                return Fail("vk_provider: missing grid POST_A blob");
-            if (!mkPipe(bl.dxbc, bl.size, RoleLayout::PostAGrid, &gridPostAPipe_))
-                return false;
-        }
-        for (int cs = 0; cs < 4; ++cs) {
-            const fsr411_grid_blob& bl = ::fsr411_grid_postb_blobs[cs];
-            if (!bl.dxbc || bl.size <= 4u)
-                return Fail("vk_provider: missing grid POST_B blob");
-            if (!mkPipe(bl.dxbc, bl.size, RoleLayout::PostBGrid, &gridPostBPipes_[cs]))
-                return false;
-            const fsr411_grid_blob& gg = ::fsr411_grid_postb_gg_blobs[cs];
-            if (!gg.dxbc || gg.size <= 4u)
-                return Fail("vk_provider: missing grid POST_B ghost-guard blob");
-            if (!mkPipe(gg.dxbc, gg.size, RoleLayout::PostBGrid, &gridPostBGgPipes_[cs]))
-                return false;
-        }
-    }
-#endif
 
     // ---- Runtime latch defaults ----
     frameSeq_ = 0;
@@ -772,6 +637,313 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
 #endif
     return true;
 }
+
+VkPipeline VkProvider::EnsurePrePipe(int cs, std::string* err)
+{
+    if (cs < 0 || cs > 3) {
+        SetErr(err, "vk_provider: PRE colorspace out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (prePipes_[cs] != VK_NULL_HANDLE)
+        return prePipes_[cs];
+    if (cs == 0 || !preEntry_ || !preEntry_->dxbc) {
+        SetErr(err, "vk_provider: PRE pipeline entry missing");
+        return VK_NULL_HANDLE;
+    }
+    const fsr411_prepost_blob* pb =
+        ::fsr411_prepost_variant(preEntry_->dxbc, static_cast<unsigned>(cs));
+    if (!pb || !pb->dxbc || pb->size <= 4u) {
+        if (err)
+            *err = "vk_provider: missing PRE colorspace variant " + std::to_string(cs);
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(pb->dxbc), pb->size,
+                           RoleLayout::Pre, &pipe, err))
+        return VK_NULL_HANDLE;
+    prePipes_[cs] = pipe;
+    return pipe;
+}
+
+VkPipeline VkProvider::EnsurePostPipe(int cs, std::string* err)
+{
+    if (cs < 0 || cs > 3) {
+        SetErr(err, "vk_provider: POST colorspace out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (postPipes_[cs] != VK_NULL_HANDLE)
+        return postPipes_[cs];
+    if (cs == 0 || !postEntry_ || !postEntry_->dxbc) {
+        SetErr(err, "vk_provider: POST pipeline entry missing");
+        return VK_NULL_HANDLE;
+    }
+    const fsr411_prepost_blob* pb =
+        ::fsr411_prepost_variant(postEntry_->dxbc, static_cast<unsigned>(cs));
+    if (!pb || !pb->dxbc || pb->size <= 4u) {
+        if (err)
+            *err = "vk_provider: missing POST colorspace variant " + std::to_string(cs);
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(pb->dxbc), pb->size,
+                           RoleLayout::Post, &pipe, err))
+        return VK_NULL_HANDLE;
+    postPipes_[cs] = pipe;
+    return pipe;
+}
+
+VkPipeline VkProvider::EnsureCasPipe(int cs, bool ae, std::string* err)
+{
+    if (cs < 0 || cs > 3) {
+        SetErr(err, "vk_provider: CAS colorspace out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (ae) {
+        if (cs > 1) {
+            SetErr(err, "vk_provider: CAS AE variant out of range");
+            return VK_NULL_HANDLE;
+        }
+        if (casAePipes_[cs] != VK_NULL_HANDLE)
+            return casAePipes_[cs];
+        const fsr411_cas_blob& bl = ::fsr411_cas_variant_by_ae[cs];
+        if (!bl.dxbc || bl.size <= 4u) {
+            SetErr(err, "vk_provider: missing CAS AE variant");
+            return VK_NULL_HANDLE;
+        }
+        VkPipeline pipe = VK_NULL_HANDLE;
+        if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                               RoleLayout::Cas, &pipe, err))
+            return VK_NULL_HANDLE;
+        casAePipes_[cs] = pipe;
+        return pipe;
+    }
+    if (cs < 1) {
+        SetErr(err, "vk_provider: CAS colorspace variant out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (casCsPipes_[cs] != VK_NULL_HANDLE)
+        return casCsPipes_[cs];
+    const fsr411_cas_blob& bl = ::fsr411_cas_variant_by_cs[cs];
+    if (!bl.dxbc || bl.size <= 4u) {
+        if (err)
+            *err = "vk_provider: missing CAS colorspace variant " + std::to_string(cs);
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                           RoleLayout::Cas, &pipe, err))
+        return VK_NULL_HANDLE;
+    casCsPipes_[cs] = pipe;
+    return pipe;
+}
+
+#if FSR411_LITE_1080
+VkPipeline VkProvider::EnsureReusePipe(int cs, std::string* err)
+{
+    if (cs < 0 || cs > 3) {
+        SetErr(err, "vk_provider: reuse colorspace out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (reusePipes_[cs] != VK_NULL_HANDLE)
+        return reusePipes_[cs];
+    const fsr411_reuse_blob& bl = ::fsr411_reuse_blobs[cs];
+    if (!bl.dxbc || bl.size <= 4u) {
+        if (err)
+            *err = "vk_provider: missing reuse blob " + std::to_string(cs);
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                           RoleLayout::Reuse, &pipe, err))
+        return VK_NULL_HANDLE;
+    reusePipes_[cs] = pipe;
+    return pipe;
+}
+#endif
+
+#if FSR411_LITE_1080 && FSR411_CHECKER
+VkPipeline VkProvider::EnsureCheckerPassPipe(int idx, int parity, std::string* err)
+{
+#if FSR411_VEGA_FAST
+    const fsr411_checker_blob* passBlobs[5] = {
+        ::fsr411_checker_pass1, ::fsr411_checker_pass2, ::fsr411_checker_pass3a,
+        ::fsr411_checker_pass3b, ::fsr411_checker_posta,
+    };
+    const RoleLayout passRoles[5] = {
+        RoleLayout::Middle, RoleLayout::Middle, RoleLayout::Middle,
+        RoleLayout::Middle, RoleLayout::Post,
+    };
+    const int passCount = 5;
+#else
+    const fsr411_checker_blob* passBlobs[3] = {
+        ::fsr411_checker_pass1, ::fsr411_checker_pass2, ::fsr411_checker_pass3,
+    };
+    const RoleLayout passRoles[3] = {
+        RoleLayout::Middle, RoleLayout::Middle, RoleLayout::Middle,
+    };
+    const int passCount = 3;
+#endif
+    if (idx < 0 || idx >= passCount || parity < 0 || parity > 1) {
+        SetErr(err, "vk_provider: checker pass index out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (checkerPassPipes_[idx][parity] != VK_NULL_HANDLE)
+        return checkerPassPipes_[idx][parity];
+    const fsr411_checker_blob& bl = passBlobs[idx][parity];
+    if (!bl.dxbc || bl.size <= 4u) {
+        SetErr(err, "vk_provider: missing checker pass blob");
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                           passRoles[idx], &pipe, err))
+        return VK_NULL_HANDLE;
+    checkerPassPipes_[idx][parity] = pipe;
+    return pipe;
+}
+
+VkPipeline VkProvider::EnsureCheckerPostPipe(int cs, int parity, std::string* err)
+{
+    if (cs < 0 || cs > 3 || parity < 0 || parity > 1) {
+        SetErr(err, "vk_provider: checker POST index out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (checkerPostPipes_[cs][parity] != VK_NULL_HANDLE)
+        return checkerPostPipes_[cs][parity];
+#if FSR411_VEGA_FAST
+    const fsr411_checker_blob& pb = ::fsr411_checker_postb_blobs[cs][parity];
+#else
+    const fsr411_checker_blob& pb = ::fsr411_checker_post_blobs[cs][parity];
+#endif
+    if (!pb.dxbc || pb.size <= 4u) {
+        SetErr(err, "vk_provider: missing checker POST blob");
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(pb.dxbc), pb.size,
+                           RoleLayout::Post, &pipe, err))
+        return VK_NULL_HANDLE;
+    checkerPostPipes_[cs][parity] = pipe;
+    return pipe;
+}
+
+VkPipeline VkProvider::EnsureCheckerWarpPipe(int cs, int parity, int seam, std::string* err)
+{
+    if (cs < 0 || cs > 3 || parity < 0 || parity > 1 || seam < 0 || seam > 3) {
+        SetErr(err, "vk_provider: checker warp index out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (checkerWarpPipes_[cs][parity][seam] != VK_NULL_HANDLE)
+        return checkerWarpPipes_[cs][parity][seam];
+    const fsr411_checker_blob& wb = ::fsr411_checker_warp_blobs[cs][parity][seam];
+    if (!wb.dxbc || wb.size <= 4u) {
+        SetErr(err, "vk_provider: missing checker warp blob");
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(wb.dxbc), wb.size,
+                           RoleLayout::Reuse, &pipe, err))
+        return VK_NULL_HANDLE;
+    checkerWarpPipes_[cs][parity][seam] = pipe;
+    return pipe;
+}
+
+VkPipeline VkProvider::EnsureGuardPipe(std::string* err)
+{
+    if (guardPipe_ != VK_NULL_HANDLE)
+        return guardPipe_;
+    if (!::fsr411_checker_guard.dxbc || ::fsr411_checker_guard.size <= 4u) {
+        SetErr(err, "vk_provider: missing checker guard blob");
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(::fsr411_checker_guard.dxbc),
+                           ::fsr411_checker_guard.size, RoleLayout::CheckerGuard, &pipe, err))
+        return VK_NULL_HANDLE;
+    guardPipe_ = pipe;
+    return pipe;
+}
+#endif
+
+#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+VkPipeline VkProvider::EnsureGridPrePipe(int cs, std::string* err)
+{
+    if (cs < 0 || cs > 3) {
+        SetErr(err, "vk_provider: grid PRE colorspace out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (gridPrePipes_[cs] != VK_NULL_HANDLE)
+        return gridPrePipes_[cs];
+    const int kIdx = (imgClass_ == policy::ImgClass::C4320) ? 2
+                   : (imgClass_ == policy::ImgClass::C2160) ? 1 : 0;
+    const fsr411_grid_blob& bl = ::fsr411_grid_pre_blobs[kIdx][cs];
+    if (!bl.dxbc || bl.size <= 4u) {
+        SetErr(err, "vk_provider: missing grid PRE blob");
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                           RoleLayout::Pre, &pipe, err))
+        return VK_NULL_HANDLE;
+    gridPrePipes_[cs] = pipe;
+    return pipe;
+}
+
+VkPipeline VkProvider::EnsureGridPostAPipe(std::string* err)
+{
+    if (gridPostAPipe_ != VK_NULL_HANDLE)
+        return gridPostAPipe_;
+    const int kIdx = (imgClass_ == policy::ImgClass::C4320) ? 2
+                   : (imgClass_ == policy::ImgClass::C2160) ? 1 : 0;
+    const fsr411_grid_blob& bl = ::fsr411_grid_posta_blobs[kIdx];
+    if (!bl.dxbc || bl.size <= 4u) {
+        SetErr(err, "vk_provider: missing grid POST_A blob");
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                           RoleLayout::PostAGrid, &pipe, err))
+        return VK_NULL_HANDLE;
+    gridPostAPipe_ = pipe;
+    return pipe;
+}
+
+VkPipeline VkProvider::EnsureGridPostBPipe(int cs, bool gg, std::string* err)
+{
+    if (cs < 0 || cs > 3) {
+        SetErr(err, "vk_provider: grid POST_B colorspace out of range");
+        return VK_NULL_HANDLE;
+    }
+    if (gg) {
+        if (gridPostBGgPipes_[cs] != VK_NULL_HANDLE)
+            return gridPostBGgPipes_[cs];
+        const fsr411_grid_blob& bl = ::fsr411_grid_postb_gg_blobs[cs];
+        if (!bl.dxbc || bl.size <= 4u) {
+            SetErr(err, "vk_provider: missing grid POST_B ghost-guard blob");
+            return VK_NULL_HANDLE;
+        }
+        VkPipeline pipe = VK_NULL_HANDLE;
+        if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                               RoleLayout::PostBGrid, &pipe, err))
+            return VK_NULL_HANDLE;
+        gridPostBGgPipes_[cs] = pipe;
+        return pipe;
+    }
+    if (gridPostBPipes_[cs] != VK_NULL_HANDLE)
+        return gridPostBPipes_[cs];
+    const fsr411_grid_blob& bl = ::fsr411_grid_postb_blobs[cs];
+    if (!bl.dxbc || bl.size <= 4u) {
+        SetErr(err, "vk_provider: missing grid POST_B blob");
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline pipe = VK_NULL_HANDLE;
+    if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
+                           RoleLayout::PostBGrid, &pipe, err))
+        return VK_NULL_HANDLE;
+    gridPostBPipes_[cs] = pipe;
+    return pipe;
+}
+#endif
 
 void VkProvider::Destroy()
 {
@@ -875,6 +1047,8 @@ void VkProvider::Destroy()
     isUltraPerformance_ = false;
     activeTable_ = nullptr;
     activeCount_ = 0;
+    preEntry_ = nullptr;
+    postEntry_ = nullptr;
     weightSlotCount_ = 0;
     activeWeightSlot_ = 0;
     weightsUploaded_ = false;
