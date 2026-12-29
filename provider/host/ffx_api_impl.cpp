@@ -740,6 +740,10 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
     }
     g_lastProvider = &ctx->provider;
     if (getenv("ORACLE_STAGES")) ctx->provider.set_dbg_stages(true);
+    {
+        const char* dumpStage = getenv("ORACLE_DUMPSTAGE");
+        if (dumpStage && *dumpStage) ctx->provider.set_dbg_stage_copies(true);
+    }
     FileLog("create ok maxRender=%ux%u maxUpscale=%ux%u class=%s scratch=%llu flags=0x%x drs=%d up=%d t18drs=%d t18up=%d wslots=%d jmul=%.3f mvmul=%.3f",
             ctx->maxRenderW, ctx->maxRenderH, ctx->maxUpscaleW, ctx->maxUpscaleH,
             ctx->provider.img_class() == fsr411::ImgClass::C4320 ? "4320" : ctx->provider.img_class() == fsr411::ImgClass::C2160 ? "2160" : "1080",

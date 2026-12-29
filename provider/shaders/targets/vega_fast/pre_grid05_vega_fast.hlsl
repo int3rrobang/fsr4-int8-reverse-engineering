@@ -415,7 +415,9 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
         float16_t2 acc01 = pre_u2h2(bu.x);
         float16_t2 acc23 = pre_u2h2(bu.y);
 
-        [unroll]
+        // [loop] keeps the 4x(11 LDS + 14 v_pk_fma_f16) body rolled so amdxc64
+        // doesn't hoist all 44 ds_read ahead of the FMA block (78->35 VGPR, 3->7 waves).
+        [loop]
         for (uint t = 0; t < 4; t++)
         {
             const uint tx = t & 1u;
