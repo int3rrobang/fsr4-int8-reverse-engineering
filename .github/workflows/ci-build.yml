@@ -22,8 +22,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       targets: ${{ steps.discover.outputs.targets }}
+      vk_lite_targets: ${{ steps.discover.outputs.vk_lite_targets }}
       run_full_411: ${{ steps.discover.outputs.run_full_411 }}
       run_lite: ${{ steps.discover.outputs.run_lite }}
+      run_vk_lite: ${{ steps.discover.outputs.run_vk_lite }}
+      run_vk_full: ${{ steps.discover.outputs.run_vk_full }}
       docs_only: ${{ steps.discover.outputs.docs_only }}
     steps:
       - name: Checkout
@@ -79,12 +82,22 @@ jobs:
               "provider/scripts/build_412_lite_dll.py",
               "autoresearch/",
           )
+          vk_prefixes = (
+              "provider/vk/",
+          )
           shared_prefixes = (
+              "provider/common/",
               "provider/host/",
               "cmake/",
               ".github/workflows/ci-build.yml",
               "tests/",
           )
+          # Vulkan Lite targets whose shaders compile cleanly to SPIR-V.
+          # (fp32-exact currently uses Texture2D<half3> in lite_postpass_vega.hlsl,
+          # which DXC rejects for SPIR-V.)
+          vk_lite_supported = [
+              name for name in ("generic", "vega-fast") if name in all_names
+          ]
 
           def is_doc_path(p: str) -> bool:
               return p.endswith(".md") or p.startswith(docs_prefixes) or p in docs_exact
@@ -129,13 +142,19 @@ jobs:
               docs_only = False
               run_full_411 = True
               run_lite = True
+              run_vk_lite = True
+              run_vk_full = True
               selected = list(all_names)
+              vk_selected = list(vk_lite_supported)
               reason = "fallback: all targets"
           elif all(is_doc_path(p) for p in changed):
               docs_only = True
               run_full_411 = False
               run_lite = False
+              run_vk_lite = False
+              run_vk_full = False
               selected = []
+              vk_selected = []
               reason = "docs-only"
           else:
               docs_only = False
@@ -143,13 +162,27 @@ jobs:
               run_full_411 = any(
                   p.startswith(full_prefixes)
                   or p.startswith(shared_prefixes)
-                  or not p.startswith(lite_prefixes)
+                  or (not p.startswith(lite_prefixes) and not p.startswith(vk_prefixes))
                   for p in non_doc
               )
               run_lite = any(
                   p.startswith(lite_prefixes)
                   or p.startswith(shared_prefixes)
+                  or (not p.startswith(full_prefixes) and not p.startswith(vk_prefixes))
+                  for p in non_doc
+              )
+              run_vk_lite = any(
+                  p.startswith(vk_prefixes)
+                  or p.startswith(lite_prefixes)
+                  or p.startswith(shared_prefixes)
                   or not p.startswith(full_prefixes)
+                  for p in non_doc
+              )
+              run_vk_full = any(
+                  p.startswith(vk_prefixes)
+                  or p.startswith(full_prefixes)
+                  or p.startswith(shared_prefixes)
+                  or not p.startswith(lite_prefixes)
                   for p in non_doc
               )
               selected = list(release_default_names)
@@ -176,17 +209,24 @@ jobs:
                   for t in all_targets:
                       if t["name"] in ("vega-fix", "vega-fp16") and t["name"] not in selected:
                           selected.append(t["name"])
+              vk_selected = list(vk_lite_supported) if run_vk_lite else []
               reason = f"changed={len(changed)} non_doc={len(non_doc)}"
 
           print(f"Event: {event or '(none)'}  Scope: {reason}")
-          print(f"Selected Lite targets: {selected}")
-          print(f"Run Full 4.1.1 build:  {run_full_411}")
-          print(f"Run Lite build:        {run_lite}")
-          print(f"Docs-only:             {docs_only}")
+          print(f"Selected Lite targets:    {selected}")
+          print(f"Selected VK Lite targets: {vk_selected}")
+          print(f"Run Full 4.1.1 build:     {run_full_411}")
+          print(f"Run Lite build:           {run_lite}")
+          print(f"Run VK Lite build:        {run_vk_lite}")
+          print(f"Run VK Full 4.1.2 build:  {run_vk_full}")
+          print(f"Docs-only:                {docs_only}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as fh:
               fh.write(f"targets={json.dumps(selected)}\n")
+              fh.write(f"vk_lite_targets={json.dumps(vk_selected)}\n")
               fh.write(f"run_full_411={'true' if run_full_411 else 'false'}\n")
               fh.write(f"run_lite={'true' if run_lite else 'false'}\n")
+              fh.write(f"run_vk_lite={'true' if run_vk_lite else 'false'}\n")
+              fh.write(f"run_vk_full={'true' if run_vk_full else 'false'}\n")
               fh.write(f"docs_only={'true' if docs_only else 'false'}\n")
           PY
 
@@ -487,3 +527,231 @@ jobs:
           $h2 = ($run2.frames | ForEach-Object { $_.fnv }) -join ","
           if ($h1 -ne $h2) { throw "WARP output not deterministic across runs: $h1 vs $h2" }
           Write-Host "WARP end-to-end D3D12 smoke + deterministic hashes: PASS ($h1)"
+
+  build-vk-lite:
+    name: Build VK Lite (${{ matrix.target }})
+    needs: cpu-tests
+    if: needs.cpu-tests.outputs.run_vk_lite == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJson(needs.cpu-tests.outputs.vk_lite_targets) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mingw-w64 ninja-build cmake python3 jq curl
+
+      - name: Install Microsoft Linux DXC
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dxc"
+          URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
+          curl -fsSL "$URL" -o "$RUNNER_TEMP/dxc.tar.gz"
+          tar -xzf "$RUNNER_TEMP/dxc.tar.gz" -C "$RUNNER_TEMP/dxc"
+          echo "$RUNNER_TEMP/dxc/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/dxc/bin/dxc" --version
+
+      - name: Cache SPIR-V shader outputs
+        uses: actions/cache@v4
+        with:
+          path: .dxbc_cache
+          key: spv-lite-${{ matrix.target }}-${{ hashFiles('provider/shaders/**') }}
+          restore-keys: |
+            spv-lite-${{ matrix.target }}-
+            spv-lite-
+
+      - name: Checkout FidelityFX-SDK (sparse)
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/ffx-sdk"
+          git clone --depth 1 --branch "$FFX_SDK_TAG" --filter=blob:none --sparse \
+            https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git "$SDK"
+          cd "$SDK"
+          git sparse-checkout set --no-cone \
+            '/Kits/FidelityFX/api/include/' \
+            '/Kits/FidelityFX/api/internal/' \
+            '/Kits/FidelityFX/upscalers/include/' \
+            '/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr1/' \
+            '/Kits/FidelityFX/upscalers/fsr3/include/gpu/spd/' \
+            '/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll'
+          test -f Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll
+          echo "FFX_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "OFFICIAL_DLL=$SDK/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll" >> "$GITHUB_ENV"
+
+      - name: Cross-compile VK 4.1.2 Lite target (${{ matrix.target }})
+        run: |
+          set -euo pipefail
+          python3 provider/scripts/build_412_lite_dll.py \
+            --target "${{ matrix.target }}" \
+            --backend vk \
+            --dll "$OFFICIAL_DLL" \
+            --ffx-sdk-root "$FFX_SDK_ROOT" \
+            --mingw \
+            --jobs 4 \
+            --vk-build-dir "$RUNNER_TEMP/build_vk_lite" \
+            --vk-gen-dir "$RUNNER_TEMP/build_vk_lite/gen"
+
+      - name: Verify VK DLL exports, static runtime, and dynamic Vulkan loader
+        run: |
+          set -euo pipefail
+          bdir="$RUNNER_TEMP/build_vk_lite"
+          dll="$(find "$bdir" -name amd_fidelityfx_upscaler_vk.dll | head -n1)"
+          alias_dll="$(find "$bdir" -name amd_fidelityfx_vk.dll | head -n1)"
+          smoke="$(find "$bdir" -name ffx_vk_smoke.exe | head -n1)"
+          oracle="$(find "$bdir" -name ffx_vk_oracle.exe | head -n1)"
+          manifest="$bdir/gen/vk_shader_manifest.json"
+          for f in "$dll" "$alias_dll" "$smoke" "$oracle" "$manifest"; do
+            test -f "$f" || { echo "ERROR: missing VK build output $f"; exit 1; }
+          done
+          python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); assert m.get("shader_count", 0) > 0, m' "$manifest"
+          dump="$(x86_64-w64-mingw32-objdump -p "$dll")"
+          for sym in ffxConfigure ffxCreateContext ffxDestroyContext ffxDispatch ffxQuery OptiPluginInit; do
+            if ! grep -qE "[[:space:]]$sym\$" <<< "$dump"; then
+              echo "ERROR: VK ${{ matrix.target }} DLL is missing export $sym"
+              exit 1
+            fi
+          done
+          for bin in "$dll" "$smoke" "$oracle"; do
+            bdump="$(x86_64-w64-mingw32-objdump -p "$bin")"
+            if grep -E "DLL Name: (libgcc|libstdc\+\+|libwinpthread)" <<< "$bdump"; then
+              echo "ERROR: $bin depends on a MinGW runtime DLL"
+              exit 1
+            fi
+            if grep -iE "DLL Name: (vulkan-1|d3d12)\.dll" <<< "$bdump"; then
+              echo "ERROR: $bin statically imports vulkan-1.dll or d3d12.dll (must load Vulkan dynamically)"
+              exit 1
+            fi
+          done
+          echo "BUILT_VK_DLL=$dll" >> "$GITHUB_ENV"
+          echo "BUILT_VK_SMOKE=$smoke" >> "$GITHUB_ENV"
+
+      - name: Upload VK Lite generic bundle for Windows CPU smoke test
+        if: matrix.target == 'generic'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-lite-generic-bundle
+          path: |
+            ${{ env.BUILT_VK_DLL }}
+            ${{ env.BUILT_VK_SMOKE }}
+          retention-days: 1
+
+  # Full 4.1.2 Vulkan build on Windows MSVC + pinned DXC (SPIR-V codegen enabled).
+  # Note: DXBC kernel_pins.json applies to DX12 Full 4.1.1 only; SPIR-V Full 4.1.2
+  # has no separate binary pin table yet. Runs CPU-only ffx_vk_smoke.exe on Windows;
+  # GPU ffx_vk_oracle.exe cannot run on GitHub runners (no Vulkan GPU/ICD; WARP is D3D12-only).
+  build-vk-full-412:
+    name: Build VK Full 4.1.2 (Windows MSVC)
+    needs: cpu-tests
+    if: needs.cpu-tests.outputs.run_vk_full == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Microsoft DXC 1.9.2602.17 (SPIR-V enabled)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = Join-Path $env:RUNNER_TEMP "dxc"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP "dxc.zip"
+          curl.exe -fsSL "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2602/dxc_2026_02_20.zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw "dxc download failed ($LASTEXITCODE)" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $dxc = Join-Path $dir "bin/x64/dxc.exe"
+          if (-not (Test-Path $dxc)) { throw "missing $dxc" }
+          & $dxc --version
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache Full 4.1.2 SPIR-V outputs
+        uses: actions/cache@v4
+        with:
+          path: .dxbc_cache
+          key: spv-full412-win-${{ hashFiles('provider/shaders/reimpl411/**', 'provider/shaders/candidates/ae_411_ours/**') }}
+          restore-keys: |
+            spv-full412-win-
+
+      - name: Checkout FidelityFX-SDK (sparse)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdk = Join-Path $env:RUNNER_TEMP "ffx-sdk"
+          git clone --depth 1 --branch $env:FFX_SDK_TAG --filter=blob:none --sparse `
+            https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git $sdk
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed ($LASTEXITCODE)" }
+          Push-Location $sdk
+          try {
+            git sparse-checkout set --no-cone `
+              "/Kits/FidelityFX/api/include/" `
+              "/Kits/FidelityFX/api/internal/" `
+              "/Kits/FidelityFX/upscalers/include/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr1/" `
+              "/Kits/FidelityFX/upscalers/fsr3/include/gpu/spd/" `
+              "/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+            if ($LASTEXITCODE -ne 0) { throw "git sparse-checkout failed ($LASTEXITCODE)" }
+          } finally { Pop-Location }
+          $dll = Join-Path $sdk "Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll"
+          if (-not (Test-Path $dll)) { throw "missing $dll" }
+          "FFX_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "OFFICIAL_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build VK Full 4.1.2 generic DLL + CPU smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python provider/scripts/build_411_dll.py `
+            --target generic `
+            --backend vk `
+            --full-412 `
+            --dll $env:OFFICIAL_DLL `
+            --ffx-sdk-root $env:FFX_SDK_ROOT `
+            --dxc $env:DXC `
+            --generator Ninja `
+            --jobs 4 `
+            --vk-smoke `
+            --vk-build-dir "$env:RUNNER_TEMP/build_vk_full412" `
+            --vk-gen-dir "$env:RUNNER_TEMP/build_vk_full412/gen"
+          if ($LASTEXITCODE -ne 0) { throw "VK Full 4.1.2 build/smoke failed ($LASTEXITCODE)" }
+          $bdir = "$env:RUNNER_TEMP/build_vk_full412"
+          foreach ($name in @("amd_fidelityfx_upscaler_vk.dll", "amd_fidelityfx_vk.dll", "ffx_vk_smoke.exe", "ffx_vk_oracle.exe")) {
+            $hit = Get-ChildItem -Path $bdir -Recurse -Filter $name | Select-Object -First 1
+            if (-not $hit) { throw "missing VK Full 4.1.2 build output: $name" }
+            Write-Host "Built ${name}: $($hit.FullName) ($($hit.Length) bytes)"
+          }
+          $manifest = Join-Path $bdir "gen/vk_shader_manifest.json"
+          if (-not (Test-Path $manifest)) { throw "missing $manifest" }
+
+  # CPU-only Windows verification of the Linux MinGW-cross-compiled VK Lite DLL
+  # (LoadLibrary, @1..@6 exports, context-less ffxQuery, fail-closed create).
+  # Full GPU dispatch (ffx_vk_oracle.exe) cannot run on GitHub runners because
+  # there is no Vulkan GPU/ICD and Microsoft WARP is D3D12-only.
+  vk-cpu-smoke:
+    name: Windows VK CPU-Only Smoke (MinGW Lite DLL)
+    needs: [cpu-tests, build-vk-lite]
+    if: needs.cpu-tests.outputs.run_vk_lite == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Download VK Lite generic bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: vk-lite-generic-bundle
+          path: vk-bin
+
+      - name: Run ffx_vk_smoke on MinGW-built VK Lite generic DLL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          ./vk-bin/ffx_vk_smoke.exe ./vk-bin/amd_fidelityfx_upscaler_vk.dll
+          if ($LASTEXITCODE -ne 0) { throw "ffx_vk_smoke failed ($LASTEXITCODE)" }

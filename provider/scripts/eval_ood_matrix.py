@@ -367,6 +367,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Evaluate provider DLLs across the locked multi-mode OOD matrix.")
     ap.add_argument("--matrix", type=Path, default=Path("D:/fsr_work/ood_matrix_v1/matrix.json"))
     ap.add_argument("--oracle", type=Path, required=True)
+    ap.add_argument(
+        "--ref-oracle",
+        type=Path,
+        default=None,
+        help="Optional separate oracle executable for --ref (defaults to --oracle; enables scoring Vulkan legs against a D3D12 reference DLL on cache misses)",
+    )
     ap.add_argument("--ref", required=True, help="Reference DLL spec: name=path[::K=V,...]")
     ap.add_argument("--leg", action="append", required=True, help="Candidate leg spec: name=path[::K=V,...]")
     ap.add_argument("--flip-pkg", type=Path, default=Path("downloads/flip_pkg"))
@@ -400,6 +406,7 @@ def main() -> int:
         flip_idxs = [int(x) for x in args.flip_frames.split(",") if x.strip()]
 
     ref_name, ref_dll, ref_env = _parse_leg(args.ref)
+    ref_oracle = args.ref_oracle or args.oracle
     legs = [_parse_leg(s) for s in args.leg]
 
     sha_memo: Dict[str, str] = {}
@@ -574,7 +581,7 @@ def main() -> int:
             else:
                 ref_dump = td_p / "ref"
                 ref_run = _run_oracle_dump(
-                    args.oracle, ref_dll, ref_env, cdir, case["render"], case["output"], n_frames, flags, ref_dump, args.lock_file
+                    ref_oracle, ref_dll, ref_env, cdir, case["render"], case["output"], n_frames, flags, ref_dump, args.lock_file
                 )
                 ref_frames = _load_dump_frames(ref_dump, ow, oh, n_frames)
                 ref_from_disk = False

@@ -93,17 +93,17 @@ bool SampleTextureCatmullRom(in float2 reprojectedPos, in float2 texSize, out fl
     texPos12 /= texSize;
 
     float3 result = 0.0f;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos0.x, texPos0.y), 0.0f) * w0.x * w0.y;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos0.y), 0.0f) * w12.x * w0.y;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos3.x, texPos0.y), 0.0f) * w3.x * w0.y;
+    result += SampleHistoryColor(float2(texPos0.x, texPos0.y)) * w0.x * w0.y;
+    result += SampleHistoryColor(float2(texPos12.x, texPos0.y)) * w12.x * w0.y;
+    result += SampleHistoryColor(float2(texPos3.x, texPos0.y)) * w3.x * w0.y;
 
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos0.x, texPos12.y), 0.0f) * w0.x * w12.y;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos12.y), 0.0f) * w12.x * w12.y;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos3.x, texPos12.y), 0.0f) * w3.x * w12.y;
+    result += SampleHistoryColor(float2(texPos0.x, texPos12.y)) * w0.x * w12.y;
+    result += SampleHistoryColor(float2(texPos12.x, texPos12.y)) * w12.x * w12.y;
+    result += SampleHistoryColor(float2(texPos3.x, texPos12.y)) * w3.x * w12.y;
 
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos0.x, texPos3.y), 0.0f) * w0.x * w3.y;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos3.y), 0.0f) * w12.x * w3.y;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos3.x, texPos3.y), 0.0f) * w3.x * w3.y;
+    result += SampleHistoryColor(float2(texPos0.x, texPos3.y)) * w0.x * w3.y;
+    result += SampleHistoryColor(float2(texPos12.x, texPos3.y)) * w12.x * w3.y;
+    result += SampleHistoryColor(float2(texPos3.x, texPos3.y)) * w3.x * w3.y;
 
     history_color = result;
     return true;
@@ -293,7 +293,7 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
         if (onscreen)
         {
             onscreen = SampleTextureCatmullRom(history_uv, tex_size, history);
-            recurrent = r_recurrent_0.SampleLevel(g_history_sampler, history_uv, 0);
+            recurrent = (float4)SampleRecurrent0(history_uv);
         }
 
         history = max(history, 0);

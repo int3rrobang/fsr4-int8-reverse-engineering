@@ -240,16 +240,36 @@ cbuffer MLSR_Optimized_Constants : register(b1)
     uint rcas_enabled;
 
     float rcas_sharpness;
+#ifdef __spirv__
+    uint vk_grid_w;
+    uint vk_grid_h;
+    uint vk_steer_w;
+    uint vk_steer_h;
+    uint vk_depth_inverted;
+#else
     float pad;
+#endif
 };
 
 Texture2D<float3> r_input_color : register(t3);
+#ifdef __spirv__
+Texture2D<float3> r_reprojected_color : register(t9);
+#else
 Texture2D<half3> r_reprojected_color : register(t9);
+#endif
 Texture2D<float> r_auto_exposure_texture : register(t17);
 
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]] RWTexture2D<float3> rw_history_color : register(u1);
+#else
 RWTexture2D<float3> rw_history_color : register(u1);
+#endif
 RWTexture2D<float3> rw_mlsr_output_color : register(u2);
+#ifdef __spirv__
+[[vk::image_format("rgba8")]] RWTexture2D<float4> rw_recurrent_0 : register(u6);
+#else
 RWTexture2D<half4> rw_recurrent_0 : register(u6);
+#endif
 RWByteAddressBuffer ScratchBuffer : register(u11);
 // NOTE (provider-compatible normal path): official UP dd91d5c2... (like the
 // balanced-family common 22379f77...) additionally declares and writes
@@ -409,7 +429,11 @@ void FSR411_UP_ENTRY(uint3 DTID : SV_DispatchThreadID, uint3 GID : SV_GroupID, u
 
         float4 rec = float4((float)ct[0], (float)ct[1], (float)ct[2], (float)ct[3]) * -0.00048828125f;
         rec = 1.0f / (1.0f + exp(rec));
+#ifdef __spirv__
+        rw_recurrent_0[tid] = (float4)(half4)rec;
+#else
         rw_recurrent_0[tid] = (half4)rec;
+#endif
 
         float4 filt = float4((float)ct[4], (float)ct[5], (float)ct[6], (float)ct[7]) * 0.00048828125f;
 

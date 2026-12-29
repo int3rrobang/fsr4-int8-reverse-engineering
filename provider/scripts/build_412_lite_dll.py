@@ -18,6 +18,7 @@ Usage:
     python provider/scripts/build_412_lite_dll.py --dll <4.1.2 Lite DLL> --ffx-sdk-root <SDK checkout> [--vega-fix] [--build-dir ...] [--smoke]
 """
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -451,6 +452,255 @@ def probe_exposure_srv(dxc, dxbc_path):
     return None
 
 
+SPIRV_MAGIC = 0x07230203
+_SPIRV_OP_NAME = 5
+_SPIRV_OP_EXTENSION = 10
+_SPIRV_OP_ENTRY_POINT = 15
+_SPIRV_OP_CAPABILITY = 17
+_SPIRV_OP_TYPE_IMAGE = 25
+_SPIRV_OP_VARIABLE = 59
+_SPIRV_OP_DECORATE = 71
+_SPIRV_DEC_BINDING = 33
+_SPIRV_DEC_DESCRIPTOR_SET = 34
+_SPIRV_STORAGE_UNIFORM_CONSTANT = 0
+
+_SPIRV_CAPABILITY_NAMES = {
+    0: "Matrix", 1: "Shader", 2: "Geometry", 3: "Tessellation", 4: "Addresses",
+    5: "Linkage", 6: "Kernel", 7: "Vector16", 8: "Float16Buffer", 9: "Float16",
+    10: "Float64", 11: "Int64", 12: "Int64Atomics", 13: "ImageBasic",
+    14: "ImageReadWrite", 15: "ImageMipmap", 17: "Pipes", 18: "Groups",
+    19: "DeviceEnqueue", 20: "LiteralSampler", 21: "AtomicStorage", 22: "Int16",
+    23: "TessellationPointSize", 24: "GeometryPointSize", 25: "ImageGatherExtended",
+    27: "StorageImageMultisample", 28: "UniformBufferArrayDynamicIndexing",
+    29: "SampledImageArrayDynamicIndexing", 30: "StorageBufferArrayDynamicIndexing",
+    31: "StorageImageArrayDynamicIndexing", 32: "ClipDistance", 33: "CullDistance",
+    34: "ImageCubeArray", 35: "SampleRateShading", 36: "ImageRect", 37: "SampledRect",
+    38: "GenericPointer", 39: "Int8", 40: "InputAttachment", 41: "SparseResidency",
+    42: "MinLod", 43: "Sampled1D", 44: "Image1D", 45: "SampledCubeArray",
+    46: "SampledBuffer", 47: "ImageBuffer", 48: "ImageMSArray",
+    49: "StorageImageExtendedFormats", 50: "ImageQuery", 51: "DerivativeControl",
+    52: "InterpolationFunction", 53: "TransformFeedback", 54: "GeometryStreams",
+    55: "StorageImageReadWithoutFormat", 56: "StorageImageWriteWithoutFormat",
+    57: "MultiViewport", 58: "SubgroupDispatch", 59: "NamedBarrier",
+    60: "PipeStorage", 61: "GroupNonUniform", 62: "GroupNonUniformVote",
+    63: "GroupNonUniformArithmetic", 64: "GroupNonUniformBallot",
+    65: "GroupNonUniformShuffle", 66: "GroupNonUniformShuffleRelative",
+    67: "GroupNonUniformClustered", 68: "GroupNonUniformQuad",
+    4433: "StorageBuffer16BitAccess", 4434: "UniformAndStorageBuffer16BitAccess",
+    4437: "StorageInputOutput16", 4445: "StorageBuffer8BitAccess",
+    4446: "UniformAndStorageBuffer8BitAccess",
+    5350: "ComputeDerivativeGroupLinearKHR",
+    6016: "DotProductInputAll", 6017: "DotProductInput4x8Bit",
+    6018: "DotProductInput4x8BitPacked", 6019: "DotProduct",
+}
+
+
+def _spirv_string(words, start: int, end: int) -> str:
+    if start >= end:
+        return ""
+    raw = struct.pack(f"<{end - start}I", *words[start:end])
+    return raw.split(b"\0", 1)[0].decode("utf8", "replace")
+
+
+def _spirv_string_word_count(words, start: int, end: int) -> int:
+    if start >= end:
+        return 0
+    raw = struct.pack(f"<{end - start}I", *words[start:end])
+    nul = raw.find(b"\0")
+    if nul < 0:
+        return end - start
+    return nul // 4 + 1
+
+
+def parse_spirv(spv_bytes: bytes) -> dict:
+    """Parse the SPIR-V words needed for exposure-SRV probing and manifests."""
+    if len(spv_bytes) < 20 or len(spv_bytes) % 4 != 0:
+        raise ValueError(f"invalid SPIR-V byte length: {len(spv_bytes)}")
+    words = struct.unpack(f"<{len(spv_bytes) // 4}I", spv_bytes)
+    if words[0] != SPIRV_MAGIC:
+        raise ValueError(f"bad SPIR-V magic: 0x{words[0]:08x}")
+    info = {
+        "version": words[1],
+        "capabilities": [],
+        "extensions": [],
+        "names": {},
+        "bindings": {},
+        "sets": {},
+        "storage": {},
+        "interface": set(),
+    }
+    i = 5
+    n = len(words)
+    while i < n:
+        w = words[i]
+        wc = w >> 16
+        op = w & 0xFFFF
+        if wc == 0 or i + wc > n:
+            raise ValueError(f"malformed SPIR-V instruction at word {i} (opcode {op}, words {wc})")
+        if op == _SPIRV_OP_CAPABILITY and wc >= 2:
+            info["capabilities"].append(words[i + 1])
+        elif op == _SPIRV_OP_EXTENSION and wc >= 2:
+            info["extensions"].append(_spirv_string(words, i + 1, i + wc))
+        elif op == _SPIRV_OP_ENTRY_POINT and wc >= 4:
+            # ExecutionModel, EntryPoint id, literal name, then interface ids.
+            name_words = _spirv_string_word_count(words, i + 3, i + wc)
+            for vid in words[i + 3 + name_words:i + wc]:
+                info["interface"].add(vid)
+        elif op == _SPIRV_OP_NAME and wc >= 2:
+            info["names"][words[i + 1]] = _spirv_string(words, i + 2, i + wc)
+        elif op == _SPIRV_OP_DECORATE and wc >= 4:
+            target, dec, literal = words[i + 1], words[i + 2], words[i + 3]
+            if dec == _SPIRV_DEC_BINDING:
+                info["bindings"][target] = literal
+            elif dec == _SPIRV_DEC_DESCRIPTOR_SET:
+                info["sets"][target] = literal
+        elif op == _SPIRV_OP_VARIABLE and wc >= 4:
+            info["storage"][words[i + 2]] = words[i + 3]
+        i += wc
+    return info
+
+
+def probe_exposure_srv_spv(spv_bytes: bytes) -> int | None:
+    """Find the exposure SRV binding (17 = AE, 6 = no-AE) in compiled SPIR-V."""
+    try:
+        info = parse_spirv(spv_bytes)
+    except ValueError:
+        return None
+    uniform = [
+        vid for vid, sc in info["storage"].items()
+        if sc == _SPIRV_STORAGE_UNIFORM_CONSTANT
+    ]
+    major = (info["version"] >> 16) & 0xFF
+    minor = (info["version"] >> 8) & 0xFF
+    if major > 1 or (major == 1 and minor >= 4):
+        # SPIR-V >= 1.4 lists every statically used global in OpEntryPoint.
+        uniform = [vid for vid in uniform if vid in info["interface"]]
+    named = [vid for vid in uniform if info["names"].get(vid) in EXPOSURE_NAMES]
+    candidates = named if named else uniform
+    for want in (SDK_EXPOSURE_SRV, NO_AE_EXPOSURE_SRV):
+        for vid in candidates:
+            if info["sets"].get(vid, 0) == 0 and info["bindings"].get(vid) == want:
+                return want
+    return None
+
+
+def spirv_extra_args() -> list[str]:
+    """DXC flags for Vulkan SPIR-V with the shared register-shift binding map.
+
+    Uses an explicit legalization + SSA spirv-opt pass list instead of -O3:
+    DXC's -O1/-O3 SPIR-V pipelines run --loop-unroll and aggressive
+    --scalar-replacement across large unrolled ML loops, which blows up to
+    10+ GB per shader. Leaving unrolling/regalloc to the Vulkan driver's
+    LLVM/ACO compiler compiles in ~0.1s/shader with clean SSA SPIR-V.
+    """
+    return [
+        "-spirv",
+        "-fspv-target-env=vulkan1.3",
+        "-fvk-use-dx-layout",
+        "-Oconfig="
+        "--wrap-opkill,"
+        "--eliminate-dead-branches,"
+        "--merge-return,"
+        "--inline-entry-points-exhaustive,"
+        "--eliminate-dead-functions,"
+        "--eliminate-local-single-block,"
+        "--eliminate-local-single-store,"
+        "--eliminate-local-multi-store,"
+        "--eliminate-dead-code-aggressive,"
+        "--ccp,"
+        "--simplify-instructions,"
+        "--cfg-cleanup,"
+        "--eliminate-dead-const",
+        "-fvk-t-shift", "0", "0",
+        "-fvk-u-shift", "32", "0",
+        "-fvk-b-shift", "64", "0",
+        "-fvk-s-shift", "80", "0",
+    ]
+
+
+def spirv_unroll_extra_args() -> list[str]:
+    """DXC flags for hot vega-fast shaders that benefit from post-SSA unrolling.
+
+    Extends the explicit legalization/SSA pass list from spirv_extra_args()
+    with loop unrolling, scalar replacement and dead-code cleanup. Never uses
+    -O1/-O2/-O3, and omits --redundancy-elimination (which times out on large
+    unrolled shaders).
+    """
+    return [
+        "-spirv",
+        "-fspv-target-env=vulkan1.3",
+        "-fvk-use-dx-layout",
+        "-Oconfig="
+        "--wrap-opkill,"
+        "--eliminate-dead-branches,"
+        "--merge-return,"
+        "--inline-entry-points-exhaustive,"
+        "--eliminate-dead-functions,"
+        "--eliminate-local-single-block,"
+        "--eliminate-local-single-store,"
+        "--eliminate-local-multi-store,"
+        "--eliminate-dead-code-aggressive,"
+        "--ccp,"
+        "--simplify-instructions,"
+        "--cfg-cleanup,"
+        "--loop-unroll,"
+        "--scalar-replacement=100,"
+        "--eliminate-local-single-block,"
+        "--eliminate-local-single-store,"
+        "--eliminate-local-multi-store,"
+        "--eliminate-dead-code-aggressive,"
+        "--ccp,"
+        "--simplify-instructions,"
+        "--cfg-cleanup,"
+        "--eliminate-dead-const,"
+        "--merge-blocks,"
+        "--combine-access-chains,"
+        "--eliminate-dead-code-aggressive,"
+        "--eliminate-dead-const,"
+        "--compact-ids",
+        "-fvk-t-shift", "0", "0",
+        "-fvk-u-shift", "32", "0",
+        "-fvk-b-shift", "64", "0",
+        "-fvk-s-shift", "80", "0",
+    ]
+
+
+_HOT_VFAST_UNROLL_PIX = frozenset({
+    "FFX_FSR4_PASS_2",
+    "FFX_FSR4_PASS_4",
+    "FFX_FSR4_PASS_6",
+    "FFX_FSR4_PASS_7",
+    "FFX_FSR4_PASS_25",
+})
+
+
+def should_unroll_spirv(job_key: tuple, vega_fast: bool) -> bool:
+    """Selective post-SSA unroll for hot vega-fast FP16 k1/k2 neural/POST_A passes.
+
+    Those five passes drop from ~120 VGPR (2 waves) to <=84 VGPR (3 waves) and
+    eliminate >1,000 scalarized s_buffer_load_dword ops when unrolled, while
+    8K (k=4), checker, reuse, cas, grid, PRE and POST_B stay on base args.
+    """
+    if not vega_fast:
+        return False
+    kind = job_key[0]
+    if kind == "base":
+        return job_key[1] in _HOT_VFAST_UNROLL_PIX
+    if kind == "var":
+        return job_key[1] in (1, 2) and job_key[2] in _HOT_VFAST_UNROLL_PIX
+    return False
+
+
+def spirv_manifest_entry(spv_bytes: bytes) -> dict:
+    """Capabilities/extensions summary for vk_shader_manifest.json."""
+    info = parse_spirv(spv_bytes)
+    caps = [_SPIRV_CAPABILITY_NAMES.get(c, str(c)) for c in info["capabilities"]]
+    return {
+        "capabilities": sorted(set(caps)),
+        "extensions": sorted(set(info["extensions"])),
+    }
+
+
 def verify_vega_dxil(dxc, dxbc_path):
     ll_txt = run([dxc, "-dumpbin", str(dxbc_path)]).stdout
     ll_path = Path(dxbc_path).with_suffix(".ll")
@@ -532,7 +782,7 @@ def runner_prefix(args) -> list[str]:
     return []
 
 
-def main():
+def _prepare():
     plugin_targets = discover_targets()
     builtin_targets = ("generic", "vega-fix", "vega-fp16")
     all_target_names = list(builtin_targets) + [
@@ -549,6 +799,16 @@ def main():
     ap.add_argument("--runner", default=None, help="Command prefix used to run Windows binaries under --smoke (e.g. wine or \"proton run\")")
     ap.add_argument("--build-dir", default=None)
     ap.add_argument("--gen-dir", default=None)
+    ap.add_argument("--backend", choices=["dx12", "vk", "both"], default="dx12",
+                    help="Graphics backend to compile/build: dx12 (default), vk, or both")
+    ap.add_argument("--vk-build-dir", default=None,
+                    help="Vulkan CMake build dir (default: <build-dir>/vk with --backend both, else <build-dir>)")
+    ap.add_argument("--vk-gen-dir", default=None,
+                    help="Vulkan codegen output dir (default: <vk-build-dir>/gen)")
+    ap.add_argument("--vk-smoke", action="store_true",
+                    help="Run ffx_vk_smoke.exe on the built Vulkan DLL")
+    ap.add_argument("--vk-oracle", action="store_true",
+                    help="Run ffx_vk_oracle.exe on the built Vulkan DLL")
     ap.add_argument("--target", choices=all_target_names, default=None,
                     help="Shader/backend target (builtin: generic, vega-fix, vega-fp16; "
                          "plugin targets from provider/shaders/targets/*/target.json). Use --list-targets to inspect.")
@@ -634,7 +894,7 @@ def main():
                 "schema": "fsr4_lite_targets_v1",
                 "targets": builtin_meta + plugin_meta,
             }, indent=2))
-            return 0
+            return {"exit": 0}
         print("Builtin targets:")
         for item in builtin_meta:
             rel = "release" if item["release_default"] else "non-release"
@@ -644,7 +904,7 @@ def main():
             aliases = f" (aliases: {', '.join(item['aliases'])})" if item["aliases"] else ""
             rel = "release" if item["release_default"] else "non-release"
             print(f"  {item['name']:<12} [{item['accuracy_tier']}, {rel}]{aliases} — {item['description']}")
-        return 0
+        return {"exit": 0}
 
     if not args.ffx_sdk_root:
         ap.error("--ffx-sdk-root is required unless --list-targets is set")
@@ -653,10 +913,10 @@ def main():
 
     if args.vega_fix and args.vega_fp16:
         print("Cannot combine --vega-fix and --vega-fp16")
-        return 2
+        return {"exit": 2}
     if args.target and (args.vega_fix or args.vega_fp16):
         print("Cannot combine --target with legacy --vega-fix/--vega-fp16")
-        return 2
+        return {"exit": 2}
     target = args.target or ("vega-fix" if args.vega_fix else ("vega-fp16" if args.vega_fp16 else "generic"))
     plugin_spec = plugin_targets.get(target)
     canonical_target = plugin_spec["name"] if plugin_spec else target
@@ -674,19 +934,27 @@ def main():
     dxc = dxc_cache.find_dxc(args.dxc)
     if not dxc:
         print("dxc not found (looked for dxc / dxc.exe on PATH); pass --dxc")
-        return 2
+        return {"exit": 2}
     cmake = dxc_cache.find_cmake(args.cmake)
     if not cmake and not args.codegen_only:
         print("cmake not found; pass --cmake")
-        return 2
+        return {"exit": 2}
+    if args.backend == "dx12" and (args.vk_smoke or args.vk_oracle):
+        print("--vk-smoke/--vk-oracle require --backend vk or both")
+        return {"exit": 2}
 
     ffx_sdk = Path(args.ffx_sdk_root).resolve()
     default_build_name = plugin_spec.get("default_build_dir", f"build_lite_{target.replace('-', '_')}") if plugin_spec else "build_lite_1080"
     default_build = PROVIDER_DIR / default_build_name
     build_dir = Path(args.build_dir).resolve() if args.build_dir else default_build.resolve()
     gen = Path(args.gen_dir).resolve() if args.gen_dir else (build_dir / "gen")
-    dxbc_dir = gen / "dxbc"
-    dxbc_dir.mkdir(parents=True, exist_ok=True)
+    if args.vk_build_dir:
+        vk_build_dir = Path(args.vk_build_dir).resolve()
+    elif args.backend == "both":
+        vk_build_dir = build_dir / "vk"
+    else:
+        vk_build_dir = build_dir
+    vk_gen = Path(args.vk_gen_dir).resolve() if args.vk_gen_dir else (vk_build_dir / "gen")
     cache_dir = None if args.no_cache else Path(args.cache_dir).resolve()
 
     manifest_path = (PUBLIC_ROOT / plugin_spec["manifest"]) if (plugin_spec and plugin_spec.get("manifest")) else LITE_MANIFEST
@@ -754,6 +1022,52 @@ def main():
         t18 = weight_slots[0][1]
     else:
         weight_slots = [("stock", t18, hashlib.sha256(raw_t18).hexdigest()[:16])]
+
+    return {
+        "args": args,
+        "manifest": manifest,
+        "target": target,
+        "vega_opt": vega_opt,
+        "vega_fast": vega_fast,
+        "vega_mode": vega_mode,
+        "checker_enabled": checker_enabled,
+        "plugin_spec": plugin_spec,
+        "dxc": dxc,
+        "cmake": cmake,
+        "build_dir": build_dir,
+        "gen": gen,
+        "vk_build_dir": vk_build_dir,
+        "vk_gen": vk_gen,
+        "cache_dir": cache_dir,
+        "raw_t18": raw_t18,
+        "raw_t18_up": raw_t18_up,
+        "t18": t18,
+        "t18_up": t18_up,
+        "weight_slots": weight_slots,
+        "ffx_sdk": ffx_sdk,
+    }
+
+
+def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
+    args = ctx["args"]
+    manifest = ctx["manifest"]
+    target = ctx["target"]
+    vega_opt = ctx["vega_opt"]
+    vega_fast = ctx["vega_fast"]
+    vega_mode = ctx["vega_mode"]
+    checker_enabled = ctx["checker_enabled"]
+    plugin_spec = ctx["plugin_spec"]
+    dxc = ctx["dxc"]
+    cache_dir = ctx["cache_dir"]
+    raw_t18 = ctx["raw_t18"]
+    raw_t18_up = ctx["raw_t18_up"]
+    t18 = ctx["t18"]
+    t18_up = ctx["t18_up"]
+    weight_slots = ctx["weight_slots"]
+    ffx_sdk = ctx["ffx_sdk"]
+    is_vk = backend == "vk"
+    dxbc_dir = gen / ("spv" if is_vk else "dxbc")
+    dxbc_dir.mkdir(parents=True, exist_ok=True)
 
     # 2. Compile Lite kernels + colour variants + RCAS (in parallel with content-hash cache)
     t_compile0 = time.perf_counter()
@@ -955,11 +1269,12 @@ def main():
 
     for name, cs, ae in CAS_VARIANTS:
         out = dxbc_dir / f"cas_{name}.dxbc"
+        cas_inc = (["-I", str(SHADER_SHIM_DIR), *sdk_inc] if is_vk else sdk_inc)
         cargs = [
             "-T", "cs_6_4", "-E", "fsr_rcas_pass", "-O3", "-HV", "2021",
             "-enable-16bit-types", "-no-warnings",
             f"-DFFX_MLSR_COLORSPACE={cs}", f"-DFFX_MLSR_AUTOEXPOSURE_ENABLED={ae}",
-            *sdk_inc,
+            *cas_inc,
         ]
         jobs.append(dxc_cache.CompileJob(
             key=("cas", name), src=CAS_HLSL, args=tuple(cargs), out=out,
@@ -1147,6 +1462,23 @@ def main():
                     label=f"grid_postb{tag}_cs{cs}",
                 ))
 
+    if is_vk:
+        # Same job set, compiled to SPIR-V with the register-shift binding map.
+        # Drop -O3/-O2/-O1/-O0/-Od before appending -Oconfig=... (mutually exclusive in DXC).
+        spirv_args = tuple(spirv_extra_args())
+        spirv_unroll_args = tuple(spirv_unroll_extra_args())
+        opt_flags = {"-O3", "-O2", "-O1", "-O0", "-Od"}
+        jobs = [
+            dataclasses.replace(
+                job,
+                args=tuple(a for a in job.args if a not in opt_flags)
+                + (spirv_unroll_args if should_unroll_spirv(job.key, vega_fast) else spirv_args),
+                out=job.out.with_suffix(".spv"),
+                verify_vega=False,
+            )
+            for job in jobs
+        ]
+
     try:
         blobs_by_key, n_hits, n_compiled = dxc_cache.compile_batch(
             jobs, dxc=dxc, cache_dir=cache_dir, max_workers=args.jobs,
@@ -1183,8 +1515,11 @@ def main():
 
     cas = {}
     for name, _cs, _ae in CAS_VARIANTS:
-        out = dxbc_dir / f"cas_{name}.dxbc"
-        srv = probe_exposure_srv(dxc, out)
+        if is_vk:
+            srv = probe_exposure_srv_spv(blobs_by_key[("cas", name)])
+        else:
+            out = dxbc_dir / f"cas_{name}.dxbc"
+            srv = probe_exposure_srv(dxc, out)
         cas[name] = (blobs_by_key[("cas", name)], srv)
     reuse = {cs: blobs_by_key[("reuse", cs)] for cs in (0, 1, 2, 3)}
     print(f"  compiled {len(jobs)} shaders in {time.perf_counter() - t_compile0:.2f}s "
@@ -1631,10 +1966,44 @@ def main():
     (gen / "prepost_colorspace_blobs.cpp").write_text("\n".join(prep_cpp), encoding="utf8")
     print(f"  gen dir: {gen}")
 
-    if args.codegen_only:
-        print("codegen-only: stopping before CMake.")
-        return 0
+    if is_vk:
+        manifest_entries = []
+        for job in jobs:
+            blob = blobs_by_key[job.key]
+            manifest_entries.append({
+                "key": list(job.key) if isinstance(job.key, tuple) else str(job.key),
+                "label": job.label,
+                "file": job.out.relative_to(gen).as_posix(),
+                "size": len(blob),
+                "sha256": hashlib.sha256(blob).hexdigest(),
+                **spirv_manifest_entry(blob),
+            })
+        vk_manifest = {
+            "schema": "fsr411_vk_shader_manifest_v1",
+            "backend": "vk",
+            "target": target,
+            "dxc_version": dxc_cache.dxc_version_id(dxc),
+            "spirv_args": spirv_extra_args(),
+            **({"spirv_unroll_args": spirv_unroll_extra_args()} if vega_fast else {}),
+            "shader_count": len(manifest_entries),
+            "shaders": manifest_entries,
+        }
+        manifest_file = gen / "vk_shader_manifest.json"
+        manifest_file.write_text(json.dumps(vk_manifest, indent=2) + "\n", encoding="utf8")
+        print(f"  vk shader manifest: {manifest_file} ({len(manifest_entries)} shaders)")
+    return 0
 
+
+def _build_dx12(ctx: dict) -> int:
+    args = ctx["args"]
+    cmake = ctx["cmake"]
+    build_dir = ctx["build_dir"]
+    gen = ctx["gen"]
+    ffx_sdk = ctx["ffx_sdk"]
+    target = ctx["target"]
+    vega_opt = ctx["vega_opt"]
+    checker_enabled = ctx["checker_enabled"]
+    plugin_spec = ctx["plugin_spec"]
     # 4. CMake build
     toolchain = Path(args.toolchain).resolve() if args.toolchain else (MINGW_TOOLCHAIN if args.mingw else None)
     mingw_mode = bool(args.mingw or (toolchain is not None and "mingw" in toolchain.name.lower()))
@@ -1686,6 +2055,112 @@ def main():
         r = run(prefix + [str(smoke), str(dll)], cwd=str(smoke.parent))
         if r.stdout:
             print(r.stdout.rstrip())
+    return 0
+
+
+def _find_built_binary(build_dir: Path, name: str) -> Path | None:
+    for cand in (build_dir / "Release" / name, build_dir / name):
+        if cand.is_file():
+            return cand
+    hits = sorted(build_dir.rglob(name))
+    return hits[0] if hits else None
+
+
+def _build_vk(ctx: dict) -> int:
+    args = ctx["args"]
+    cmake = ctx["cmake"]
+    vk_build_dir = ctx["vk_build_dir"]
+    vk_gen = ctx["vk_gen"]
+    ffx_sdk = ctx["ffx_sdk"]
+    target = ctx["target"]
+    vega_opt = ctx["vega_opt"]
+    vega_fast = ctx["vega_fast"]
+    checker_enabled = ctx["checker_enabled"]
+    plugin_spec = ctx["plugin_spec"]
+    toolchain = Path(args.toolchain).resolve() if args.toolchain else (MINGW_TOOLCHAIN if args.mingw else None)
+    mingw_mode = bool(args.mingw or (toolchain is not None and "mingw" in toolchain.name.lower()))
+    if toolchain is not None and not toolchain.is_file():
+        print(f"toolchain file not found: {toolchain}")
+        return 2
+    vk_cmake_defs = dict(plugin_spec.get("cmake_defines", {})) if plugin_spec else {}
+    vk_cmake_defs.update({
+        "FSR411_LITE_1080": "ON",
+        "FSR411_VEGA_FAST": "ON" if vega_fast else "OFF",
+        "FSR411_VEGA_OPT": "ON" if vega_opt else "OFF",
+        "FSR411_CHECKER": "ON" if checker_enabled else "OFF",
+    })
+    print(f"== step 4/4: CMake build (vk, target={target}, {vk_cmake_defs}) ==")
+    gen_args = cmake_generator_args(args.generator, mingw=mingw_mode)
+    multi_config = is_multi_config_generator(args.generator, mingw_mode)
+    vk_source = (PUBLIC_ROOT / "provider/vk").resolve()
+    cfg = [cmake, "-S", str(vk_source), "-B", str(vk_build_dir), *gen_args]
+    if toolchain is not None:
+        cfg += [f"-DCMAKE_TOOLCHAIN_FILE={toolchain}"]
+    if not multi_config:
+        cfg += ["-DCMAKE_BUILD_TYPE=Release"]
+    cfg += [
+        *[f"-D{k}={v}" for k, v in vk_cmake_defs.items()],
+        f"-DFSR411_GEN_DIR={vk_gen}", f"-DFFX_SDK_ROOT={ffx_sdk}",
+    ]
+    run(cfg)
+    build_cmd = [cmake, "--build", str(vk_build_dir),
+                 "--target", "fsr411_ffx_vk", "ffx_vk_smoke", "ffx_vk_oracle"]
+    if multi_config:
+        build_cmd += ["--config", "Release"]
+    build_cmd += ["--parallel", "4"]
+    run(build_cmd)
+    dll = _find_built_binary(vk_build_dir, "amd_fidelityfx_upscaler_vk.dll")
+    if dll is None:
+        print("built Vulkan DLL not found under", vk_build_dir)
+        return 2
+    print(f"DLL: {dll} ({dll.stat().st_size} bytes, sha256 {hashlib.sha256(dll.read_bytes()).hexdigest()})")
+    alias_dll = _find_built_binary(vk_build_dir, "amd_fidelityfx_vk.dll")
+    if alias_dll is not None:
+        print(f"DLL: {alias_dll} ({alias_dll.stat().st_size} bytes, sha256 {hashlib.sha256(alias_dll.read_bytes()).hexdigest()})")
+
+    def run_vk_tool(exe_name: str) -> int:
+        exe = _find_built_binary(vk_build_dir, exe_name)
+        if exe is None:
+            print(f"{exe_name} not found under", vk_build_dir)
+            return 2
+        prefix = runner_prefix(args)
+        if os.name != "nt" and not prefix:
+            print(f"note: running {exe_name} on a non-Windows host requires --runner (e.g. --runner wine)")
+            return 2
+        r = run(prefix + [str(exe), str(dll)], cwd=str(exe.parent))
+        if r.stdout:
+            print(r.stdout.rstrip())
+        return 0
+
+    if args.vk_smoke:
+        rc = run_vk_tool("ffx_vk_smoke.exe")
+        if rc:
+            return rc
+    if args.vk_oracle:
+        rc = run_vk_tool("ffx_vk_oracle.exe")
+        if rc:
+            return rc
+    return 0
+
+
+def main():
+    ctx = _prepare()
+    if "exit" in ctx:
+        return ctx["exit"]
+    args = ctx["args"]
+    backends = ["dx12", "vk"] if args.backend == "both" else [args.backend]
+    for backend in backends:
+        gen = ctx["gen"] if backend == "dx12" else ctx["vk_gen"]
+        rc = _compile_and_codegen(ctx, backend, gen)
+        if rc:
+            return rc
+    if args.codegen_only:
+        print("codegen-only: stopping before CMake.")
+        return 0
+    for backend in backends:
+        rc = _build_dx12(ctx) if backend == "dx12" else _build_vk(ctx)
+        if rc:
+            return rc
     return 0
 
 

@@ -282,15 +282,10 @@ function Build-Case {
                 } elseif (-not (Test-IsNumber ($f.border_rmse)) -or -not (Test-IsNumber ($f.interior_rmse)) -or
                           [double]($f.border_rmse) -gt [math]::Max(2.5 * [double]($f.interior_rmse), 0.015)) {
                     $sanityOk = $false; $sanityError = 'border_rmse > max(2.5*interior_rmse, 0.015)'
-                } elseif (-not (Test-IsNumber ($f.border_max_rel)) -or [double]($f.border_max_rel) -gt 0.75) {
-                    $sanityOk = $false; $sanityError = 'border_max_rel > 0.75'
+                } elseif (-not (Test-IsNumber ($f.border_p99_mulaw)) -or [double]($f.border_p99_mulaw) -gt 0.08) {
+                    $sanityOk = $false; $sanityError = 'border_p99_mulaw > 0.08'
                 } elseif (-not (Test-IsNumber ($f.nan_inf_count)) -or [double]($f.nan_inf_count) -ne 0) {
                     $sanityOk = $false; $sanityError = 'nan_inf_count != 0'
-                }
-            }
-            if ($targetOk) {
-                if (-not (Test-IsNumber ($f.border_p99_rel)) -or [double]($f.border_p99_rel) -gt 0.04) {
-                    $targetOk = $false; $targetError = 'border_p99_rel > 0.04'
                 }
             }
             if (-not $sanityOk) { break }

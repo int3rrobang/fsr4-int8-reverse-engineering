@@ -67,12 +67,20 @@ cbuffer MLSR_Optimized_Constants : register(b1)
     uint grid_h;
     uint steer_w;
     uint steer_h;
+#ifdef __spirv__
+    uint vk_depth_inverted;
+#endif
 };
 
 ByteAddressBuffer InitializerBuffer : register(t18);
 RWByteAddressBuffer ScratchBuffer : register(u11);
+#ifdef __spirv__
+[[vk::image_format("rgba8")]] RWTexture2D<float4> rw_steer : register(u4);
+[[vk::image_format("rgba8")]] RWTexture2D<float4> rw_rec_grid : register(u5);
+#else
 RWTexture2D<float4> rw_steer : register(u4);
 RWTexture2D<half4> rw_rec_grid : register(u5);
+#endif
 
 float16_t hlo(uint u) { return asfloat16((uint16_t)(u & 0xFFFFu)); }
 float16_t hhi(uint u) { return asfloat16((uint16_t)(u >> 16)); }
@@ -133,7 +141,11 @@ void EmitCT2D(uint4 pvr, int cix, int ciy)
         float bf = sigmoid_f(cf[3]);
         // RGBA8_UNORM packing: corr in [-1,1], sfx/sfy in [0,2], bf in [0,1].
         rw_steer[tid2] = float4(corr * 0.5f + 0.5f, sfx * 0.5f, sfy * 0.5f, bf);
+#ifdef __spirv__
+        rw_rec_grid[tid2] = rec;
+#else
         rw_rec_grid[tid2] = (half4)rec;
+#endif
     }
 }
 
