@@ -16,23 +16,15 @@ inline float min3(const float a, const float b, const float c)
 // D3D12 declares r_history_color / r_recurrent_0 with half component types, so
 // filtered samples are rounded to half (sampleLevel.f16). SPIR-V cannot declare
 // half sampled textures; round the float32 sample to half to match D3D12.
-inline float3 SampleHistoryColor(float2 uv)
-{
+// Macros (not inline functions) so the D3D12 expansion is textually the
+// original sample expression and the FULL 4.1.1 kernel DXBC stays pinned.
 #ifdef __spirv__
-    return (float3)(half3)r_history_color.SampleLevel(g_history_sampler, uv, 0.0f);
+#define SampleHistoryColor(uv) ((float3)(half3)r_history_color.SampleLevel(g_history_sampler, (uv), 0.0f))
+#define SampleRecurrent0(uv)   ((half4)r_recurrent_0.SampleLevel(g_history_sampler, (uv), 0.0f))
 #else
-    return (float3)r_history_color.SampleLevel(g_history_sampler, uv, 0.0f);
+#define SampleHistoryColor(uv) (r_history_color.SampleLevel(g_history_sampler, (uv), 0.0f))
+#define SampleRecurrent0(uv)   (r_recurrent_0.SampleLevel(g_history_sampler, (uv), 0.0f))
 #endif
-}
-
-inline half4 SampleRecurrent0(float2 uv)
-{
-#ifdef __spirv__
-    return (half4)r_recurrent_0.SampleLevel(g_history_sampler, uv, 0.0f);
-#else
-    return r_recurrent_0.SampleLevel(g_history_sampler, uv, 0.0f);
-#endif
-}
 
 float3 RGBtoYCbCr(float3 rgb)
 {
