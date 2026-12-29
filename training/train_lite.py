@@ -32,16 +32,34 @@ import torch
 from torch.utils.data import DataLoader
 
 from datasets import (
+    SAMPLE_CACHE_VERSION,
     OracleClipDataset,
+    PrecomputedBatchDataset,
+    PrecomputedSampleDataset,
     ProceduralSequenceDataset,
     RenderedClipDataset,
     S2RHDRSequenceDataset,
     SpringSequenceDataset,
+    RATIO_MIXES,
+    _CACHE_RECORD_ORDER,
+    ratios_for_args,
+    sample_cache_hash,
+    sample_cache_spec,
+    student_steer_grid_hw,
 )
+from graph_step import GraphStepManager
 from lite_model import LiteArchConfig, LiteUpscaler, apply_mulaw
 from lite_numpy_ref import run_post_numpy, run_pre_numpy, run_unet_numpy
 from losses import LiteCompositeLoss
 from t18_io import load_t18_bytes, parse_t18
+
+
+def exposure_changed(exposure: torch.Tensor) -> bool:
+    """Host-side exposure-change flag for a whole sequence (one check per sequence)."""
+    if exposure.shape[1] <= 1:
+        return False
+    ratios = exposure[:, 1:] / exposure[:, :-1].clamp_min(1e-8)
+    return bool(((ratios - 1.0).abs() > 1e-4).any().item())
 
 
 def verify_step0_parity(raw_t18: bytes, cfg: LiteArchConfig, device: torch.device) -> None:
@@ -216,6 +234,289 @@ def evaluate_s2r_val(
     }
 
 
+def _worker_init_single_thread(worker_id: int) -> None:
+    """DataLoader worker init: one CPU thread per worker (2 vCPUs -> no oversubscription)."""
+    torch.set_num_threads(1)
+
+
+def _make_worker_init(base_seed: int, rng_objs: list) -> object:
+    """Worker init: single-threaded CPU + per-worker reseed of dataset RNGs (deterministic, non-duplicated)."""
+    def _init(worker_id: int) -> None:
+        torch.set_num_threads(1)
+        import random as _random
+        for obj, seed in rng_objs:
+            if obj is None or not hasattr(obj, "rng"):
+                continue
+            if isinstance(obj.rng, np.random.Generator):
+                obj.rng = np.random.default_rng(int(seed) + (worker_id + 1) * 1000003)
+            else:
+                obj.rng = _random.Random(int(seed) ^ ((worker_id + 1) * 2654435761))
+    return _init
+
+
+def build_sample_cache(
+    cache_dir: Path,
+    spec: dict,
+    config_hash: str,
+    args,
+    cfg: LiteArchConfig,
+    raw_teacher: bytes,
+    device: torch.device,
+    loader_workers: int = 2,
+) -> None:
+    """Generate `spec['n_samples']` fixed training samples + frozen-teacher targets.
+
+    Mirrors train_lite's training mix (primary dataset + procedural mix + aux rendered
+    clips) and writes one raw fixed-record file per (T, lr_hw, out_hw) bucket plus a
+    `manifest.json` pinning the spec hash. Records hold fp32 student inputs and fp16
+    teacher outputs (`out_mulaw`, `out_linear`, `steer` pooled to the student grid) for
+    every frame `0..T-1`.
+    """
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    t_start = time.time()
+    seed = int(spec["seed"])
+    n_samples = int(spec["n_samples"])
+    crop = int(spec["crop"])
+    ratios = tuple(spec["ratios"])
+    p_aux = float(spec["aux_rendered_prob"]) if (args.aux_rendered_root and args.aux_rendered_prob > 0.0) else 0.0
+    p_proc = float(spec["mix_procedural"]) if args.dataset in ("rendered", "spring", "s2r_hdr") else 0.0
+    aux_T = int(spec["aux_rendered_unroll"])
+    seq_T = int(spec["unroll"])
+
+    teacher = LiteUpscaler(LiteArchConfig.from_preset("default_1x")).to(device).eval()
+    teacher.load_from_t18(raw_teacher)
+    for p in teacher.parameters():
+        p.requires_grad_(False)
+
+    def _lr_hw(ratio: float, ch: int = crop, cw: int = crop) -> tuple:
+        return (max(32, int(round(ch / ratio)) // 2 * 2), max(32, int(round(cw / ratio)) // 2 * 2))
+
+    plan: list[dict] = []
+    primary_ds = None
+    proc_ds = None
+    aux_ds = None
+    if p_aux < 1.0:
+        if args.dataset != "s2r_hdr":
+            raise ValueError(f"--sample-cache currently supports --dataset s2r_hdr (got {args.dataset!r})")
+        primary_ds = S2RHDRSequenceDataset(
+            args.data_root, split="train", seq_len=seq_T, crop_hw=(crop, crop), ratios=ratios,
+            samples_per_epoch=1, static_prob=args.static_prob,
+            zero_mv_overlay_prob=args.zero_mv_overlay_prob,
+            hard_overlay_prob=args.hard_overlay_prob, exposure_pop_prob=args.exposure_pop_prob,
+            balance_sources=bool(getattr(args, "balance_sources", True)),
+            seed=seed,
+        )
+        for r in sorted(set(ratios)):
+            mult = sum(1 for x in ratios if x == r)
+            plan.append({
+                "source": "primary", "ratio": r, "T": seq_T, "lr_hw": _lr_hw(r), "out_hw": (crop, crop),
+                "weight": (1.0 - p_aux) * (1.0 - p_proc) * float(mult) / float(len(ratios)),
+            })
+        if p_proc > 0.0:
+            proc_ds = ProceduralSequenceDataset(
+                seq_len=seq_T, crop_hw=(crop, crop), ratio=1.5, length=1,
+                zero_mv_overlay_prob=max(args.zero_mv_overlay_prob, 0.35),
+                hard_overlay_prob=args.hard_overlay_prob, seed=seed + 777,
+            )
+            plan.append({
+                "source": "proc", "T": seq_T, "lr_hw": _lr_hw(1.5), "out_hw": (crop, crop),
+                "weight": (1.0 - p_aux) * p_proc,
+            })
+    if p_aux > 0.0:
+        aux_ds = RenderedClipDataset(
+            args.aux_rendered_root, seq_len=aux_T, crop_hw=(crop, crop), samples_per_epoch=1,
+            seed=seed + 313, preload=(not args.no_preload), static_prob=args.static_prob,
+            balance_sources=bool(getattr(args, "balance_sources", True)),
+            exclude_prefixes=tuple(getattr(args, "aux_exclude_prefix", []) or []),
+        )
+        clip_buckets: dict = {}
+        for ci, c in enumerate(aux_ds.clips):
+            gt_h, gt_w = c["gt_hw"]
+            lr_h, lr_w = c["lr_hw"]
+            ch, cw = min(crop, gt_h), min(crop, gt_w)
+            lr_ch = max(32, int(round(ch * lr_h / gt_h)))
+            lr_cw = max(32, int(round(cw * lr_w / gt_w)))
+            clip_buckets.setdefault((lr_ch, lr_cw, ch, cw), []).append(ci)
+        total_clips = float(sum(len(v) for v in clip_buckets.values()))
+        for (lr_ch, lr_cw, ch, cw), idxs in sorted(clip_buckets.items()):
+            plan.append({
+                "source": "aux", "clips": idxs, "T": aux_T, "lr_hw": (lr_ch, lr_cw), "out_hw": (ch, cw),
+                "weight": p_aux * float(len(idxs)) / total_clips,
+            })
+
+    weights = np.array([b["weight"] for b in plan], dtype=np.float64)
+    weights = weights / weights.sum()
+    raw = weights * float(n_samples)
+    counts = np.floor(raw).astype(int)
+    rem = n_samples - int(counts.sum())
+    order = np.argsort(-(raw - counts))
+    for k in range(rem):
+        counts[int(order[k % len(order)])] += 1
+    for b, c in zip(plan, counts):
+        b["n"] = int(c)
+    plan = [b for b in plan if b["n"] > 0]
+
+    class _BucketSampler:
+        def __init__(self, bucket: dict):
+            self.b = bucket
+
+        def __len__(self) -> int:
+            return self.b["n"]
+
+        def __getitem__(self, i: int) -> dict:
+            src = self.b["source"]
+            if src == "primary":
+                return primary_ds._sample_one(self.b["ratio"])
+            if src == "proc":
+                return proc_ds[i]
+            clips = self.b["clips"]
+            return aux_ds._sample_clip(clips[aux_ds.rng.randrange(len(clips))])
+
+    winit = _make_worker_init(seed, [(aux_ds, seed + 313), (proc_ds, seed + 777)])
+    stale = set(cache_dir.glob("b*.bin")) | set(cache_dir.glob("b*.bin.tmp"))
+    keep = set()
+    print(f"[sample-cache] building {n_samples} samples in {len(plan)} buckets -> {cache_dir} "
+          f"(T={seq_T}, crop={crop}, p_aux={p_aux}, p_proc={p_proc})", flush=True)
+    for bi, b in enumerate(plan):
+        T_b = int(b["T"])
+        h_lr, w_lr = b["lr_hw"]
+        H, W = b["out_hw"]
+        gh, gw = student_steer_grid_hw(cfg, (H, W))
+        shapes = {
+            "lr_color": ((T_b, 3, h_lr, w_lr), "float32"),
+            "lr_depth": ((T_b, 1, h_lr, w_lr), "float32"),
+            "lr_mv": ((T_b, 2, h_lr, w_lr), "float32"),
+            "jitter": ((T_b, 2), "float32"),
+            "exposure": ((T_b,), "float32"),
+            "t_mulaw": ((T_b, 3, H, W), "float16"),
+        }
+        if spec["store_linear"]:
+            shapes["t_linear"] = ((T_b, 3, H, W), "float16")
+        if spec["store_steer"]:
+            shapes["t_steer"] = ((T_b, 4, gh, gw), "float16")
+        if spec["store_gt"]:
+            shapes["gt_color"] = ((T_b, 3, H, W), "float16")
+        fields: dict = {}
+        off = 0
+        for name in _CACHE_RECORD_ORDER:
+            if name in shapes:
+                shp, dt = shapes[name]
+                fields[name] = [off, [int(x) for x in shp], dt]
+                off += int(np.prod(shp)) * np.dtype(dt).itemsize
+        b["fields"] = fields
+        b["record_bytes"] = off
+        bid = f"b{bi}"
+        keep.add(f"{bid}.bin")
+        tmp_path = cache_dir / f"{bid}.bin.tmp"
+        mp = np.memmap(tmp_path, dtype=np.uint8, mode="w+", shape=(b["n"], off))
+        sampler = _BucketSampler(b)
+        dl = DataLoader(
+            sampler, batch_size=None, num_workers=loader_workers, prefetch_factor=2 if loader_workers > 0 else None,
+            worker_init_fn=winit,
+        )
+        tb = time.time()
+        done_n = 0
+        pending: dict = {False: [], True: []}
+
+        def _flush(flag: bool) -> None:
+            nonlocal done_n
+            items = pending[flag]
+            if not items:
+                return
+            pending[flag] = []
+            bn = len(items)
+            lr_c = torch.stack([it["lr_color"] for it in items]).to(device, non_blocking=True)
+            lr_d = torch.stack([it["lr_depth"] for it in items]).to(device, non_blocking=True)
+            lr_m = torch.stack([it["lr_mv"] for it in items]).to(device, non_blocking=True)
+            jit = torch.stack([it["jitter"] for it in items]).to(device, non_blocking=True)
+            exp = torch.stack([it["exposure"] for it in items]).to(device, non_blocking=True)
+            out_hw_b = (int(items[0]["out_hw"][0]), int(items[0]["out_hw"][1]))
+            with torch.inference_mode():
+                t_out = teacher.forward_sequence(lr_c, lr_d, lr_m, jit, out_hw_b, exp, exp_check=flag)
+            t_mu = t_out["out_mulaw"].to(torch.float16).cpu().numpy()
+            t_lin = (
+                t_out["out_linear"].to(torch.float16).cpu().numpy()
+                if "t_linear" in fields else None
+            )
+            t_st = None
+            if "t_steer" in fields:
+                st = t_out["steer"]
+                if st.shape[-2:] != (gh, gw):
+                    bt, cs = int(st.shape[0] * st.shape[1]), int(st.shape[2])
+                    st = torch.nn.functional.adaptive_avg_pool2d(
+                        st.reshape(bt, cs, st.shape[3], st.shape[4]), (gh, gw)
+                    ).reshape(st.shape[0], st.shape[1], cs, gh, gw)
+                t_st = st.to(torch.float16).cpu().numpy()
+            for j, it in enumerate(items):
+                rec = mp[done_n]
+
+                def _put(name: str, arr: np.ndarray, _rec=rec) -> None:
+                    o, shp, dt = fields[name]
+                    dst = np.ndarray(shp, dtype=np.dtype(dt), buffer=_rec, offset=int(o))
+                    dst[...] = arr
+
+                _put("lr_color", it["lr_color"].numpy())
+                _put("lr_depth", it["lr_depth"].numpy())
+                _put("lr_mv", it["lr_mv"].numpy())
+                _put("jitter", it["jitter"].numpy())
+                _put("exposure", it["exposure"].numpy())
+                _put("t_mulaw", t_mu[j])
+                if t_lin is not None:
+                    _put("t_linear", t_lin[j])
+                if t_st is not None:
+                    _put("t_steer", t_st[j])
+                if "gt_color" in fields:
+                    _put("gt_color", it["gt_color"].to(torch.float16).numpy())
+                done_n += 1
+            if done_n // 100 != (done_n - bn) // 100 or done_n == b["n"]:
+                el = time.time() - tb
+                print(f"[sample-cache] bucket {bi + 1}/{len(plan)} ({b['source']} T={T_b} lr={h_lr}x{w_lr}) "
+                      f"{done_n}/{b['n']} {el:.1f}s ({el / done_n * 1e3:.0f} ms/sample)", flush=True)
+
+        for item in dl:
+            flag = exposure_changed(item["exposure"].unsqueeze(0))
+            pending[flag].append(item)
+            if len(pending[flag]) >= 4:
+                _flush(flag)
+        _flush(False)
+        _flush(True)
+        mp.flush()
+        del mp
+        os.replace(tmp_path, cache_dir / f"{bid}.bin")
+
+    manifest = {
+        "version": SAMPLE_CACHE_VERSION,
+        "config_hash": config_hash,
+        "spec": spec,
+        "n_samples": n_samples,
+        "has_gt": bool(spec["store_gt"]),
+        "has_linear": bool(spec["store_linear"]),
+        "has_steer": bool(spec["store_steer"]),
+        "teacher_dtype": "float16",
+        "buckets": [
+            {
+                "id": f"b{bi}", "source": b["source"], "T": int(b["T"]),
+                "lr_hw": [int(x) for x in b["lr_hw"]], "out_hw": [int(x) for x in b["out_hw"]],
+                "n": int(b["n"]), "record_bytes": int(b["record_bytes"]), "fields": b["fields"],
+            }
+            for bi, b in enumerate(plan)
+        ],
+    }
+    man_tmp = cache_dir / "manifest.json.tmp"
+    man_tmp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    os.replace(man_tmp, cache_dir / "manifest.json")
+    for p in stale:
+        if p.name not in keep:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    total_bytes = sum(b["n"] * b["record_bytes"] for b in plan)
+    print(f"[sample-cache] done: {n_samples} samples, {total_bytes / 1e9:.2f} GB "
+          f"({total_bytes / max(n_samples, 1) / 1e6:.2f} MB/sample), gen time {time.time() - t_start:.1f}s", flush=True)
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Train / distill FSR 4.1.2 Lite 27 KiB t18 weights with unrolled BPTT.")
     ap.add_argument("--arch", default="fast_grid",
@@ -273,10 +574,26 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--temporal-disocc-thr", type=float, default=0.12)
     ap.add_argument("--alt-strobe-weight", type=float, default=0.0, help="Weight on disocclusion-masked 2nd-difference alternating-strobe loss")
     ap.add_argument("--alt-strobe-hf-boost", type=float, default=2.0, help="High-frequency edge weighting boost for alt-strobe loss")
+    ap.add_argument(
+        "--gt-alt-strobe-weight", type=float, default=None,
+        help="Unscaled GT alt-strobe loss weight added directly to total (works even with --gt-weight 0; default: inside gt_weight)",
+    )
     ap.add_argument("--karis-hdr", action="store_true", help="Use target-luminance Karis weighting on log1p HDR loss")
     ap.add_argument("--alias-boost", type=float, default=1.0, help="Aliasing-aware per-pixel weight boost on GT spatial loss (1.0 off)")
     ap.add_argument("--alias-thr", type=float, default=0.08, help="MuLaw LR/GT mismatch threshold for aliasing weight map")
-    ap.add_argument("--perf-heavy", action="store_true", help="Bias upscale ratio sampling toward 2.0-3.0 performance-heavy ratios")
+    ap.add_argument(
+        "--ratio-mix", choices=tuple(RATIO_MIXES), default="default",
+        help="Upscale ratio sampling mix: default (1.5,1.7,2.0,2.5,3.0), perf_heavy (2.0x3), balanced (1.0/1.3/1.5/1.7/2.0 NAA..Perf, drops 3.0x)",
+    )
+    ap.add_argument("--perf-heavy", action="store_true", help="Alias for --ratio-mix perf_heavy (unless --ratio-mix was set to another mix)")
+    ap.add_argument(
+        "--balance-sources", action=argparse.BooleanOptionalAction, default=True,
+        help="Sample multi-source S2R/aux datasets by source group uniformly instead of by scene/clip count (default on)",
+    )
+    ap.add_argument(
+        "--aux-exclude-prefix", action="append", default=[], metavar="PREFIX",
+        help="Exclude auxiliary rendered clips whose dir/source/scene starts with PREFIX (repeatable, e.g. arm_nss)",
+    )
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--save-every", type=int, default=500)
     ap.add_argument("--out-dir", type=Path, default=Path("runs/lite_train"))
@@ -290,7 +607,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--num-workers", type=int, default=2)
+    ap.add_argument("--prefetch-factor", type=int, default=2, help="DataLoader prefetch_factor (only passed when --num-workers > 0)")
+    ap.add_argument("--cuda-graph", action="store_true", help="Capture each optimizer micro-step (student+teacher+criterion+backward) into a cached CUDA graph; falls back to eager for ghost_guard / warmup_no_grad")
     ap.add_argument("--no-preload", action="store_true", help="Stream rendered npz clips from disk instead of RAM cache")
+    ap.add_argument("--sample-cache", type=Path, default=None, help="Directory of precomputed samples + frozen-teacher targets (built on first use or with --rebuild-cache)")
+    ap.add_argument("--cache-seed", type=int, default=None, help="Seed for precomputed sample cache (defaults to --seed)")
+    ap.add_argument("--cache-samples", type=int, default=1000, help="Number of samples to generate when building the sample cache")
+    ap.add_argument("--rebuild-cache", action="store_true", help="Regenerate the sample cache even if its manifest hash matches")
+    ap.add_argument("--timing", action="store_true", help="Log per-step data-wait vs compute seconds in the train log")
     ap.add_argument("--verify-step0", action="store_true")
     ap.add_argument("--seed", type=int, default=42)
     return ap
@@ -301,6 +625,8 @@ def main() -> int:
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = torch.device(args.device)
+    if device.type == "cuda":
+        torch.backends.cudnn.benchmark = True
 
     cfg = LiteArchConfig.from_preset(args.arch)
     for attr in ("grid_mode", "pre_mode", "dilate_mode", "post_kernel", "rec_grid", "hist_fmt"):
@@ -323,8 +649,41 @@ def main() -> int:
     else:
         print("Initialized student randomly (clean-room)")
 
+    sample_cache_ds: Optional[PrecomputedSampleDataset] = None
+    if args.sample_cache is not None:
+        if int(args.warmup_no_grad) != 0:
+            raise ValueError("--sample-cache requires --warmup-no-grad 0")
+        if args.teacher_weight > 0.0 and raw_teacher is None:
+            raise ValueError("--teacher-weight > 0 requires --t18-init or --t18-teacher")
+        cache_spec = sample_cache_spec(args, cfg, raw_teacher)
+        cache_hash = sample_cache_hash(cache_spec)
+        cache_dir = Path(args.sample_cache)
+        man_path = cache_dir / "manifest.json"
+        need_build = bool(args.rebuild_cache) or not man_path.is_file()
+        if not need_build:
+            try:
+                cur_man = json.loads(man_path.read_text(encoding="utf-8"))
+                need_build = (
+                    cur_man.get("config_hash") != cache_hash
+                    or int(cur_man.get("version", -1)) != SAMPLE_CACHE_VERSION
+                )
+            except (OSError, ValueError):
+                need_build = True
+        if need_build:
+            if raw_teacher is None:
+                raise ValueError("building --sample-cache requires --t18-init or --t18-teacher")
+            build_sample_cache(cache_dir, cache_spec, cache_hash, args, cfg, raw_teacher, device,
+                               loader_workers=max(1, min(2, int(args.num_workers))))
+        sample_cache_ds = PrecomputedSampleDataset(
+            cache_dir, seed=args.seed + 999, expected_hash=cache_hash,
+            need_gt=(args.gt_weight > 0.0), need_linear=(args.hdr_weight > 0.0),
+            need_steer=(args.steer_weight > 0.0),
+        )
+        print(f"Using precomputed sample cache {cache_dir} ({len(sample_cache_ds)} samples, "
+              f"{len(sample_cache_ds.buckets)} buckets)", flush=True)
+
     teacher: Optional[LiteUpscaler] = None
-    if args.teacher_weight > 0.0:
+    if args.teacher_weight > 0.0 and sample_cache_ds is None:
         if raw_teacher is None:
             raise ValueError("--teacher-weight > 0 requires --t18-init or --t18-teacher")
         teacher = LiteUpscaler(LiteArchConfig.from_preset("default_1x")).to(device).eval()
@@ -335,14 +694,17 @@ def main() -> int:
 
     total_micro = max(args.steps * args.batch_size * max(args.accum, 1), 1000)
     use_prebatched = False
-    ratios = (1.5, 1.7, 2.0, 2.0, 2.0, 2.5, 3.0) if args.perf_heavy else (1.5, 1.7, 2.0, 2.5, 3.0)
-    if args.dataset == "rendered":
+    ratios = ratios_for_args(args)
+    if sample_cache_ds is not None:
+        pass
+    elif args.dataset == "rendered":
         if not args.data_root:
             raise ValueError("--dataset rendered requires --data-root")
         ds = RenderedClipDataset(
             args.data_root, seq_len=args.unroll, crop_hw=(args.crop, args.crop),
             samples_per_epoch=total_micro, seed=args.seed, preload=(not args.no_preload),
-            static_prob=args.static_prob,
+            static_prob=args.static_prob, balance_sources=args.balance_sources,
+            exclude_prefixes=tuple(args.aux_exclude_prefix),
         )
         if args.batch_size > 1:
             use_prebatched = True
@@ -364,6 +726,7 @@ def main() -> int:
             ratios=ratios, samples_per_epoch=total_micro, static_prob=args.static_prob,
             zero_mv_overlay_prob=args.zero_mv_overlay_prob,
             hard_overlay_prob=args.hard_overlay_prob, exposure_pop_prob=args.exposure_pop_prob,
+            balance_sources=args.balance_sources,
             seed=args.seed,
         )
         if args.batch_size > 1:
@@ -376,7 +739,7 @@ def main() -> int:
         )
 
     proc_ds = None
-    if args.dataset in ("rendered", "spring", "s2r_hdr") and args.mix_procedural > 0.0:
+    if sample_cache_ds is None and args.dataset in ("rendered", "spring", "s2r_hdr") and args.mix_procedural > 0.0:
         proc_ds = ProceduralSequenceDataset(
             seq_len=args.unroll, crop_hw=(args.crop, args.crop),
             ratio=1.5, length=total_micro,
@@ -384,15 +747,29 @@ def main() -> int:
             hard_overlay_prob=args.hard_overlay_prob, seed=args.seed + 777,
         )
 
-    if use_prebatched:
+    if sample_cache_ds is not None:
+        loader_kw = dict(num_workers=args.num_workers, pin_memory=(device.type == "cuda"),
+                         persistent_workers=(args.num_workers > 0), worker_init_fn=_worker_init_single_thread)
+        if args.num_workers > 0:
+            loader_kw["prefetch_factor"] = args.prefetch_factor
+        loader = DataLoader(
+            PrecomputedBatchDataset(sample_cache_ds, args.batch_size, max(args.steps * max(args.accum, 1), 256)),
+            batch_size=None, **loader_kw,
+        )
+    elif use_prebatched:
         class _BucketBatchDataset(torch.utils.data.Dataset):
             def __init__(self, primary, aux, p_aux, bs, n_batches, seed):
                 self.primary, self.aux, self.p_aux = primary, aux, p_aux
                 self.bs, self.n_batches = bs, n_batches
+                self._base_seed, self._pid = int(seed), 0
                 self.rng = np.random.default_rng(seed)
             def __len__(self):
                 return self.n_batches
             def __getitem__(self, idx):
+                pid = os.getpid()
+                if pid != self._pid:
+                    self._pid = pid
+                    self.rng = np.random.default_rng(self._base_seed ^ (pid * 2654435761))
                 if self.aux is not None and float(self.rng.random()) < self.p_aux:
                     items = [self.aux[(idx * self.bs + k) % len(self.aux)] for k in range(self.bs)]
                     return {
@@ -407,30 +784,43 @@ def main() -> int:
                 return self.primary.sample_batch(self.bs)
         bds = _BucketBatchDataset(ds, proc_ds, args.mix_procedural, args.batch_size,
                                   max(args.steps * max(args.accum, 1), 256), args.seed + 999)
-        loader = DataLoader(bds, batch_size=None, num_workers=args.num_workers,
-                            pin_memory=(device.type == "cuda"))
+        loader_kw = dict(num_workers=args.num_workers, pin_memory=(device.type == "cuda"),
+                         persistent_workers=(args.num_workers > 0),
+                         worker_init_fn=_make_worker_init(args.seed + 999, [(bds, args.seed + 999)]))
+        if args.num_workers > 0:
+            loader_kw["prefetch_factor"] = args.prefetch_factor
+        loader = DataLoader(bds, batch_size=None, **loader_kw)
     else:
         if proc_ds is not None:
             class _MixedDataset(torch.utils.data.Dataset):
                 def __init__(self, primary, aux, p_aux, seed):
                     self.primary, self.aux, self.p_aux = primary, aux, p_aux
+                    self._base_seed, self._pid = int(seed), 0
                     self.rng = np.random.default_rng(seed)
                 def __len__(self):
                     return len(self.primary)
                 def __getitem__(self, idx):
+                    pid = os.getpid()
+                    if pid != self._pid:
+                        self._pid = pid
+                        self.rng = np.random.default_rng(self._base_seed ^ (pid * 2654435761))
                     if float(self.rng.random()) < self.p_aux:
                         return self.aux[idx % len(self.aux)]
                     return self.primary[idx]
             ds = _MixedDataset(ds, proc_ds, args.mix_procedural, args.seed + 999)
-        loader = DataLoader(ds, batch_size=args.batch_size, shuffle=True,
-                            num_workers=args.num_workers, pin_memory=(device.type == "cuda"), drop_last=True)
+        loader_kw = dict(num_workers=args.num_workers, pin_memory=(device.type == "cuda"), drop_last=True,
+                         persistent_workers=(args.num_workers > 0), worker_init_fn=_worker_init_single_thread)
+        if args.num_workers > 0:
+            loader_kw["prefetch_factor"] = args.prefetch_factor
+        loader = DataLoader(ds, batch_size=args.batch_size, shuffle=True, **loader_kw)
 
     aux_iter = None
-    if args.aux_rendered_root and args.aux_rendered_prob > 0.0:
+    if sample_cache_ds is None and args.aux_rendered_root and args.aux_rendered_prob > 0.0:
         aux_ds = RenderedClipDataset(
             args.aux_rendered_root, seq_len=args.aux_rendered_unroll, crop_hw=(args.crop, args.crop),
             samples_per_epoch=total_micro, seed=args.seed + 313, preload=(not args.no_preload),
-            static_prob=args.static_prob,
+            static_prob=args.static_prob, balance_sources=args.balance_sources,
+            exclude_prefixes=tuple(args.aux_exclude_prefix),
         )
         if args.batch_size > 1:
             class _AuxBatchDS(torch.utils.data.Dataset):
@@ -438,8 +828,13 @@ def main() -> int:
                     self.inner, self.bs, self.n_b = inner, bs, n_b
                 def __len__(self): return self.n_b
                 def __getitem__(self, _): return self.inner.sample_batch(self.bs)
+            aux_loader_kw = dict(num_workers=args.num_workers, pin_memory=(device.type == "cuda"),
+                                 persistent_workers=(args.num_workers > 0),
+                                 worker_init_fn=_make_worker_init(args.seed + 313, [(aux_ds, args.seed + 313)]))
+            if args.num_workers > 0:
+                aux_loader_kw["prefetch_factor"] = args.prefetch_factor
             aux_loader = DataLoader(_AuxBatchDS(aux_ds, args.batch_size, max(args.steps * max(args.accum, 1), 256)),
-                                    batch_size=None, num_workers=0, pin_memory=(device.type == "cuda"))
+                                    batch_size=None, **aux_loader_kw)
         else:
             aux_loader = DataLoader(aux_ds, batch_size=1, shuffle=True, num_workers=0,
                                     pin_memory=(device.type == "cuda"), drop_last=True)
@@ -496,12 +891,16 @@ def main() -> int:
     warmup_skip = max(int(args.warmup_skip), int(args.warmup_no_grad))
     spatial_skip = max(int(args.spatial_skip), int(args.warmup_no_grad))
     anchor_ref: Optional[list[tuple[torch.nn.Parameter, torch.Tensor, float]]] = None
+    anchor_params: list[torch.Tensor] = []
+    anchor_p0s: list[torch.Tensor] = []
     if args.anchor_weight > 0.0 and raw_init is not None:
         anchor_ref = []
         for name, p in student.named_parameters():
             p0 = p.detach().clone()
             scale = max(float(p0.abs().mean().item()), 0.1 if name.startswith("pre_stem") else 4.0)
             anchor_ref.append((p, p0, 1.0 / (scale * scale)))
+        anchor_params = [p for p, _, _ in anchor_ref]
+        anchor_p0s = [p0 for _, p0, _ in anchor_ref]
 
     criterion = LiteCompositeLoss(
         gt_weight=args.gt_weight,
@@ -521,6 +920,7 @@ def main() -> int:
         spatial_skip_frames=spatial_skip,
         alt_strobe_weight=args.alt_strobe_weight,
         alt_strobe_hf_boost=args.alt_strobe_hf_boost,
+        gt_alt_strobe_weight=args.gt_alt_strobe_weight,
         karis_hdr=args.karis_hdr,
         alias_boost=args.alias_boost,
         alias_thr=args.alias_thr,
@@ -570,14 +970,29 @@ def main() -> int:
     log_path = args.out_dir / "train_log.jsonl"
     t_start = time.time()
     data_iter = iter(loader)
+    data_wait_total = 0.0
+    log_t_prev = 0.0
+    log_dw_prev = 0.0
 
     mix_rng = np.random.default_rng(args.seed + 2026)
     accum = max(1, int(args.accum))
+    graph_mgr: Optional[GraphStepManager] = None
+    if args.cuda_graph:
+        if device.type == "cuda":
+            graph_mgr = GraphStepManager(
+                student, teacher, criterion, device,
+                anchor_weight=args.anchor_weight, anchor_ref=anchor_ref,
+            )
+            print("[cuda-graph] enabled: capturing per-shape micro-step graphs (eager fallback for ghost_guard / warmup_no_grad)", flush=True)
+        else:
+            print("[cuda-graph] ignored: CUDA device not available", flush=True)
     while step < args.steps:
         student.train()
-        opt.zero_grad(set_to_none=True)
-        loss_accum: dict[str, float] = {}
-        for _ in range(accum):
+        if graph_mgr is None:
+            opt.zero_grad(set_to_none=True)
+        loss_accum: dict[str, list[torch.Tensor]] = {}
+        for micro in range(accum):
+            t_d0 = time.perf_counter()
             use_aux = aux_iter is not None and float(mix_rng.random()) < args.aux_rendered_prob
             if use_aux:
                 try:
@@ -593,57 +1008,101 @@ def main() -> int:
                     data_iter = iter(loader)
                     batch = next(data_iter)
                 wng = int(args.warmup_no_grad)
+            data_wait_total += time.perf_counter() - t_d0
 
-            lr_c = batch["lr_color"].to(device, non_blocking=True)
-            lr_d = batch["lr_depth"].to(device, non_blocking=True)
-            lr_m = batch["lr_mv"].to(device, non_blocking=True)
-            gt_c = batch["gt_color"].to(device, non_blocking=True)
-            jit = batch["jitter"].to(device, non_blocking=True)
-            exp = batch["exposure"].to(device, non_blocking=True)
             oh, ow = batch["out_hw"]
             out_hw = (int(oh[0]) if torch.is_tensor(oh) else int(oh),
                       int(ow[0]) if torch.is_tensor(ow) else int(ow))
-
             use_gg = (args.ghost_guard_prob > 0.0) and (float(mix_rng.random()) < args.ghost_guard_prob)
-            s_out = student.forward_sequence(lr_c, lr_d, lr_m, jit, out_hw, exp, warmup_no_grad=wng, ghost_guard=use_gg)
-            t_out = None
-            if teacher is not None:
-                with torch.no_grad():
-                    t_out = teacher.forward_sequence(lr_c, lr_d, lr_m, jit, out_hw, exp, warmup_no_grad=wng)
+            fallback = (
+                GraphStepManager.fallback_reason(ghost_guard=use_gg, warmup_no_grad=wng)
+                if graph_mgr is not None else "disabled"
+            )
+            if graph_mgr is not None and fallback is None:
+                t_len = int(batch["lr_color"].shape[1])
+                losses = graph_mgr.step(
+                    batch, out_hw, zero_grad=(micro == 0), accum=accum,
+                    exp_check=exposure_changed(batch["exposure"]),
+                    warmup_skip=min(max(int(args.warmup_skip), wng), t_len - 1),
+                    spatial_skip=min(max(int(args.spatial_skip), wng), t_len - 1),
+                )
+            else:
+                if graph_mgr is not None:
+                    graph_mgr.note_fallback(fallback)
+                    if micro == 0:
+                        graph_mgr.zero_grads_inplace()
+                lr_c = batch["lr_color"].to(device, non_blocking=True)
+                lr_d = batch["lr_depth"].to(device, non_blocking=True)
+                lr_m = batch["lr_mv"].to(device, non_blocking=True)
+                gt_c = batch["gt_color"].to(device, non_blocking=True) if "gt_color" in batch else None
+                jit = batch["jitter"].to(device, non_blocking=True)
+                exp = batch["exposure"].to(device, non_blocking=True)
+                exp_chk = exposure_changed(batch["exposure"])
+                s_out = student.forward_sequence(
+                    lr_c, lr_d, lr_m, jit, out_hw, exp,
+                    warmup_no_grad=wng, ghost_guard=use_gg, exp_check=exp_chk,
+                )
+                t_out = None
+                if "t_out_mulaw" in batch:
+                    def _to_f32(t: torch.Tensor) -> torch.Tensor:
+                        return t.to(device=device, dtype=torch.float32, non_blocking=True)
 
-            # Respect per-batch warmup skip when aux clips are shorter than main warmup_no_grad
-            saved_skip = criterion.warmup_skip_frames
-            saved_sp = criterion.spatial_skip_frames
-            criterion.warmup_skip_frames = min(max(int(args.warmup_skip), wng), lr_c.shape[1] - 1)
-            criterion.spatial_skip_frames = min(max(int(args.spatial_skip), wng), lr_c.shape[1] - 1)
-            losses = criterion(s_out, lr_m, exp, gt_linear=gt_c, teacher=t_out, lr_depth=lr_d, lr_color=lr_c)
-            criterion.warmup_skip_frames = saved_skip
-            criterion.spatial_skip_frames = saved_sp
-            step_loss = losses["loss"]
-            if anchor_ref is not None:
-                anc = sum(((p - p0).pow(2).mean() * inv_s2) for p, p0, inv_s2 in anchor_ref) / float(len(anchor_ref))
-                step_loss = step_loss + args.anchor_weight * anc
-                losses["anchor"] = anc.detach()
-                losses["loss"] = step_loss.detach()
-            (step_loss / float(accum)).backward()
+                    t_out = {"out_mulaw": _to_f32(batch["t_out_mulaw"])}
+                    if batch.get("t_out_linear") is not None:
+                        t_out["out_linear"] = _to_f32(batch["t_out_linear"])
+                    if batch.get("t_out_steer") is not None:
+                        t_out["steer"] = _to_f32(batch["t_out_steer"])
+                elif teacher is not None:
+                    with torch.inference_mode():
+                        t_out = teacher.forward_sequence(
+                            lr_c, lr_d, lr_m, jit, out_hw, exp,
+                            warmup_no_grad=wng, exp_check=exp_chk,
+                        )
+                    # Clone out of inference mode so the criterion can save them for backward.
+                    t_out = {k: v.clone() for k, v in t_out.items()}
+
+                # Respect per-batch warmup skip when aux clips are shorter than main warmup_no_grad
+                saved_skip = criterion.warmup_skip_frames
+                saved_sp = criterion.spatial_skip_frames
+                criterion.warmup_skip_frames = min(max(int(args.warmup_skip), wng), lr_c.shape[1] - 1)
+                criterion.spatial_skip_frames = min(max(int(args.spatial_skip), wng), lr_c.shape[1] - 1)
+                losses = criterion(s_out, lr_m, exp, gt_linear=gt_c, teacher=t_out, lr_depth=lr_d, lr_color=lr_c)
+                criterion.warmup_skip_frames = saved_skip
+                criterion.spatial_skip_frames = saved_sp
+                step_loss = losses["loss"]
+                if anchor_ref is not None:
+                    diffs = torch._foreach_sub(anchor_params, anchor_p0s)
+                    sq = torch._foreach_mul(diffs, diffs)
+                    anc = torch.stack([d.mean() * inv_s2 for d, (_, _, inv_s2) in zip(sq, anchor_ref)]).sum() / float(len(anchor_ref))
+                    step_loss = step_loss + args.anchor_weight * anc
+                    losses["anchor"] = anc.detach()
+                    losses["loss"] = step_loss.detach()
+                (step_loss / float(accum)).backward()
             for k, v in losses.items():
-                loss_accum[k] = loss_accum.get(k, 0.0) + float(v.item()) / float(accum)
+                loss_accum.setdefault(k, []).append(v.detach())
 
         torch.nn.utils.clip_grad_norm_(student.parameters(), max_norm=2.0)
         opt.step()
         # Keep shadow INT8 weights bounded so they don't drift far outside [-128, 127]
         with torch.no_grad():
-            for p in w_params:
-                p.clamp_(-128.0, 127.0)
+            if w_params:
+                torch._foreach_clamp_min_(w_params, -128.0)
+                torch._foreach_clamp_max_(w_params, 127.0)
             student.pre_stem_w[:, :, 7].zero_()
             if ema_state is not None:
                 # Warmup effective decay early so EMA tracks quickly then smooths STE oscillations
                 eff_d = min(ema_decay, float(step + 1) / float(step + 10))
+                ema_fp: list[torch.Tensor] = []
+                src_fp: list[torch.Tensor] = []
                 for k, v in student.state_dict().items():
                     if v.is_floating_point():
-                        ema_state[k].mul_(eff_d).add_(v.detach(), alpha=(1.0 - eff_d))
+                        ema_fp.append(ema_state[k])
+                        src_fp.append(v.detach())
                     else:
                         ema_state[k].copy_(v)
+                if ema_fp:
+                    torch._foreach_mul_(ema_fp, eff_d)
+                    torch._foreach_add_(ema_fp, src_fp, alpha=(1.0 - eff_d))
         sched.step()
         step += 1
 
@@ -653,8 +1112,15 @@ def main() -> int:
                 "step": step,
                 "elapsed_s": round(elapsed, 2),
                 "lr": round(opt.param_groups[1]["lr"], 6),
-                **{k: round(v, 5) for k, v in loss_accum.items()},
+                **{k: round(sum(float(x.item()) / float(accum) for x in vs), 5) for k, vs in loss_accum.items()},
             }
+            if args.timing:
+                dt_log = elapsed - log_t_prev
+                dw_log = data_wait_total - log_dw_prev
+                rec["data_wait_s"] = round(dw_log, 3)
+                rec["compute_s"] = round(dt_log - dw_log, 3)
+                log_t_prev = elapsed
+                log_dw_prev = data_wait_total
             print(f"step {step:5d}/{args.steps} | " + " ".join(f"{k}={v}" for k, v in rec.items() if k != "step"))
             with log_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(rec) + "\n")
@@ -686,7 +1152,7 @@ def main() -> int:
                 sv = evaluate_s2r_val(student, teacher, args.val_s2r_root, device, seq_len=min(args.unroll, 12), crop=args.crop, ghost_guard=(args.ghost_guard_prob > 0.0), ratio=args.val_ratio)
                 sv20 = (
                     evaluate_s2r_val(student, teacher, args.val_s2r_root, device, seq_len=min(args.unroll, 12), crop=args.crop, ghost_guard=(args.ghost_guard_prob > 0.0), ratio=2.0)
-                    if args.perf_heavy else None
+                    if (args.perf_heavy or args.ratio_mix == "perf_heavy") else None
                 )
                 if backup is not None:
                     student.load_state_dict(backup)

@@ -85,51 +85,158 @@ def encode_r11g11b10(rgb: np.ndarray) -> np.ndarray:
     return (r | (g << np.uint32(11)) | (b << np.uint32(22))).astype(np.uint32)
 
 
-def _eval_scene(x: np.ndarray, y: np.ndarray, frame: int) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+# Default (seed 0) scene constants — `_eval_scene(..., params=None)` uses these, so the
+# pre-seed probe scene is reproduced exactly. `scene_params(seed)` jitters them while
+# keeping the three eval regions disjoint (text stays left of the smoke, bg_roi below).
+_DEFAULT_GHOST_PARAMS: dict[str, Any] = {
+    "bg_base": 0.22, "bg_a1": 0.06, "bg_f1x": 0.055, "bg_f1y": 0.048,
+    "bg_a2": 0.03, "bg_f2": 0.21,
+    "mortar_x": 64.0, "mortar_y": 48.0, "mortar_on": 2.0, "mortar_dark": 0.08,
+    "clip_lo": 0.04, "clip_hi": 0.8,
+    "bg_rgb": (1.05, 0.98, 0.88),
+    "text_x0": 140.0, "text_vx": 24.0, "text_y0": 240.0, "text_w": 180.0, "text_h": 180.0,
+    "text_margin_v": 18.0, "text_margin_h": 12.0,
+    "glyph_pitch": 18.0, "glyph_on": 7.0, "hbar_pitch": 36.0, "hbar_on": 8.0,
+    "text_plate": (0.04, 0.04, 0.05), "text_glyph": (1.45, 1.35, 1.10),
+    "smoke_x0": 1080.0, "smoke_y0": 640.0, "smoke_vx": 28.0, "smoke_vy": -10.0,
+    "smoke_rx": 85.0, "smoke_ry": 65.0, "smoke_alpha": 0.48, "smoke_cut": 5.0,
+    "smoke_col": (0.92, 0.95, 1.02),
+    "sparks": ((-40.0, 20.0, 32.0, -18.0), (15.0, -30.0, 26.0, -14.0), (55.0, 10.0, 36.0, -22.0)),
+    "spark_base_x": 1080.0, "spark_base_y": 640.0, "spark_r": 4.5, "spark_col": (2.2, 1.6, 0.6),
+    "bg_roi": (120.0, 680.0, 640.0, 960.0),
+}
+
+
+def scene_params(seed: int) -> dict[str, Any]:
+    """Seeded ghost-probe scene parameters (seed 0 = the fixed default scene)."""
+    rng = np.random.default_rng(int(seed))
+
+    def _scale(col: tuple[float, float, float], lo: float, hi: float) -> tuple[float, float, float]:
+        s = float(rng.uniform(lo, hi))
+        return (float(col[0] * s), float(col[1] * s), float(col[2] * s))
+
+    bg_scale = rng.uniform(-0.06, 0.06, 3).astype(np.float32)
+    bg_rgb = np.array([1.05, 0.98, 0.88], np.float32) * (1.0 + bg_scale)
+
+    tx0 = float(rng.uniform(80.0, 200.0))
+    tvx = float(rng.uniform(14.0, 30.0))
+    ty0 = float(rng.uniform(180.0, 300.0))
+    tw = float(rng.uniform(150.0, 230.0))
+    th = float(rng.uniform(150.0, 230.0))
+    glyph_pitch = float(rng.uniform(12.0, 24.0))
+    hbar_pitch = float(rng.uniform(26.0, 48.0))
+
+    sx0 = float(rng.uniform(1020.0, 1250.0))
+    sy0 = float(rng.uniform(540.0, 720.0))
+    svx = float(rng.uniform(20.0, 36.0))
+    svy = float(rng.uniform(6.0, 16.0)) * float(rng.choice([-1.0, 1.0]))
+    srx = float(rng.uniform(65.0, 100.0))
+    sry = float(rng.uniform(50.0, 85.0))
+    scur = float(rng.uniform(4.2, 5.0))
+
+    sparks = tuple(
+        (
+            float(rng.uniform(-60.0, 40.0)),
+            float(rng.uniform(-40.0, 30.0)),
+            float(rng.uniform(22.0, 40.0)),
+            float(rng.uniform(10.0, 24.0)) * float(rng.choice([-1.0, 1.0])),
+        )
+        for _ in range(3)
+    )
+    brx0 = float(rng.uniform(100.0, 160.0))
+    bry0 = float(rng.uniform(620.0, 660.0))
+    return {
+        "bg_base": float(rng.uniform(0.16, 0.28)),
+        "bg_a1": float(rng.uniform(0.04, 0.08)),
+        "bg_f1x": float(rng.uniform(0.04, 0.08)),
+        "bg_f1y": float(rng.uniform(0.035, 0.07)),
+        "bg_a2": float(rng.uniform(0.02, 0.045)),
+        "bg_f2": float(rng.uniform(0.15, 0.28)),
+        "mortar_x": float(rng.uniform(44.0, 88.0)),
+        "mortar_y": float(rng.uniform(36.0, 80.0)),
+        "mortar_on": float(rng.uniform(1.5, 3.0)),
+        "mortar_dark": float(rng.uniform(0.05, 0.12)),
+        "clip_lo": 0.03, "clip_hi": 0.85,
+        "bg_rgb": (float(bg_rgb[0]), float(bg_rgb[1]), float(bg_rgb[2])),
+        "text_x0": tx0, "text_vx": tvx, "text_y0": ty0, "text_w": tw, "text_h": th,
+        "text_margin_v": 0.1 * th, "text_margin_h": 0.1 * tw,
+        "glyph_pitch": glyph_pitch, "glyph_on": glyph_pitch * float(rng.uniform(0.33, 0.47)),
+        "hbar_pitch": hbar_pitch, "hbar_on": hbar_pitch * float(rng.uniform(0.18, 0.30)),
+        "text_plate": _scale((0.04, 0.04, 0.05), 0.7, 1.8),
+        "text_glyph": _scale((1.45, 1.35, 1.10), 0.75, 1.35),
+        "smoke_x0": sx0, "smoke_y0": sy0, "smoke_vx": svx, "smoke_vy": svy,
+        "smoke_rx": srx, "smoke_ry": sry,
+        "smoke_alpha": float(rng.uniform(0.36, 0.58)), "smoke_cut": scur,
+        "smoke_col": _scale((0.92, 0.95, 1.02), 0.9, 1.1),
+        "sparks": sparks, "spark_base_x": sx0, "spark_base_y": sy0,
+        "spark_r": float(rng.uniform(3.5, 5.5)),
+        "spark_col": _scale((2.2, 1.6, 0.6), 0.75, 1.3),
+        "bg_roi": (brx0, brx0 + float(rng.uniform(480.0, 560.0)), bry0, bry0 + float(rng.uniform(280.0, 330.0))),
+    }
+
+
+def _eval_scene(
+    x: np.ndarray, y: np.ndarray, frame: int, params: dict[str, Any] | None = None
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     """Analytic HDR linear scene at arbitrary continuous pixel coordinates (in 1080p space)."""
+    p = _DEFAULT_GHOST_PARAMS if params is None else params
     # Textured static stone/plaster background with crisp mortar lines
-    base = 0.22 + 0.06 * np.sin(x * 0.055) * np.cos(y * 0.048) + 0.03 * np.sin((x + y) * 0.21)
-    mortar = ((np.mod(x, 64.0) < 2.0) | (np.mod(y, 48.0) < 2.0)).astype(np.float32)
-    bg_l = np.clip(base - 0.08 * mortar, 0.04, 0.8)
-    rgb = np.stack([bg_l * 1.05, bg_l * 0.98, bg_l * 0.88], axis=-1).astype(np.float32)
+    base = (
+        p["bg_base"]
+        + p["bg_a1"] * np.sin(x * p["bg_f1x"]) * np.cos(y * p["bg_f1y"])
+        + p["bg_a2"] * np.sin((x + y) * p["bg_f2"])
+    )
+    mortar = (
+        (np.mod(x, p["mortar_x"]) < p["mortar_on"]) | (np.mod(y, p["mortar_y"]) < p["mortar_on"])
+    ).astype(np.float32)
+    bg_l = np.clip(base - p["mortar_dark"] * mortar, p["clip_lo"], p["clip_hi"])
+    bg_rgb = p["bg_rgb"]
+    rgb = np.stack([bg_l * bg_rgb[0], bg_l * bg_rgb[1], bg_l * bg_rgb[2]], axis=-1).astype(np.float32)
 
     # Region A (left half): high-contrast scrolling sign bar with crisp vertical glyph stripes (MV=0)
-    # Moves +18 output pixels/frame rightward across x in [120, 860], y in [220, 440]
-    tx0 = 140.0 + 24.0 * float(frame)
-    tx1 = tx0 + 180.0
-    in_text_box = (x >= tx0) & (x < tx1) & (y >= 240.0) & (y < 420.0)
+    tx0 = p["text_x0"] + p["text_vx"] * float(frame)
+    tx1 = tx0 + p["text_w"]
+    ty0 = p["text_y0"]
+    ty1 = ty0 + p["text_h"]
+    in_text_box = (x >= tx0) & (x < tx1) & (y >= ty0) & (y < ty1)
     local_x = x - tx0
-    local_y = y - 240.0
-    stripe = ((np.mod(local_x, 18.0) < 7.0) & (local_y >= 18.0) & (local_y < 162.0)) | (
-        (np.mod(local_y, 36.0) < 8.0) & (local_x >= 12.0) & (local_x < 168.0)
+    local_y = y - ty0
+    stripe = (
+        (np.mod(local_x, p["glyph_pitch"]) < p["glyph_on"])
+        & (local_y >= p["text_margin_v"]) & (local_y < p["text_h"] - p["text_margin_v"])
+    ) | (
+        (np.mod(local_y, p["hbar_pitch"]) < p["hbar_on"])
+        & (local_x >= p["text_margin_h"]) & (local_x < p["text_w"] - p["text_margin_h"])
     )
     if np.any(in_text_box):
         # Dark sign plate + bright crisp lettering (high contrast HDR)
-        plate = np.array([0.04, 0.04, 0.05], dtype=np.float32)
-        glyph = np.array([1.45, 1.35, 1.10], dtype=np.float32)
+        plate = np.array(p["text_plate"], dtype=np.float32)
+        glyph = np.array(p["text_glyph"], dtype=np.float32)
         rgb = np.where(in_text_box[..., None], plate, rgb)
         rgb = np.where((in_text_box & stripe)[..., None], glyph, rgb)
 
     # Region B (right half): drifting semi-transparent smoke puff + bright sparks (MV=0)
-    sx = 1080.0 + 28.0 * float(frame)
-    sy = 640.0 - 10.0 * float(frame)
-    r2 = ((x - sx) / 85.0) ** 2 + ((y - sy) / 65.0) ** 2
-    smoke_alpha = (0.48 * np.exp(-0.5 * r2)).astype(np.float32)
-    smoke_alpha = np.where(r2 < 5.0, smoke_alpha, 0.0)
-    smoke_col = np.array([0.92, 0.95, 1.02], dtype=np.float32)
+    sx = p["smoke_x0"] + p["smoke_vx"] * float(frame)
+    sy = p["smoke_y0"] + p["smoke_vy"] * float(frame)
+    r2 = ((x - sx) / p["smoke_rx"]) ** 2 + ((y - sy) / p["smoke_ry"]) ** 2
+    smoke_alpha = (p["smoke_alpha"] * np.exp(-0.5 * r2)).astype(np.float32)
+    smoke_alpha = np.where(r2 < p["smoke_cut"], smoke_alpha, 0.0)
+    smoke_col = np.array(p["smoke_col"], dtype=np.float32)
     rgb = rgb * (1.0 - smoke_alpha[..., None]) + smoke_col * smoke_alpha[..., None]
 
     # 3 bright drifting sparks around the smoke plume
     spark_mask = np.zeros_like(in_text_box)
-    for k, (ox, oy, vx, vy) in enumerate([(-40, 20, 32, -18), (15, -30, 26, -14), (55, 10, 36, -22)]):
-        px = 1080.0 + ox + vx * float(frame)
-        py = 640.0 + oy + vy * float(frame)
-        sm = ((x - px) ** 2 + (y - py) ** 2) <= (4.5 ** 2)
+    spark_col = np.array(p["spark_col"], dtype=np.float32)
+    for ox, oy, vx, vy in p["sparks"]:
+        px = p["spark_base_x"] + ox + vx * float(frame)
+        py = p["spark_base_y"] + oy + vy * float(frame)
+        sm = ((x - px) ** 2 + (y - py) ** 2) <= (p["spark_r"] ** 2)
         spark_mask |= sm
-        rgb = np.where(sm[..., None], np.array([2.2, 1.6, 0.6], dtype=np.float32), rgb)
+        rgb = np.where(sm[..., None], spark_col, rgb)
 
     # Static background evaluation box (bottom-left, far from text & smoke)
-    bg_roi = (x >= 120.0) & (x < 680.0) & (y >= 640.0) & (y < 960.0)
+    bx0, bx1, by0, by1 = p["bg_roi"]
+    bg_roi = (x >= bx0) & (x < bx1) & (y >= by0) & (y < by1)
     masks = {
         "text_body": in_text_box,
         "smoke_body": (smoke_alpha > 0.12) | spark_mask,
@@ -138,7 +245,10 @@ def _eval_scene(x: np.ndarray, y: np.ndarray, frame: int) -> tuple[np.ndarray, d
     return rgb, masks
 
 
-def generate_clip(clip_dir: Path, frames: int = 12, rw: int = 1280, rh: int = 720, ow: int = 1920, oh: int = 1080):
+def generate_clip(
+    clip_dir: Path, frames: int = 12, rw: int = 1280, rh: int = 720, ow: int = 1920, oh: int = 1080,
+    params: dict[str, Any] | None = None,
+):
     """Write fNN_{color,depth,mv}.bin at render res + return analytic GT & masks at output res."""
     clip_dir.mkdir(parents=True, exist_ok=True)
     # Output pixel centers
@@ -163,8 +273,8 @@ def generate_clip(clip_dir: Path, frames: int = 12, rw: int = 1280, rh: int = 72
         # Match ffx_oracle Halton jitter sign: jx = -(Halton(f+1,2)-0.5) in LR pixels
         jx = -(_halton(f + 1, 2) - 0.5) * sx
         jy = -(_halton(f + 1, 3) - 0.5) * sy
-        lr_rgb, _ = _eval_scene(rxg + jx, ryg + jy, f)
-        gt_rgb, masks = _eval_scene(oxg, oyg, f)
+        lr_rgb, _ = _eval_scene(rxg + jx, ryg + jy, f, params=params)
+        gt_rgb, masks = _eval_scene(oxg, oyg, f, params=params)
 
         encode_r11g11b10(lr_rgb).tofile(clip_dir / f"f{f:02d}_color.bin")
         depth_const.tofile(clip_dir / f"f{f:02d}_depth.bin")
@@ -264,7 +374,7 @@ def run_dll(
             "--dump-dir", str(tmp_dump), "--json",
         ]
         if lock_file is not None:
-            with verify_dll.FileLock(lock_file):
+            with verify_dll.FileLock(lock_file, timeout_s=3600.0):
                 r = subprocess.run(cmd, env=env, capture_output=True, text=True)
         else:
             r = subprocess.run(cmd, env=env, capture_output=True, text=True)
@@ -294,12 +404,13 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _zmv_cache_key(dll_sha: str, env_map: dict[str, str], frames: int) -> str:
+def _zmv_cache_key(dll_sha: str, env_map: dict[str, str], frames: int, scene_seed: int = 0) -> str:
     payload = {
         "schema": "fsr4_zero_mv_ghost_probe_v1",
         "dll_sha256": dll_sha,
         "env": {k: env_map[k] for k in sorted(env_map)},
         "frames": int(frames),
+        "scene_seed": int(scene_seed),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -319,7 +430,14 @@ def main() -> int:
         help="Leg spec: NAME=DLL_PATH[::KEY=VAL,KEY=VAL] (repeatable)",
     )
     ap.add_argument("--frames", type=int, default=12)
-    ap.add_argument("--lock-file", type=Path, default=None)
+    ap.add_argument(
+        "--scene-seed", type=int, default=0,
+        help="Seeded probe-scene parameters via scene_params (0 = fixed default scene)",
+    )
+    ap.add_argument(
+        "--lock-file", type=Path, default=verify_dll.default_gpu_lock_path(),
+        help="GPU lock held around each oracle run (default: FSR411_GPU_LOCK or %TEMP%/fsr4-gpu-benchmark.lock; pass an absolute shared path to serialize across checkouts)",
+    )
     ap.add_argument("--cache", type=Path, default=Path("D:/fsr_work/eval_reports/zero_mv_cache.json"))
     ap.add_argument("--cache-mirror", type=Path, default=None)
     ap.add_argument("--no-cache", action="store_true")
@@ -359,7 +477,7 @@ def main() -> int:
         rp = str(dll_path.resolve())
         if rp not in sha_memo:
             sha_memo[rp] = _sha256_file(dll_path)
-        ckey = _zmv_cache_key(sha_memo[rp], env_map, args.frames)
+        ckey = _zmv_cache_key(sha_memo[rp], env_map, args.frames, scene_seed=int(args.scene_seed))
         parsed_legs.append((name, dll_path, env_map, sha_memo[rp], ckey))
 
     need_gpu = any(
@@ -373,7 +491,8 @@ def main() -> int:
     try:
         if need_gpu:
             tmp_clip = Path(tempfile.mkdtemp(prefix="zmv_clip_"))
-            gt_frames, mask_frames = generate_clip(tmp_clip, frames=args.frames)
+            ghost_params = None if int(args.scene_seed) == 0 else scene_params(int(args.scene_seed))
+            gt_frames, mask_frames = generate_clip(tmp_clip, frames=args.frames, params=ghost_params)
         results: dict[str, Any] = {}
         print(f"{'leg':<20} {'text_ghost↓':>12} {'text_hf_rat↑':>13} {'smoke_ghost↓':>13} {'smoke_body↓':>12} {'bg_shim↓':>10} {'badexp':>6}")
         for name, dll_path, env_map, dll_sha, ckey in parsed_legs:
@@ -404,7 +523,11 @@ def main() -> int:
                 f"{res['bg_idle_shim']:>10.6f} {res['badexp']:>6d}{tag}"
             )
         if args.json_out is not None:
-            _atomic_write_json(args.json_out, {"schema": "fsr4_zero_mv_ghost_probe_v1", "legs": results})
+            _atomic_write_json(args.json_out, {
+                "schema": "fsr4_zero_mv_ghost_probe_v1",
+                "config": {"frames": args.frames, "scene_seed": int(args.scene_seed)},
+                "legs": results,
+            })
     finally:
         if tmp_clip is not None:
             shutil.rmtree(tmp_clip, ignore_errors=True)
