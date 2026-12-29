@@ -79,6 +79,7 @@ if(FSR411_BUILD_PROVIDER)
   add_library(fsr411_ffx SHARED ${FSR411_PROVIDER_SOURCES})
   target_include_directories(fsr411_ffx PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR}/../common
       ${FSR411_GEN_DIR}
       ${FFX_API_INCLUDE}
       ${FFX_UPSCALE_INCLUDE}

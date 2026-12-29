@@ -91,9 +91,15 @@ float GetExposure(float avgLuminance)
 
 Texture2D<float3>                   r_input_color             : register(t0);
 
+#ifdef __spirv__
+[[vk::image_format("r32ui")]] globallycoherent RWTexture2D<uint>  rw_spd_global_atomic      : register(u0);
+[[vk::image_format("r32f")]] globallycoherent RWTexture2D<float> rw_autoexp_mip_5          : register(u1);
+[[vk::image_format("r32f")]] RWTexture2D<float>                  rw_auto_exposure_texture  : register(u2);
+#else
 globallycoherent RWTexture2D<uint>  rw_spd_global_atomic      : register(u0);
 globallycoherent RWTexture2D<float> rw_autoexp_mip_5          : register(u1);
 RWTexture2D<float>                  rw_auto_exposure_texture  : register(u2);
+#endif
 
 
 
@@ -227,6 +233,11 @@ void SpdStoreIntermediate(FfxUInt32 x, FfxUInt32 y, FfxFloat32x4 value)
     spdIntermediateA[x][y] = value.w;
 }
 
+#ifdef __spirv__
+// Avoid QuadReadAcross* in compute shaders so DXC -spirv does not emit
+// SPV_KHR_compute_shader_derivatives (unsupported on many Vulkan devices/games).
+#define FFX_SPD_NO_WAVE_OPERATIONS 1
+#endif
 #include "spd/ffx_spd.h"
 
 

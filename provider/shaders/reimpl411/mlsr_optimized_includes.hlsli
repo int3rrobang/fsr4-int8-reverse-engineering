@@ -13,6 +13,27 @@ inline float min3(const float a, const float b, const float c)
 #include "ffx_fsr4_upscale_resources.h"
 #include "ffx_fsr4_gpu_colorspace_common.h"
 
+// D3D12 declares r_history_color / r_recurrent_0 with half component types, so
+// filtered samples are rounded to half (sampleLevel.f16). SPIR-V cannot declare
+// half sampled textures; round the float32 sample to half to match D3D12.
+inline float3 SampleHistoryColor(float2 uv)
+{
+#ifdef __spirv__
+    return (float3)(half3)r_history_color.SampleLevel(g_history_sampler, uv, 0.0f);
+#else
+    return (float3)r_history_color.SampleLevel(g_history_sampler, uv, 0.0f);
+#endif
+}
+
+inline half4 SampleRecurrent0(float2 uv)
+{
+#ifdef __spirv__
+    return (half4)r_recurrent_0.SampleLevel(g_history_sampler, uv, 0.0f);
+#else
+    return r_recurrent_0.SampleLevel(g_history_sampler, uv, 0.0f);
+#endif
+}
+
 float3 RGBtoYCbCr(float3 rgb)
 {
     const float Ka = 0.2126;
@@ -47,18 +68,26 @@ bool InValidRegion(int2 pos)
 float2 LoadInputVelocity(int2 pos)
 {
     float2 velocity = (InValidRegion(pos) ? r_velocity[pos].xy : float2(0.0f, 0.0f)) * mv_scale;
+#ifdef __spirv__
+    velocity -= fMotionVectorJitterCancellation;
+#else
     #if FFX_MLSR_JITTERED_MOTION_VECTORS == 1
         velocity -= fMotionVectorJitterCancellation;
     #endif
+#endif
     return velocity;
 }
 
 float2 SampleInputVelocity(float2 uv)
 {
     float2 velocity = r_velocity.SampleLevel(g_history_sampler, uv, 0).xy * mv_scale;
+#ifdef __spirv__
+    velocity -= fMotionVectorJitterCancellation;
+#else
     #if FFX_MLSR_JITTERED_MOTION_VECTORS == 1
         velocity -= fMotionVectorJitterCancellation;
     #endif
+#endif
     return velocity;
 }
 
@@ -158,11 +187,15 @@ int2 dilate_mv(uint2 tid, float2 origin_offset, Texture2D<float> depth_tex)
             int2 pos_depth_neigbour = round(float2(tid + kDepthOffsets[i])*inv_scale + origin_offset);
             float depth_neighbour = InValidRegion(pos_depth_neigbour) ? depth_tex[pos_depth_neigbour] : 0.0f;
 
+#ifdef __spirv__
+            if ((vk_depth_inverted != 0u) ? (depth_neighbour > closest_depth) : (depth_neighbour < closest_depth))
+#else
         #if FFX_MLSR_DEPTH_INVERTED
             if (depth_neighbour > closest_depth)
         #else
             if (depth_neighbour < closest_depth)
         #endif
+#endif
             {
                 closest_depth = depth_neighbour;
                 selected_pos = pos_depth_neigbour;

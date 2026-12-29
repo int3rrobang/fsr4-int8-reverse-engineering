@@ -56,19 +56,39 @@ cbuffer MLSR_Optimized_Constants : register(b1)
     uint rcas_enabled;
 
     float rcas_sharpness;
+#ifdef __spirv__
+    uint vk_grid_w;
+    uint vk_grid_h;
+    uint vk_steer_w;
+    uint vk_steer_h;
+    uint vk_depth_inverted;
+#else
     float pad;
+#endif
 };
 
 Texture2D<float3> r_history_color : register(t0);
 Texture2D<float2> r_velocity : register(t1);
 Texture2D<float> r_depth : register(t2);
 Texture2D<float3> r_input_color : register(t3);
+#ifdef __spirv__
+Texture2D<float4> r_recurrent_0 : register(t4);
+#else
 Texture2D<half4> r_recurrent_0 : register(t4);
+#endif
 Texture2D<float> r_auto_exposure_texture : register(t17);
 
 RWTexture2D<float3> rw_output_color : register(u0);
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]] RWTexture2D<float3> rw_history_color : register(u1);
+#else
 RWTexture2D<float3> rw_history_color : register(u1);
+#endif
+#ifdef __spirv__
+[[vk::image_format("rgba8")]] RWTexture2D<float4> rw_recurrent_0 : register(u6);
+#else
 RWTexture2D<half4> rw_recurrent_0 : register(u6);
+#endif
 
 float3 ApplyMuLawLite(float3 x, float exposure)
 {
@@ -135,7 +155,11 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
             dmin = min(dmin, d);
             dmax = max(dmax, d);
 #endif
+#ifdef __spirv__
+            if ((vk_depth_inverted != 0u) ? (d > bestDepth) : (d < bestDepth))
+#else
             if (d > bestDepth)
+#endif
             {
                 bestDepth = d;
                 best = p;
@@ -210,7 +234,11 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
     const bool onscreen = (hxy.x >= 0.0f && hxy.x <= (float)(width - 1) &&
                            hxy.y >= 0.0f && hxy.y <= (float)(height - 1));
     float3 res = up;
+#ifdef __spirv__
+    half4 rec = (half4)r_recurrent_0[clamp(int2(x, y), izero, int2((int)width - 1, (int)height - 1))];
+#else
     half4 rec = r_recurrent_0[clamp(int2(x, y), izero, int2((int)width - 1, (int)height - 1))];
+#endif
     if (onscreen)
     {
         const float2 uv = (hxy + 0.5f) / tex_size;
@@ -233,10 +261,10 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
 #endif
         res = lerp(up, hc, w);
         // Recurrent warp (same reprojected position, manual bilinear).
-        const float4 r00 = (float4)r_recurrent_0[clamp(i0, izero, m)];
-        const float4 r10 = (float4)r_recurrent_0[clamp(i0 + int2(1, 0), izero, m)];
-        const float4 r01 = (float4)r_recurrent_0[clamp(i0 + int2(0, 1), izero, m)];
-        const float4 r11 = (float4)r_recurrent_0[clamp(i0 + int2(1, 1), izero, m)];
+        const float4 r00 = (float4)(half4)r_recurrent_0[clamp(i0, izero, m)];
+        const float4 r10 = (float4)(half4)r_recurrent_0[clamp(i0 + int2(1, 0), izero, m)];
+        const float4 r01 = (float4)(half4)r_recurrent_0[clamp(i0 + int2(0, 1), izero, m)];
+        const float4 r11 = (float4)(half4)r_recurrent_0[clamp(i0 + int2(1, 1), izero, m)];
         const float4 rr = lerp(lerp(r00, r10, fr.x), lerp(r01, r11, fr.x), fr.y);
         rec = (half4)clamp(rr, 0.0f, 1.0f);
     }
@@ -252,7 +280,11 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
     }
 #endif
     rw_history_color[int2(x, y)] = res;
+#ifdef __spirv__
+    rw_recurrent_0[int2(x, y)] = (float4)rec;
+#else
     rw_recurrent_0[int2(x, y)] = rec;
+#endif
     float3 final_color = res;
     // rcas_enabled != 0: POST_B leaves mu-law for CAS to expand (same gate).
     if (rcas_enabled == 0)

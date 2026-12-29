@@ -93,6 +93,33 @@ static const float reconstructedDepthBilinearWeightThreshold = 0.05f;
 
 SamplerState g_history_sampler : register(s0);
 
+#ifdef __spirv__
+#if defined(FSR4UPSCALER_BIND_CB_RCAS)
+Texture2D<float3>                     r_rcas_input               : register(t18);
+#else
+ByteAddressBuffer InitializerBuffer : register(t18);
+#endif
+Texture2D<float3>                     r_history_color            : register(t0);
+Texture2D<float2>                     r_velocity                 : register(t1);
+Texture2D<float>                      r_depth                    : register(t2);
+Texture2D<float3>                     r_input_color              : register(t3);
+Texture2D<float4>                     r_recurrent_0              : register(t4);
+Texture2D<float4>                     r_recurrent_1              : register(t5);
+Texture2D<float>                      r_input_exposure           : register(t6);
+StructuredBuffer<float>               r_auto_exposure            : register(t7);
+Texture2D<float3>                     r_upsampled_color          : register(t8);
+Texture2D<float3>                     r_reprojected_color        : register(t9);
+StructuredBuffer<NETWORK_DATA_TYPE>   r_network_output_rfm       : register(t10); // Network output: RFM
+StructuredBuffer<NETWORK_DATA_TYPE>   r_network_output_other     : register(t11); // Network output: Other outputs. (may be same resource as r_network_output_rfm)
+Texture2D<float2>                     r_sr_mv_dilated            : register(t12);
+Texture2D<float2>                     r_previous_velocity        : register(t13);
+Texture2D<float>                      r_previous_depth           : register(t14);
+StructuredBuffer<float>               r_previous_auto_exposure   : register(t15);
+Texture2D<float>                      r_previous_input_exposure  : register(t16);
+Texture2D<float>                      r_auto_exposure_texture    : register(t17);
+Texture2D<float>                      r_debug_visualization      : register(t19); // Written to when debug visualization is enabled. [R: <Predicted blend factor>, G: <not used>, B: <not used>, A: <not used>]
+Texture2D<float3>                     r_result_color             : register(t20); 
+#else
 ByteAddressBuffer InitializerBuffer : register(t18);
 Texture2D<DATA_TYPE3>                 r_history_color            : register(t0);
 Texture2D<float2>                     r_velocity                 : register(t1);
@@ -115,8 +142,29 @@ Texture2D<float>                      r_auto_exposure_texture    : register(t17)
 Texture2D<float3>                     r_rcas_input               : register(t18);
 Texture2D<float>                      r_debug_visualization      : register(t19); // Written to when debug visualization is enabled. [R: <Predicted blend factor>, G: <not used>, B: <not used>, A: <not used>]
 Texture2D<float3>                     r_result_color             : register(t20); 
+#endif
 
 
+#ifdef __spirv__
+RWTexture2D<float3>                   rw_upsampled_color         : register(u0); // Written by Pre-shader used in post shader KPN.
+[[vk::image_format("rgba16f")]] RWTexture2D<float3> rw_history_color : register(u1); // Post Shader Color Output for next frame's history.
+RWTexture2D<float3>                   rw_mlsr_output_color       : register(u2); // Color Output texture provided by the game. Final output.
+// ML2CODE buffer (spilling here because of pass fusion)
+#if defined(FSR4UPSCALER_BIND_CB_RCAS)
+RWTexture2D<float3>                   rw_rcas_output             : register(u11);
+#else
+RWByteAddressBuffer ScratchBuffer   : register(u11);
+#endif
+[[vk::image_format("rgba16f")]] RWTexture2D<float3> rw_reprojected_color : register(u3); // Written by Pre-shader used in post shader KPN.
+RWStructuredBuffer<NETWORK_DATA_TYPE> rw_network_input_rfm       : register(u4); // Network inputs. RFM
+RWStructuredBuffer<NETWORK_DATA_TYPE> rw_network_input_other     : register(u5); // Network inputs. Other Inputs (may be same resource as rw_network_input_rfm)
+[[vk::image_format("rgba8")]] RWTexture2D<float4> rw_recurrent_0 : register(u6); // Network output RFM. Repackaged to text2d to ease reprojection
+RWTexture2D<float4>                   rw_recurrent_1             : register(u7); // Network output RFM. Repackaged to text2d to ease reprojection
+RWTexture2D<float2>                   rw_sr_mv_dilated           : register(u8); // Upscaled / dilated velocity. Written by pre-shader
+RWTexture2D<float>                    rw_auto_exposure_texture   : register(u9); // Previous input exposure. Updated by pre-shader
+RWTexture2D<float3>                   rw_output_color_for_rcas   : register(u10);
+RWTexture2D<float>                    rw_debug_visualization     : register(u12); // Written to when debug visualization is enabled. [R: <Predicted blend factor>, G: <not used>, B: <not used>, A: <not used>]
+#else
 RWTexture2D<float3>                   rw_upsampled_color         : register(u0); // Written by Pre-shader used in post shader KPN.
 RWTexture2D<float3>                   rw_history_color           : register(u1); // Post Shader Color Output for next frame's history.
 RWTexture2D<float3>                   rw_mlsr_output_color       : register(u2); // Color Output texture provided by the game. Final output.
@@ -132,6 +180,7 @@ RWTexture2D<float>                    rw_auto_exposure_texture   : register(u9);
 RWTexture2D<DATA_TYPE3>               rw_output_color_for_rcas   : register(u10);
 RWTexture2D<float3>                   rw_rcas_output             : register(u11);
 RWTexture2D<float>                    rw_debug_visualization     : register(u12); // Written to when debug visualization is enabled. [R: <Predicted blend factor>, G: <not used>, B: <not used>, A: <not used>]
+#endif
 
 
 
@@ -173,7 +222,15 @@ cbuffer MLSR_Optimized_Constants : register(b1)
     uint rcas_enabled;
 
     float rcas_sharpness;
+#ifdef __spirv__
+    uint vk_grid_w;
+    uint vk_grid_h;
+    uint vk_steer_w;
+    uint vk_steer_h;
+    uint vk_depth_inverted;
+#else
     float pad;
+#endif
 };
 
 float PreExposure()

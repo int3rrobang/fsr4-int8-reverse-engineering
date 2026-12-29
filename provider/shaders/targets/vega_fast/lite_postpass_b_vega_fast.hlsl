@@ -83,13 +83,25 @@ cbuffer MLSR_Optimized_Constants : register(b1)
 };
 
 Texture2D<float3> r_input_color : register(t3);
+#ifdef __spirv__
+Texture2D<float3> r_reprojected_color : register(t9);
+#else
 Texture2D<half3> r_reprojected_color : register(t9);
+#endif
 Texture2D<float> r_auto_exposure_texture : register(t17);
 ByteAddressBuffer InitializerBuffer : register(t18);
 
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]] RWTexture2D<float3> rw_history_color : register(u1);
+#else
 RWTexture2D<float3> rw_history_color : register(u1);
+#endif
 RWTexture2D<float3> rw_mlsr_output_color : register(u2);
+#ifdef __spirv__
+[[vk::image_format("rgba8")]] RWTexture2D<float4> rw_recurrent_0 : register(u6);
+#else
 RWTexture2D<half4> rw_recurrent_0 : register(u6);
+#endif
 RWByteAddressBuffer ScratchBuffer : register(u11);
 
 float16_t hlo(uint u) { return asfloat16((uint16_t)(u & 0xFFFFu)); }
@@ -176,7 +188,11 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
             uint2 r2 = uint2(0, 0);
             if (ox < (int)width && oy < (int)height)
             {
+#ifdef __spirv__
+                half3 rc = (half3)r_reprojected_color[uint2(ox, oy)];
+#else
                 half3 rc = r_reprojected_color[uint2(ox, oy)];
+#endif
                 r2 = uint2(pack2h(rc.x, rc.y), pack2h(rc.z, (half)0.0h));
             }
             g_rep[(uint)(ry + rr * 8u) * 34u + (uint)(tid & 31u)] = r2;
@@ -280,7 +296,11 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
 #if VEGA_FAST_POST_POLY_SIGMOID
         float16_t2 r01 = sigmoid2_pk(acc[2]);
         float16_t2 r23 = sigmoid2_pk(acc[3]);
+#ifdef __spirv__
+        rw_recurrent_0[tid2] = float4(r01.x, r01.y, r23.x, r23.y);
+#else
         rw_recurrent_0[tid2] = half4(r01.x, r01.y, r23.x, r23.y);
+#endif
 
         // acc[0].x = cf[0] (tanh uses 2*cf[0]), acc[0].y = cf[1], acc[1] = (cf[2], cf[3])
         float16_t2 f01 = sigmoid2_pk(float16_t2(acc[0].x * (float16_t)2.0h, acc[0].y));
@@ -290,7 +310,11 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
         float sfy = (float)(f23.x * (float16_t)2.0h);
         float bf  = (float)f23.y;
 #else
+#ifdef __spirv__
+        rw_recurrent_0[tid2] = (float4)(half4)float4(
+#else
         rw_recurrent_0[tid2] = (half4)float4(
+#endif
             sigmoid_f((float)acc[2].x),
             sigmoid_f((float)acc[2].y),
             sigmoid_f((float)acc[3].x),
