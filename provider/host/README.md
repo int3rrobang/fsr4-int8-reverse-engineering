@@ -73,6 +73,20 @@ checkbox override it independently of `ghost_guard`.
 
 `weights` selects an embedded weight-table slot in multi-slot builds. Any
 `weights` selects an embedded weight-table slot in multi-slot builds. Any
+explicit selection (`FSR411_WEIGHTS`, the OptiScaler **Weights** dropdown, or
+`weights = N` in `fsr4_lite.ini`) always wins. When `weights` is omitted, the
+resolved slot follows `neural_grid`: `0.5x` fast grid (`neural_grid=1`,
+including the `fast_grid` preset) uses the build's grid-default slot, while
+the `1x` full grid (all other presets, including `default`) uses slot 0
+(stock).
+
+Multi-slot weight builds: pass `--weight-slot NAME=PATH` repeatedly to bake
+extra t18 tables. `--grid-default-slot NAME|INDEX` (default 0) chooses the
+grid-default slot by `--weight-slot` name or integer index. The build writes
+`t18_slot_roles.inc` (`#define FSR411_T18_GRID_DEFAULT_SLOT <idx>`) next to
+`t18_slots.inc` in `<build>/gen`; `runtime_config.cpp` includes it only for
+`FSR411_LITE_1080` when the header exists, and otherwise falls back to slot 0.
+
 Checkerboard blobs are compiled for `FSR411_LITE_1080 && FSR411_CHECKER`
 (`generic`, `fp32-exact`, and `vega-fast`), each against its own t18 layout.
 Requesting mode 3 or `adaptive_checkerboard` on any other Lite target

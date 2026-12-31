@@ -52,6 +52,9 @@ struct RuntimeValues {
     int ghostGuard = 0;            // 0 = off (untouched POST_B), 1 = 9-tap 3x3 ghost-guard PSO (fast_grid)
     int histFilter = 1;            // 0 = bilinear history resample (baseline), 1 = lap5 5-tap unsharp (fast_grid)
     int weights = 0;               // embedded weight-table slot (0 = default/stock; multi-slot test builds)
+    bool weightsExplicit = false;  // set when a layer explicitly supplied a weight slot
+                                   // (ini key / UI selection / env); controls whether
+                                   // the grid-following default applies
 };
 
 // Live UI override layer (OptiScaler plugin tab). Each flag marks an explicit
@@ -120,7 +123,8 @@ EnvOverrides ReadEnvOverrides();
 RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& ui,
                                    const EnvOverrides& env, bool liteCompiled,
                                    bool checkerCompiled,
-                                   bool neuralGridCompiled = false);
+                                   bool neuralGridCompiled = false,
+                                   int gridDefaultWeightSlot = 0);
 
 bool LiteCompiled();
 bool CheckerCompiled();
