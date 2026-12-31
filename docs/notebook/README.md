@@ -9,7 +9,7 @@ start at the [repo README](../../README.md) and [`docs/README.md`](../README.md)
 | File | Covers |
 |---|---|
 | `FSR4_TU117_MASTER.md` | §1-§29 in full (late August to early September 2026). Its §30-§33 are short summaries written for the first public release |
-| `FSR4_TU117_MASTER_part2.md` | The original §30-§53 in full (2026-09-07 to 09-11), with its own numbering. This is the provider's later life: PRE/POST clean-room work, DRS, Ultra Performance, the in-game darkening bug, and the colour-mode saga |
+| `FSR4_TU117_MASTER_part2.md` | The original §30-§55 in full (2026-09-07 to 12-31), with its own numbering. This is the provider's later life: PRE/POST clean-room work, DRS, Ultra Performance, the in-game darkening bug, the colour-mode saga, the Vega 8 driver's `Dot4AddPacked` immediate bug, the 4.1.2 Lite port, and the trained OOD weight/eval campaigns |
 
 Before you open it, a few things will trip you up:
 
@@ -20,10 +20,11 @@ Before you open it, a few things will trip you up:
 - **Later entries correct earlier ones.** When two entries disagree, trust the
   later date in the heading.
 - **Part 2's §52.6-§52.9 come after §53 in the file.** They were appended to
-  §52 after §53 had been written.
+  §52 after §53 had been written. §54-§55 (late 2026) follow §52.9 at the end.
 - **Most paths point at the author's private working tree.** That covers
-  `bench/results/…`, `bench/inputs/…`, `cp_captures/…` and `D:/…`. Those files
-  are not in this repo; the evidence that is public lives in
+  `bench/results/…`, `bench/inputs/…`, `cp_captures/…` and `D:/…`; `<home>`,
+  `<game-dir>`, `<work>` and `<checkout>` stand in for personal paths. Those
+  files are not in this repo; the evidence that is public lives in
   [`docs/evidence411/`](../evidence411/).
 
 ## Map of part 1 (`FSR4_TU117_MASTER.md`)
@@ -52,6 +53,8 @@ Before you open it, a few things will trip you up:
 | The ~9.6x darkening bug | §50 | Solved: the output went through the MuLaw compression step twice. The provider never set the `rcas_enabled` flag that tells POST to leave the expansion to the sharpening pass |
 | Colour modes (non-linear, sRGB, PQ) | §51, §52.1-§52.7, §52.9 | A long back-and-forth. §52.2-§52.4 conclude stock ignores the colour mode and delete the colour variants. **The end of §52.7 and §52.9 overturn that**: captures show stock does switch PRE, POST and sharpening per mode, and the provider now switches all three together. Read the whole arc before quoting any one part |
 | Storage housekeeping | §53 | The author's capture-drive layout (it appears before §52.6 in the file) |
+| Vega 8 driver bug and the 4.1.2 Lite port | §54 | Why FSR 4 runs black/NaN on the Vega 8 Windows D3D12 driver (`Dot4AddPacked` with immediate operands), the `--vega-fix` workaround, and the clean-room 4.1.2 Lite port across all 9 lane tables |
+| Trained Lite models and the OOD matrix | §55 | Locked multi-mode OOD matrix, Ultra Performance 3x, weight soups / runs 8-14, multi-slot test DLL, ghost-guard A/B, and the fast-grid POST filter (`lap5seq`) |
 
 ## Vocabulary used in the notebook
 
