@@ -173,13 +173,13 @@ python3 provider/scripts/build_412_lite_dll.py \\
 ## Verify on GPU
 
 ```bash
-python3 provider/scripts/verify_dll.py \\
+python3 eval/verify_dll.py \\
   --dll provider/host/build_lite_{slug}/Release/amd_fidelityfx_upscaler_dx12.dll \\
   --ref /path/to/official/amd_fidelityfx_upscaler_dx12.dll \\
   --tier {tier} \\
   --json-out gpu_report_{slug}.json
 
-python3 provider/scripts/validate_report.py \\
+python3 tools/report/validate_report.py \\
   gpu_report_{slug}.json --target {name} --markdown
 ```
 

@@ -136,7 +136,7 @@ chain JSON fixtures) are translated to Wine's `Z:\...` mapping.
 
 ```bash
 # V3/V6 correctness suites (--suite legacy|dev|heldout|real|all) + per-pass timings through Wine
-python3 provider/scripts/verify_dll.py \
+python3 eval/verify_dll.py \
   --dll build/lite-generic/amd_fidelityfx_upscaler_dx12.dll \
   --oracle build/host-tools/ffx_oracle.exe \
   --runner wine \

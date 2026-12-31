@@ -21,7 +21,7 @@ On the 1080p POST fixture (5-pair interleaved A/B, 5 warmup / 20 iters):
 | `post_a` alone (`[30,68,1]`) | 3,651 | — | — | 2,518 | — | — |
 | `post_b` alone (`[60,34,1]`) | 3,528 | — | — | 2,578 | — | — |
 | round-1 single-pass `lite_postpass_fast.hlsl` | 7,911 | 1.39× | 1.68× | 7,911 | 0.85× | 78.78 |
-| `targets/vega_gfx9/lite_postpass_vega.hlsl` (FP32 exact) | 10,889 | 1.00× | 1.21× | 6,773 | 1.00× | ref (exact) |
+| `targets/fp32_exact/lite_postpass_vega.hlsl` (FP32 exact) | 10,889 | 1.00× | 1.21× | 6,773 | 1.00× | ref (exact) |
 | `reimpl412_lite/lite_postpass.hlsl` (stock, LDS tile) | 13,151 | 0.83× | 1.00× | 8,493 | 0.80× | ref (exact) |
 
 (Stock comparison run gave 7,175 µs locked / 4,503 µs boost for the same final
@@ -47,7 +47,7 @@ combinations (48/48).
 | **`post_a` (final, 1080p std)** | 74 | 94 | 0 | 40,112 | 0 / 0 | 3376 `v_pk_fma_f16`, 32 legacy f16 (residual), 32 `v_rndne_f32` (residual), 0 `s_bfe`, 424 `s_buffer_load_dwordx8`, 48 each `v_pk_add/min/max_f16` |
 | **`post_b` (final, 1080p std)** | 83 | 94 | 13,824 | 16,156 | 0 / 0 | 604 `v_mac_f32`, 65 `s_buffer_load_dwordx8`, 36 `ds_read2_b32`, 116 `v_exp_f32`, 117 `v_log_f32` (tile fill + NativeAA fallback), 0 legacy f16 |
 | round-1 single-pass `lite_postpass_fast.hlsl` | 84 | 90 | 5,120 | 43,076 | 0 / 0 | 2064 `v_pk_fma_f16`, 1062 `s_bfe`, 139 `v_rndne_f32`, 204 `v_cvt_f32_f16`, 69 `v_log_f32`, 58 `v_exp_f32` |
-| `vega_gfx9/lite_postpass_vega.hlsl` | 87 | 102 | 9,728 | 39,404 | 0 / 0 | exact FP32 reference |
+| `fp32_exact/lite_postpass_vega.hlsl` | 87 | 102 | 9,728 | 39,404 | 0 / 0 | exact FP32 reference |
 | `reimpl412_lite/lite_postpass.hlsl` (stock) | 67 | 98 | 9,728 | 68,304 | 0 / 0 | int8/dot4 emulation |
 
 ### VGPR / ISA targets vs measured

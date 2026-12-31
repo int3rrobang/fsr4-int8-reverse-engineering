@@ -5,7 +5,7 @@ targets, presets, and post-trained weight checkpoints, and separates **internal
 FSR 4 fidelity** from **cross-upscaler Pareto benchmarking**.
 
 The machine-checkable implementation lives in
-[`provider/scripts/grade_model.py`](../provider/scripts/grade_model.py) and is
+[`eval/grade_model.py`](../eval/grade_model.py) and is
 tested by [`tests/test_grade_model.py`](../tests/test_grade_model.py).
 
 ---
@@ -32,7 +32,7 @@ tested by [`tests/test_grade_model.py`](../tests/test_grade_model.py).
 4. **Calibrated continuous anchor (`FovVideoVDP JOD`):** When a continuous
    perceptual score is needed, use `FovVideoVDP JOD` (`10.0` = identical to
    reference; `-1.0 JOD` ≈ 75% observer preference for reference), already
-   wired into [`provider/scripts/verify_dll.py`](../provider/scripts/verify_dll.py).
+   wired into [`eval/verify_dll.py`](../eval/verify_dll.py).
 5. **No silent inflation on missing axes:** If an optional axis (such as
    `idle_shim` or `motion_hf_ratio`) was not measured, the grader marks the
    result **`provisional`** and lists the unmeasured axes.
@@ -113,7 +113,7 @@ native-resolution ground truth**:
 
 ```powershell
 # Grade from verify_dll.py + motion_metrics.json + idle shimmer probe:
-python provider/scripts/grade_model.py \
+python eval/grade_model.py \
     --verify-json path/to/verify_report.json \
     --motion-json path/to/motion_metrics.json --motion-leg v2_stock_gg \
     --idle-shim 0.00063 --ms 5.94

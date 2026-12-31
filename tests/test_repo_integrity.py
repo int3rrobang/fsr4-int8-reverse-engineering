@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS_DIR = REPO_ROOT / "provider" / "scripts"
+EVAL_DIR = REPO_ROOT / "eval"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # Split literals keep this test file itself free of the audited strings.
@@ -33,7 +33,7 @@ PRIVACY_SKIP_PREFIXES = (
 class TestRepoIntegrity(unittest.TestCase):
     def test_correctness_taxonomy_self_test(self):
         proc = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / "correctness_taxonomy.py")],
+            [sys.executable, str(EVAL_DIR / "correctness_taxonomy.py")],
             capture_output=True, text=True,
         )
         self.assertEqual(proc.returncode, 0, f"correctness_taxonomy self-test failed:\n{proc.stdout}\n{proc.stderr}")

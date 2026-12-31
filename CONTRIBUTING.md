@@ -12,7 +12,7 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
    ```
 2. Run the GPU verifier & per-pass timer (`ffx_oracle.exe` is built alongside `ffx411_smoke.exe`), optionally under the target's `--tier` (`exact` / `inexact` / `approximate`). Suites: `--suite legacy` (14 synthetic cases), `dev` (6), `heldout` (10), `real` (4 HDR-FLIP clips), or `all` (34). The JSON report auto-captures the GPU PCI ID, driver version, VRAM/UMA, OS/runtime and DXC version, plus `report_schema_version: 1`, `git_sha`, `release_tag`, `target_id`, `stable_power_active`, `warmup_frames`, `measured_frames`, and a deterministic `suite_hash` over the ordered case list:
    ```powershell
-   python provider/scripts/verify_dll.py `
+   python eval/verify_dll.py `
      --dll provider/host/build_lite_1080/Release/amd_fidelityfx_upscaler_dx12.dll `
      --target generic --stable-power `
      --json-out gpu_report.json
@@ -20,7 +20,7 @@ If you have a D3D12 SM 6.6 GPU (AMD RDNA 1/2/3/4, Vega 56/64/VII, NVIDIA Turing/
    **No Python installed?** Download `fsr4-bench-<tag>.zip` from the release, unzip, run `run_report.bat` (Windows PowerShell only), and attach the generated `gpu_report.md`.
 3. Validate the report and generate a PR-ready Markdown table (also checks for leaked local paths, schema v1 fields, `suite_hash`, and tier/speedup compliance):
    ```powershell
-   python provider/scripts/validate_report.py gpu_report.json --target generic --markdown
+   python tools/report/validate_report.py gpu_report.json --target generic --markdown
    ```
 4. Open an Issue or PR sharing `gpu_report.json` and the summary table.
 
@@ -37,7 +37,7 @@ Start with exact wins (layout/LDS/wave/schedule), and freely explore `inexact`/`
      --tier exact \
      --copy-pass FFX_FSR4_PASS_2
    ```
-   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/vega_gfx9/target.json`](provider/shaders/targets/vega_gfx9/target.json), canonical name `fp32-exact`, aliases `vega-opt` / `vega_gfx9`) declares `"accuracy_tier": "exact" | "inexact" | "approximate"` and `"t18_layout": "std" | "vega_fp32" | "vega_fast"`.
+   - `target.json` (`"schema": "fsr4_lite_target_v1"`, see [`provider/shaders/targets/fp32_exact/target.json`](provider/shaders/targets/fp32_exact/target.json), canonical name `fp32-exact`, aliases `vega-opt` / `vega_gfx9`) declares `"accuracy_tier": "exact" | "inexact" | "approximate"` and `"t18_layout": "std" | "vega_fp32" | "vega_fast"`.
    - **`release_default`:** scaffolded community/experimental targets default to `"release_default": false` — CI builds them, but `release-dlls.yml` ships only targets that explicitly opt in. Set `"release_default": true` only for verified shipping targets (builtins: `generic`, `fp32-exact`, `vega-fast`; non-release: `vega-fix` superseded, `vega-fp16` experimental).
    - Override HLSL files must support `LITE_K=1,2,4`, `LITE_UP=0,1`, `FFX_MLSR_COLORSPACE=0..3`, odd output heights, and NativeAA `1.0×`.
    - `README.md` records the target GPU(s), measured speedups, and any architecture-specific notes or compiler traps.
@@ -51,7 +51,7 @@ Start with exact wins (layout/LDS/wave/schedule), and freely explore `inexact`/`
 
 ## PR Requirements
 
-- **Accuracy tier:** Shipping targets must pass `provider/scripts/verify_dll.py` under their declared `--tier` (`matrix_passed=true`, `badexp=0`):
+- **Accuracy tier:** Shipping targets must pass `eval/verify_dll.py` under their declared `--tier` (`matrix_passed=true`, `badexp=0`):
   - `exact` — `0` mismatched bytes vs baseline.
   - `inexact` — `psnr_db >= 48`, `|signed_bias| <= 0.005`, `q_corr >= 0.9999`, `p999_abs_diff <= 0.02`, `border_max_abs_diff <= 0.05`, plus temporal stability. First-class GPU target.
   - `approximate` — the V3/V6 **3-verdict ladder** (`sanity` / `target` / `--baseline` `no-regression`):

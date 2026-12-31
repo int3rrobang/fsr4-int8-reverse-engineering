@@ -7,7 +7,7 @@
 #include "vk_provider.h"
 
 #include "../common/frame_policy.h"
-#include "../host/runtime_config.h"
+#include "../common/runtime_config.h"
 #include "pass_table.h"
 
 #include <cstdio>

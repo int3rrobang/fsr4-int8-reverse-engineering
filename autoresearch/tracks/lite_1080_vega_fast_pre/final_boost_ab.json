@@ -1,6 +1,6 @@
 {
   "shader": "autoresearch\\tracks\\lite_1080_vega_fast_pre\\pre_rev_411_fast.hlsl",
-  "ref_shader": "provider\\shaders\\targets\\vega_gfx9\\pre_rev_411_vega.hlsl",
+  "ref_shader": "provider\\shaders\\targets\\fp32_exact\\pre_rev_411_vega.hlsl",
   "defines": "",
   "ref_defines": "",
   "dispatch": "120,68,1",

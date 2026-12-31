@@ -41,7 +41,7 @@ Then jump straight to Step 3 with `--fixtures-dir .fixtures`.
      --fixtures-dir <fixtures_dir> --all-fixtures --stable-power --pairs 5
    ```
    *(Enable Windows Developer Mode for `--stable-power` — e.g. `python autoresearch/bootstrap.py --enable-dev-mode` — or use `nvidia-smi -lgc <MHz>` on NVIDIA. If `--stable-power` is unavailable, `chain_bench` and `eval.py` warn once and keep running unlocked. Pass `--adapter <substring>` on multi-GPU systems.)*
-4. **Promote winners** into `provider/shaders/targets/<arch>/` (see [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](../.agents/skills/fsr4-autoresearch/SKILL.md)) and verify end-to-end with `provider/scripts/verify_dll.py`.
+4. **Promote winners** into `provider/shaders/targets/<arch>/` (see [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`.agents/skills/fsr4-autoresearch/SKILL.md`](../.agents/skills/fsr4-autoresearch/SKILL.md)) and verify end-to-end with `eval/verify_dll.py`.
 
 ### Live-driver proxy stats (`vk_shader_stats`)
 

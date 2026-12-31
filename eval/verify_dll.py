@@ -35,9 +35,13 @@ from typing import Any
 import numpy as np
 
 HERE = Path(__file__).resolve()
-PUBLIC_ROOT = HERE.parent.parent
-HOST_DIR = HERE.parent / "host"
-VK_DIR = HERE.parent / "vk"
+REPO_ROOT = HERE.parents[1]
+PROVIDER_DIR = REPO_ROOT / "provider"
+HOST_DIR = PROVIDER_DIR / "host"
+VK_DIR = PROVIDER_DIR / "vk"
+SCRIPTS_DIR = PROVIDER_DIR / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
 SCHEMA = "fsr4_gpu_verify_v1"
 REPORT_SCHEMA_VERSION = 1
@@ -72,7 +76,7 @@ def _default_git_sha() -> str:
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
-            cwd=PUBLIC_ROOT,
+            cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             timeout=5,
@@ -105,7 +109,7 @@ def collect_environment(dxc: str | None = None, runner: str | None = None,
     """Privacy-free host environment metadata for the JSON report."""
     dxc_version: str | None = None
     try:
-        import dxc_cache  # same directory; optional when imported standalone
+        import dxc_cache  # provider/scripts; optional when imported standalone
         dxc_path = dxc_cache.find_dxc(dxc)
         if dxc_path:
             dxc_version = _parse_dxc_version(dxc_cache.dxc_version_id(dxc_path))
@@ -205,7 +209,7 @@ def load_flip_evaluator(flip_pkg: str | None):
     env_dir = os.environ.get("FLIP_PKG_DIR")
     if env_dir:
         candidates.append(Path(env_dir))
-    candidates.append(PUBLIC_ROOT.parent / DEFAULT_FLIP_REL)
+    candidates.append(REPO_ROOT / DEFAULT_FLIP_REL)
     for cand in candidates:
         if cand.is_dir():
             sys.path.insert(0, str(cand))
@@ -1834,7 +1838,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.clips_dir
         else Path(os.environ["FSR411_CLIPS_DIR"])
         if os.environ.get("FSR411_CLIPS_DIR")
-        else PUBLIC_ROOT.parent / DEFAULT_CLIPS_REL
+        else REPO_ROOT / DEFAULT_CLIPS_REL
     )
     gt_dir: Path | None = Path(args.gt_dir) if args.gt_dir else (clips_dir if args.compare_gt else None)
     if gt_dir is not None and not gt_dir.is_dir():
@@ -1852,7 +1856,7 @@ def main(argv: list[str] | None = None) -> int:
     lock_path = (
         Path(args.lock_file)
         if args.lock_file
-        else PUBLIC_ROOT / "autoresearch" / ".gpu.lock"
+        else REPO_ROOT / "autoresearch" / ".gpu.lock"
     )
 
     cases: list[dict[str, Any]] = []

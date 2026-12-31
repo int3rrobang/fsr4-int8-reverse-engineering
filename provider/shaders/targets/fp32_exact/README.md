@@ -22,7 +22,7 @@ python provider/scripts/build_412_lite_dll.py --target vega-opt --dll <4.1.2 Lit
 |---|---|---|
 | NVIDIA Turing+/Ada, AMD RDNA2/3/4, Intel Arc | `--target generic` (`reimpl412_lite/`) | Native hardware `dot4add_i8packed` is ~4× faster than FP32 FMA; keeps compact 27 KB `t18`. |
 | AMD Vega / GCN5 / RDNA 1 (legacy drop-in, original `t18`, non-release) | `--target vega-fix` (`reimpl412_lite/` + `FSR4_VEGA_DOT4_DYN`) | Works around the `amdxc64.dll` constant-`dot4` sign-extension bug while keeping the original 27 KB `t18`. Superseded by `fp32-exact`. |
-| **AMD Vega / GCN5 / RDNA 1 / Polaris — fastest exact** | **`--target fp32-exact` (`targets/vega_gfx9/`; aliases `vega-opt`, `vega_gfx9`)** | Replaces software-emulated `dot4` (~7.8× FADD on Vega) with full-rate FP32 `v_mad_f32` (~4.0× FADD) against host-expanded FP32 weights in `t18` (**~2.0× full-frame speedup**, **0 mismatched bytes**, immune to the `dot4` bug). |
+| **AMD Vega / GCN5 / RDNA 1 / Polaris — fastest exact** | **`--target fp32-exact` (`targets/fp32_exact/`; aliases `vega-opt`, `vega_gfx9`)** | Replaces software-emulated `dot4` (~7.8× FADD on Vega) with full-rate FP32 `v_mad_f32` (~4.0× FADD) against host-expanded FP32 weights in `t18` (**~2.0× full-frame speedup**, **0 mismatched bytes**, immune to the `dot4` bug). |
 
 ## Why FP32 matmul is 100% bit-exact for INT8
 

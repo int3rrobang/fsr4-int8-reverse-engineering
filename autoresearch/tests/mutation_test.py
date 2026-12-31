@@ -27,7 +27,7 @@ from typing import Callable
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parents[2]
 EVAL_PY = PUBLIC_ROOT / "autoresearch" / "eval.py"
-VERIFY_PY = PUBLIC_ROOT / "provider" / "scripts" / "verify_dll.py"
+VERIFY_PY = PUBLIC_ROOT / "eval" / "verify_dll.py"
 BUILD_PY = PUBLIC_ROOT / "provider" / "scripts" / "build_412_lite_dll.py"
 BASE_TEMPLATE = PUBLIC_ROOT / "autoresearch" / "tracks" / "lite_1080_exact" / "chain.template.json"
 SHADERS_ROOT = PUBLIC_ROOT / "provider" / "shaders"

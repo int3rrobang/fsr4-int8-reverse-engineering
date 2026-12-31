@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Unit tests for provider/scripts/verify_dll.py accuracy tier gates & summaries."""
+"""Unit tests for eval/verify_dll.py accuracy tier gates & summaries."""
 from __future__ import annotations
 
 import contextlib
@@ -16,6 +16,8 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "provider" / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "eval"))
+sys.path.insert(0, str(REPO_ROOT / "tools" / "report"))
 
 import validate_report as vr  # noqa: E402
 import verify_dll as vd  # noqa: E402

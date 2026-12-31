@@ -134,7 +134,7 @@ class TestTrainingT18(unittest.TestCase):
     def test_locked_ood_scenes_strictly_disjoint_and_r11g11b10_roundtrip(self) -> None:
         import importlib.util
 
-        ood_path = TRAINING_DIR.parent / "provider" / "scripts" / "build_ood_clips.py"
+        ood_path = TRAINING_DIR.parent / "eval" / "build_ood_clips.py"
         spec = importlib.util.spec_from_file_location("build_ood_clips", ood_path)
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)

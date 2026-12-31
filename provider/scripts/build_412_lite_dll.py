@@ -924,7 +924,7 @@ def _prepare():
     vega_mode = "dyn" if target == "vega-fix" else ("fp16" if target == "vega-fp16" else None)
     # Opt-in checkerboard (mode 3) blobs are emitted for the tiled targets that
     # ship matching tile-mapped kernels: generic (std int8 t18), fp32-exact
-    # (vega_fp32 t18, vega_gfx9 overrides), and vega-fast (packed-FP16 t18).
+    # (vega_fp32 t18, fp32_exact overrides), and vega-fast (packed-FP16 t18).
     # vega-fix / vega-fp16 / Full 4.1.1 stay without checker blobs and clamp
     # mode 3 to the full chain at runtime.
     checker_enabled = vega_fast or canonical_target in ("generic", "fp32-exact")

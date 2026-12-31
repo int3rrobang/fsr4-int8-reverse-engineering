@@ -269,8 +269,8 @@ jobs:
           cp provider/host/fsr4_lite.ini.example "$DIST/"
           cp "$RUNNER_TEMP/chain-bench/chain_bench.exe" "$tools/"
           cp "$RUNNER_TEMP/vk-shader-stats/vk_shader_stats.exe" "$tools/"
-          cp provider/scripts/verify_dll.py "$tools/"
-          cp provider/scripts/validate_report.py "$tools/"
+          cp eval/verify_dll.py "$tools/"
+          cp tools/report/validate_report.py "$tools/"
 
           # Optional ASI plugin (built by the host CMake project once the
           # fsr4_reimpl_asi target exists). Additive: never fail when absent.
@@ -288,8 +288,8 @@ jobs:
           BENCH="$STAGE/fsr4-bench"
           mkdir -p "$BENCH/dll/generic" "$BENCH/dll/fp32-exact" "$BENCH/dll/vega-fast"
           cp "$RUNNER_TEMP/host-tools/ffx_oracle.exe" "$BENCH/"
-          cp provider/scripts/run_report.bat provider/scripts/run_report.ps1 "$BENCH/"
-          cp provider/scripts/fsr4-bench-README.txt "$BENCH/README.txt"
+          cp tools/report/run_report.bat tools/report/run_report.ps1 "$BENCH/"
+          cp tools/report/fsr4-bench-README.txt "$BENCH/README.txt"
           cp provider/host/fsr4_lite.ini.example "$BENCH/fsr4_lite.ini.example"
           cp LICENSE NOTICE.md "$BENCH/"
 

@@ -12,8 +12,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = REPO_ROOT / "provider" / "scripts"
+REPORT_TOOLS_DIR = REPO_ROOT / "tools" / "report"
 TARGETS_DIR = REPO_ROOT / "provider" / "shaders" / "targets"
 sys.path.insert(0, str(SCRIPTS_DIR))
+sys.path.insert(0, str(REPORT_TOOLS_DIR))
 
 import build_412_lite_dll as bld  # noqa: E402
 import new_target as nt  # noqa: E402
