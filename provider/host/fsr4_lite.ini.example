@@ -24,7 +24,8 @@
 #   adaptive_checkerboard = reuse_mode 3 + checker_adapt 1 + checker_feather 2
 #   fast_grid             = neural_grid 1 (0.5x strided U-Net + full-res
 #                           PRE/POST_B, fastest flat frame times, no fast-pan
-#                           fallback spike; compiled for vega-fast only)
+#                           fallback spike; compiled for generic (DP4A,
+#                           approximate B-tier) and vega-fast)
 # On targets without compiled checkerboard or fast_grid blobs, requesting an
 # unsupported preset falls back safely to the untouched full chain (mode 0).
 preset = default
@@ -55,16 +56,17 @@ preset = default
 # (leaves the previous output in place; experimental / lossy, default 0)
 #frame_skip = 0
 #
-# neural_grid: 0 = off; 1 = 0.5x strided neural grid (vega-fast only;
+# neural_grid: 0 = off; 1 = 0.5x strided neural grid (generic + vega-fast;
 # takes precedence over reuse_mode when enabled, falls back to 0 elsewhere)
 #neural_grid = 0
 #
 # ghost_guard: optional 3x3 temporal neighborhood clamp PSO for fast_grid POST_B
-# (vega-fast only; 0 = off / zero-overhead untouched POST_B, 1 = 9-tap 3x3 clamp)
+# (generic + vega-fast; 0 = off / untouched POST_B, 1 = 9-tap 3x3 clamp).
+# DEFAULT OFF (0): opt-in only.
 #ghost_guard = 0
 #
-# hist_filter: fast_grid POST_B history resample (vega-fast only; 0 = bilinear
-# baseline, 1 = lap5 phase-weighted 5-tap unsharp; default 1)
+# hist_filter: fast_grid POST_B history resample (generic + vega-fast; 0 = bilinear
+# baseline, 1 = lap5 phase-weighted 5-tap unsharp; default 1 = ON)
 #hist_filter = 1
 #
 # weights: slot index into the DLL's embedded weight tables (multi-slot builds).

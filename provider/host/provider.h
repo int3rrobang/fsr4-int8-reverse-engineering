@@ -36,6 +36,9 @@
 #ifndef FSR411_VEGA_FAST
 #define FSR411_VEGA_FAST 0
 #endif
+#ifndef FSR411_NEURAL_GRID
+#define FSR411_NEURAL_GRID 0
+#endif
 #ifndef FSR411_CHECKER
 #define FSR411_CHECKER 0
 #endif
@@ -645,7 +648,7 @@ private:
     ID3D12PipelineState* checkerWarpPSO_[4][2][4] = {};
     bool checkerShellsBuilt_ = false;
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     // Opt-in 0.5x strided neural grid (fast_grid / FSR411_NEURAL_GRID=1).
     // Shells are created lazily by EnsureGridShells only when enabled; the
     // default and checkerboard paths stay byte-identical.

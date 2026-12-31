@@ -15,7 +15,7 @@
 #if FSR411_LITE_1080 && FSR411_CHECKER
 #include "checker_blobs.h"
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
 #include "grid_blobs.h"
 #endif
 
@@ -120,7 +120,7 @@ void WriteRawUAV(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE h, ID3D12Reso
 }  // namespace
 
 Provider::~Provider() {
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     ReleaseGridShells();
 #endif
     // Extra weight-slot buffers (slot 0 is initializer_, process-lifetime like
@@ -137,7 +137,7 @@ Provider::~Provider() {
     if (tsResolve_) { tsResolve_->Release(); tsResolve_ = nullptr; }
 }
 
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
 void Provider::ReleaseGridShells() {
     for (int cs = 0; cs < 4; ++cs) {
         if (preGridPSO_[cs]) { preGridPSO_[cs]->Release(); preGridPSO_[cs] = nullptr; }
@@ -207,7 +207,7 @@ bool Provider::EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* e
     gridShellsBuilt_ = true;
     return true;
 }
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_NEURAL_GRID
 
 // P4.5: the FFX depth declaration can't be trusted for view creation (live
 // depth is R32G8X24_TYPELESS declared as R32_FLOAT; an R32_FLOAT SRV on it is
@@ -427,7 +427,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
         checkerAdaptThr_ = cfg.checkerAdaptThr;
         checkerFeather_ = cfg.checkerFeather;
 #endif
-#if FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
         neuralGridMode_ = cfg.neuralGrid;
         ghostGuardMode_ = cfg.ghostGuard;
         histFilterMode_ = cfg.histFilter;
@@ -461,11 +461,11 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
     // mode-1 init stay untouched.
     if (checkerMode_ && !EnsureCheckerShells(maxUpW, maxUpH, err)) return false;
 #endif  // FSR411_LITE_1080 && FSR411_CHECKER
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     // Opt-in 0.5x strided neural-grid shells are created lazily when enabled
     // at create time or on a later live UI / fsr4_lite.ini reload.
     if (neuralGridMode_ > 0 && !EnsureGridShells(maxUpW, maxUpH, err)) return false;
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_NEURAL_GRID
     return true;
 }
 
@@ -895,7 +895,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             }
             switch (i) {
                 case 0:
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
                     if (gridActive_ && gridHistTex_)
                         WriteTexSRV(device_, hi, gridHistTex_, DXGI_FORMAT_R10G10B10A2_UNORM);
                     else
@@ -913,7 +913,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                 } break;
                 case 3: WriteTexSRV(device_, hi, b.colorTex, b.colorTex->GetDesc().Format); break;
                 case 4:
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
                     WriteTexSRV(device_, hi, (gridActive_ && recGridTex_) ? recGridTex_ : b.recTex,
                                 DXGI_FORMAT_R8G8B8A8_UNORM);
 #else
@@ -926,7 +926,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
     }
     // ---- post heap (30): UAV12 + SRV18 ----
     {
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
         // Opt-in neural grid (noreproj + R11G11B10F history + rec_grid=half):
         // u4/u5 = steer/recGrid2 UAVs, u1 = gridHist2Tex_ (R11G11B10F),
         // t0/t1/t2 = prev gridHistTex_ (R11G11B10F) / vel / depth, t10 = steer SRV.
@@ -936,7 +936,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
         for (int i = 0; i < 12; ++i) {
             D3D12_CPU_DESCRIPTOR_HANDLE hi = h; hi.ptr += (SIZE_T)descriptorSize_ * i;
             if (i == 1) {
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
                 if (bindGridViews)
                     WriteTexUAV(device_, hi, gridHist2Tex_, DXGI_FORMAT_R10G10B10A2_UNORM);
                 else
@@ -961,7 +961,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
             else if (i == 6) WriteTexUAV(device_, hi, b.recTex,
                                          DXGI_FORMAT_R8G8B8A8_UNORM);
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
             else if (bindGridViews && i == 4) WriteTexUAV(device_, hi, steerTex_,
                                                           DXGI_FORMAT_R8G8B8A8_UNORM);
             else if (bindGridViews && i == 5) WriteTexUAV(device_, hi, recGrid2Tex_,
@@ -981,7 +981,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
                 continue;
             }
             switch (i) {
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
                 case 0:
                     if (bindGridViews) WriteTexSRV(device_, hi, gridHistTex_, DXGI_FORMAT_R10G10B10A2_UNORM);
                     else WriteRawSRV(device_, hi, active_weight_resource());
@@ -1003,7 +1003,7 @@ bool Provider::BuildFrameHeaps(const FrameBindings& b, int ring, std::string* er
 #endif
                 case 3: WriteTexSRV(device_, hi, b.colorTex, b.colorTex->GetDesc().Format); break;
                 case 9: WriteTexSRV(device_, hi, b.reprojTex, DXGI_FORMAT_R16G16B16A16_FLOAT); break;
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
                 case 10:
                     if (bindGridViews) WriteTexSRV(device_, hi, steerTex_, DXGI_FORMAT_R8G8B8A8_UNORM);
                     else WriteRawSRV(device_, hi, active_weight_resource());
@@ -1539,7 +1539,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         if (!EnsureCheckerShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err)) return false;
     }
 #endif
-#if FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     neuralGridMode_ = cfg.neuralGrid;
     ghostGuardMode_ = cfg.ghostGuard;
     histFilterMode_ = cfg.histFilter;
@@ -1657,7 +1657,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     const bool runCas = sharpen && (sharpness > 0.0f);
     const UINT uw8 = (UINT)b.outTex->GetDesc().Width;
     const UINT uh8 = (UINT)b.outTex->GetDesc().Height;
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     // Opt-in 0.5x strided neural grid (noreproj / FSR411_NEURAL_GRID=1):
     // latch before BuildFrameHeaps so POST binds hist2Tex_ u1 + prev hist/vel/depth SRVs.
     {
@@ -1688,7 +1688,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
             gridActive_ = true;
         }
     }
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (!BuildFrameHeaps(b, ring, err, runCas)) return false;
     UseFrameHeaps(ring);
     if (dbgStages_) { if (!TsEnsure(err)) return false; tsSlot_ = 0; }
@@ -1700,7 +1700,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     }
     // Dispatch-start state (creation/zero/prev-POST leaves these UAV):
     // history+recurrent -> SRV for PRE; reproj stays UAV for PRE u3.
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (gridActive_) {
         // 0.5x noreproj + R11G11B10F hist + rec_grid=half PRE.
         Transition(cl, gridHistTex_, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -1728,7 +1728,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
         if (!SetDrsOutputSize(uw8, uh8, err)) return false;
     }
 #if FSR411_LITE_1080
-#if FSR411_VEGA_FAST
+#if FSR411_NEURAL_GRID
     // Grid mode runs the middle passes at the 0.5x neural scale (nw = steerW,
     // nh = steerH); ResolveDispatch then derives workW=align4(gridW) and
     // halfW=align4(gridW)/2 and PatchLiteTensorCb stages tensorSizes[0]/[4].
@@ -1740,7 +1740,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
 #endif
     if (!RecordMiddlePasses(cl, reports, err)) return false;
     if (dbgStageCopy_ && !RecordStageCopy(cl, 1, err)) return false;
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (gridActive_) {
         // Noreproj + R11G11B10F hist + rec_grid=half + 16x16 (1px/thread) POST_B.
         if (!RecordPost(cl, (uw8 + 15) / 16, (uh8 + 15) / 16, 1, err)) return false;
@@ -1813,7 +1813,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
     }
 #endif  // FSR411_LITE_1080 && FSR411_CHECKER
     if (dbgStages_ && !ResolveTimestamps(cl, err)) return false;
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (!gridActive_)
 #endif
     {

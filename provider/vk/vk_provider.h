@@ -26,6 +26,9 @@
 #ifndef FSR411_VEGA_FAST
 #define FSR411_VEGA_FAST 0
 #endif
+#ifndef FSR411_NEURAL_GRID
+#define FSR411_NEURAL_GRID 0
+#endif
 #ifndef FSR411_CHECKER
 #define FSR411_CHECKER 0
 #endif
@@ -132,7 +135,7 @@ private:
     bool ResolvePassDispatch(int passNum, const fsr411_pass_entry& e,
                              uint32_t dx[3], std::string* err) const;
     VkDeviceSize AlignUbo(VkDeviceSize sz, VkDeviceSize align) const;
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     bool EnsureGridShells(VkCommandBuffer cmd, std::string* err);
 #endif
     VkPipeline EnsurePrePipe(int cs, std::string* err);
@@ -147,7 +150,7 @@ private:
     VkPipeline EnsureCheckerWarpPipe(int cs, int parity, int seam, std::string* err);
     VkPipeline EnsureGuardPipe(std::string* err);
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     VkPipeline EnsureGridPrePipe(int cs, std::string* err);
     VkPipeline EnsureGridPostAPipe(std::string* err);
     VkPipeline EnsureGridPostBPipe(int cs, bool gg, bool lap5, std::string* err);
@@ -185,7 +188,7 @@ private:
     VkPipeline checkerWarpPipes_[4][2][4] = {};
     VkPipeline guardPipe_ = VK_NULL_HANDLE;
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     VkPipeline gridPrePipes_[4] = {};
     VkPipeline gridPostAPipe_ = VK_NULL_HANDLE;
     VkPipeline gridPostBPipes_[4] = {};
@@ -231,7 +234,7 @@ private:
     int expoMirrorCur_ = 0;
     bool expoMirrorValid_ = false;
 
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     VkImg steerTex_;
     VkImg recGridTex_;
     VkImg recGrid2Tex_;
