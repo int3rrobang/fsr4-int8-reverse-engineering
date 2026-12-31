@@ -491,6 +491,9 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             std::memcpy(v, rb.mapped, sizeof(v));
             const bool bad = !(v[0] == v[0]);
             guardFull = bad || v[0] > checkerAdaptThr_ || v[1] > 0.25f;
+            if (checkerAdaptLog_)
+                fprintf(stderr, "[checker-guard] f=%u mean=%.5f frac=%.4f max=%.4f full=%d\n",
+                        checkerFrame_, v[0], v[1], v[2], guardFull ? 1 : 0);
         }
     }
     if (guardFull)

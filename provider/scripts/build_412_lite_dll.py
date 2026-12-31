@@ -619,7 +619,7 @@ def spirv_extra_args() -> list[str]:
 
 
 def spirv_unroll_extra_args() -> list[str]:
-    """DXC flags for hot vega-fast shaders that benefit from post-SSA unrolling.
+    """DXC flags for target passes that opt in to post-SSA unrolling.
 
     Extends the explicit legalization/SSA pass list from spirv_extra_args()
     with loop unrolling, scalar replacement and dead-code cleanup. Never uses
@@ -665,29 +665,24 @@ def spirv_unroll_extra_args() -> list[str]:
     ]
 
 
-_HOT_VFAST_UNROLL_PIX = frozenset({
-    "FFX_FSR4_PASS_2",
-    "FFX_FSR4_PASS_4",
-    "FFX_FSR4_PASS_6",
-    "FFX_FSR4_PASS_7",
-    "FFX_FSR4_PASS_25",
-})
+def should_unroll_spirv(job_key: tuple, target_spec: dict | None) -> bool:
+    """Selective post-SSA unroll driven declaratively by target.json.
 
-
-def should_unroll_spirv(job_key: tuple, vega_fast: bool) -> bool:
-    """Selective post-SSA unroll for hot vega-fast FP16 k1/k2 neural/POST_A passes.
-
-    Those five passes drop from ~120 VGPR (2 waves) to <=84 VGPR (3 waves) and
-    eliminate >1,000 scalarized s_buffer_load_dword ops when unrolled, while
-    8K (k=4), checker, reuse, cas, grid, PRE and POST_B stay on base args.
+    A target opts in with "spirv_unroll_passes" (pix_pass names) and
+    "spirv_unroll_scales" (k values; the default/base compile counts as k=1).
+    Targets that omit either key stay on the base legalization pass list.
     """
-    if not vega_fast:
+    if not target_spec:
+        return False
+    passes = set(target_spec.get("spirv_unroll_passes") or ())
+    scales = set(target_spec.get("spirv_unroll_scales") or ())
+    if not passes or not scales:
         return False
     kind = job_key[0]
     if kind == "base":
-        return job_key[1] in _HOT_VFAST_UNROLL_PIX
+        return 1 in scales and job_key[1] in passes
     if kind == "var":
-        return job_key[1] in (1, 2) and job_key[2] in _HOT_VFAST_UNROLL_PIX
+        return job_key[1] in scales and job_key[2] in passes
     return False
 
 
@@ -1501,7 +1496,7 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
             dataclasses.replace(
                 job,
                 args=tuple(a for a in job.args if a not in opt_flags)
-                + (spirv_unroll_args if should_unroll_spirv(job.key, vega_fast) else spirv_args),
+                + (spirv_unroll_args if should_unroll_spirv(job.key, plugin_spec) else spirv_args),
                 out=job.out.with_suffix(".spv"),
                 verify_vega=False,
             )
@@ -2035,7 +2030,8 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
             "target": target,
             "dxc_version": dxc_cache.dxc_version_id(dxc),
             "spirv_args": spirv_extra_args(),
-            **({"spirv_unroll_args": spirv_unroll_extra_args()} if vega_fast else {}),
+            **({"spirv_unroll_args": spirv_unroll_extra_args()}
+               if (plugin_spec or {}).get("spirv_unroll_passes") else {}),
             "shader_count": len(manifest_entries),
             "shaders": manifest_entries,
         }

@@ -93,10 +93,8 @@ jobs:
               "tests/",
           )
           # Vulkan Lite targets whose shaders compile cleanly to SPIR-V.
-          # (fp32-exact currently uses Texture2D<half3> in lite_postpass_vega.hlsl,
-          # which DXC rejects for SPIR-V.)
           vk_lite_supported = [
-              name for name in ("generic", "vega-fast") if name in all_names
+              name for name in ("generic", "fp32-exact", "vega-fast") if name in all_names
           ]
 
           def is_doc_path(p: str) -> bool:

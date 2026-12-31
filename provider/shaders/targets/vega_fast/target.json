@@ -48,5 +48,13 @@
     "FFX_FSR4_PASS_26": "lite_postpass_b_ct32.hlsl"
   },
   "pre_supports_all_scales": true,
-  "has_dot4": false
+  "has_dot4": false,
+  "spirv_unroll_passes": [
+    "FFX_FSR4_PASS_2",
+    "FFX_FSR4_PASS_4",
+    "FFX_FSR4_PASS_6",
+    "FFX_FSR4_PASS_7",
+    "FFX_FSR4_PASS_25"
+  ],
+  "spirv_unroll_scales": [1, 2]
 }
