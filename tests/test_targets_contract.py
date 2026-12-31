@@ -181,10 +181,11 @@ class TestTargetsContract(unittest.TestCase):
         self.assertEqual(vr.resolve_target_tier("vega-fast"), "approximate")
 
     def test_neural_grid_capability_gate_generic_and_vega_fast(self):
-        # FSR411_NEURAL_GRID is the shared capability gate for generic + vega-fast.
+        # FSR411_NEURAL_GRID is the shared capability gate for generic + fp32-exact + vega-fast.
         self.assertTrue(bld.neural_grid_enabled_for("generic", False))
+        self.assertTrue(bld.neural_grid_enabled_for("fp32-exact", False))
         self.assertTrue(bld.neural_grid_enabled_for("vega-fast", True))
-        for other in ("fp32-exact", "vega-fix", "vega-fp16"):
+        for other in ("vega-fix", "vega-fp16"):
             self.assertFalse(bld.neural_grid_enabled_for(other, False))
 
         for rel in ("provider/host/CMakeLists.txt", "provider/vk/CMakeLists.txt"):
@@ -204,7 +205,7 @@ class TestTargetsContract(unittest.TestCase):
         self.assertIn("int ghostGuard = 0;", rt_h)
         self.assertIn("int histFilter = 1;", rt_h)
 
-        pre, posta, postb = bld.grid_shader_sources(False)
+        pre, posta, postb = bld.grid_shader_sources("generic", False)
         self.assertEqual(
             [p.name for p in (pre, posta, postb)],
             ["pre_grid05.hlsl", "lite_postpass_a_grid.hlsl", "lite_postpass_b_grid.hlsl"],
@@ -212,7 +213,18 @@ class TestTargetsContract(unittest.TestCase):
         for p in (pre, posta, postb):
             self.assertTrue(p.is_file(), f"missing generic grid shader {p}")
 
-        v_pre, v_posta, v_postb = bld.grid_shader_sources(True)
+        f_pre, f_posta, f_postb = bld.grid_shader_sources("fp32-exact", False)
+        self.assertEqual(
+            [p.name for p in (f_pre, f_posta, f_postb)],
+            ["pre_grid05_vega.hlsl", "lite_postpass_a_grid_vega.hlsl",
+             "lite_postpass_b_grid.hlsl"],
+        )
+        for p in (f_pre, f_posta):
+            self.assertIn("targets/fp32_exact", p.as_posix())
+        for p in (f_pre, f_posta, f_postb):
+            self.assertTrue(p.is_file(), f"missing fp32-exact grid shader {p}")
+
+        v_pre, v_posta, v_postb = bld.grid_shader_sources("vega-fast", True)
         for p in (v_pre, v_posta, v_postb):
             self.assertIn("targets/vega_fast", p.as_posix())
             self.assertTrue(p.is_file())

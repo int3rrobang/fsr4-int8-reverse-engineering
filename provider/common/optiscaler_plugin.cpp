@@ -219,7 +219,7 @@ void DrawTab(void* /*userData*/) {
         api->SaveSettings(plugin);
     }
     if (ggDisabled) api->Disabled(false);
-    api->ItemTooltip("3x3 temporal neighborhood clamp on the fast_grid history sample (generic and vega-fast). Default OFF (0): opt-in only, not recommended unless you know what you're doing (mainly useful when running stock weights at low resolution).");
+    api->ItemTooltip("3x3 temporal neighborhood clamp on the fast_grid history sample (generic, fp32-exact and vega-fast). Default OFF (0): opt-in only, not recommended unless you know what you're doing (mainly useful when running stock weights at low resolution).");
 
     // fast_grid POST_B history filter toggle (lap5 phase-weighted 5-tap unsharp).
     bool hist = cur.histFilter != 0;

@@ -70,7 +70,8 @@ if(FSR411_BUILD_PROVIDER)
       endif()
       if(FSR411_NEURAL_GRID)
           # Opt-in 0.5x strided neural grid (fast_grid / FSR411_NEURAL_GRID=1)
-          # blobs, emitted for generic and vega-fast by build_412_lite_dll.py.
+          # blobs, emitted for generic, fp32-exact and vega-fast by
+          # build_412_lite_dll.py.
           list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/grid_blobs.cpp")
       endif()
       set(FSR411_DEF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/ffx411.def")

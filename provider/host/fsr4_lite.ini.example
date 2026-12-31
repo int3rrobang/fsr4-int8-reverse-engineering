@@ -56,8 +56,9 @@ preset = default
 # (leaves the previous output in place; experimental / lossy, default 0)
 #frame_skip = 0
 #
-# neural_grid: 0 = off; 1 = 0.5x strided neural grid (generic + vega-fast;
-# takes precedence over reuse_mode when enabled, falls back to 0 elsewhere)
+# neural_grid: 0 = off; 1 = 0.5x strided neural grid (generic + fp32-exact +
+# vega-fast; takes precedence over reuse_mode when enabled, falls back to 0
+# elsewhere)
 #neural_grid = 0
 #
 # ghost_guard: optional 3x3 temporal neighborhood clamp PSO for fast_grid POST_B
@@ -65,8 +66,9 @@ preset = default
 # DEFAULT OFF (0): opt-in only.
 #ghost_guard = 0
 #
-# hist_filter: fast_grid POST_B history resample (generic + vega-fast; 0 = bilinear
-# baseline, 1 = lap5 phase-weighted 5-tap unsharp; default 1 = ON)
+# hist_filter: fast_grid POST_B history resample (generic + fp32-exact +
+# vega-fast; 0 = bilinear baseline, 1 = lap5 phase-weighted 5-tap unsharp;
+# default 1 = ON)
 #hist_filter = 1
 #
 # weights: slot index into the DLL's embedded weight tables (multi-slot builds).

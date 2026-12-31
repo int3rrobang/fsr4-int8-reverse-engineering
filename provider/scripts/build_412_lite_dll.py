@@ -712,16 +712,22 @@ def verify_vega_dxil(dxc, dxbc_path):
 
 def neural_grid_enabled_for(target: str, vega_fast: bool) -> bool:
     """Whether the opt-in 0.5x neural grid (FSR411_NEURAL_GRID) is built."""
-    return bool(vega_fast or target == "generic")
+    return bool(vega_fast or target in ("generic", "fp32-exact"))
 
 
-def grid_shader_sources(vega_fast: bool) -> tuple[Path, Path, Path]:
+def grid_shader_sources(target: str, vega_fast: bool) -> tuple[Path, Path, Path]:
     """PRE / POST_A / POST_B grid shader sources for this target."""
     if vega_fast:
         return (
             SHADERS / "targets/vega_fast/pre_grid05_vega_fast.hlsl",
             SHADERS / "targets/vega_fast/lite_postpass_a_grid_vega_fast.hlsl",
             SHADERS / "targets/vega_fast/lite_postpass_b_grid_vega_fast.hlsl",
+        )
+    if target == "fp32-exact":
+        return (
+            SHADERS / "targets/fp32_exact/pre_grid05_vega.hlsl",
+            SHADERS / "targets/fp32_exact/lite_postpass_a_grid_vega.hlsl",
+            SHADERS / "reimpl412_lite/lite_postpass_b_grid.hlsl",
         )
     return (
         SHADERS / "reimpl412_lite/pre_grid05.hlsl",
@@ -730,7 +736,8 @@ def grid_shader_sources(vega_fast: bool) -> tuple[Path, Path, Path]:
     )
 
 
-def grid_compile_jobs(dxbc_dir: Path, pre_defines_for, vega_flags, vega_fast: bool):
+def grid_compile_jobs(dxbc_dir: Path, pre_defines_for, vega_flags, vega_fast: bool,
+                      target: str = "generic"):
     """Compile jobs for the opt-in 0.5x strided neural grid (PRE/POST_A/POST_B).
 
     PRE (class row stride via FULL_K/FFX_MLSR_RESOLUTION) and POST_A
@@ -740,7 +747,7 @@ def grid_compile_jobs(dxbc_dir: Path, pre_defines_for, vega_flags, vega_fast: bo
     grid/steer dims from b1 and is resolution-agnostic, so one shared set
     covers every class.
     """
-    grid_pre_src, grid_posta_src, grid_postb_src = grid_shader_sources(vega_fast)
+    grid_pre_src, grid_posta_src, grid_postb_src = grid_shader_sources(target, vega_fast)
     jobs = []
     for k in (1, 2, 4):
         for cs in (0, 1, 2, 3):
@@ -1169,6 +1176,7 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
     checker_enabled = ctx["checker_enabled"]
     neural_grid_enabled = ctx["neural_grid_enabled"]
     plugin_spec = ctx["plugin_spec"]
+    canonical_target = plugin_spec["name"] if plugin_spec else target
     dxc = ctx["dxc"]
     cache_dir = ctx["cache_dir"]
     raw_t18 = ctx["raw_t18"]
@@ -1530,7 +1538,8 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
     # t18). Class-dependent PRE/POST_A strides compiled per k=1/2/4;
     # resolution-agnostic POST_B shared.
     if neural_grid_enabled:
-        jobs += grid_compile_jobs(dxbc_dir, pre_defines_for, vega_flags, vega_fast)
+        jobs += grid_compile_jobs(dxbc_dir, pre_defines_for, vega_flags, vega_fast,
+                                  canonical_target)
 
     if is_vk:
         # Same job set, compiled to SPIR-V with the register-shift binding map.

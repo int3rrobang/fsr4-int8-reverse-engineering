@@ -248,7 +248,7 @@ class TestNeuralGridJobs(unittest.TestCase):
     def test_generic_grid_jobs_are_generated_and_spirv_safe(self):
         self.assertTrue(lite_bld.neural_grid_enabled_for("generic", False))
         self.assertTrue(lite_bld.neural_grid_enabled_for("vega-fast", True))
-        self.assertFalse(lite_bld.neural_grid_enabled_for("fp32-exact", False))
+        self.assertTrue(lite_bld.neural_grid_enabled_for("fp32-exact", False))
         self.assertFalse(lite_bld.neural_grid_enabled_for("vega-fix", False))
 
         jobs = lite_bld.grid_compile_jobs(
@@ -304,6 +304,40 @@ class TestNeuralGridJobs(unittest.TestCase):
         self.assertEqual(len(jobs), 31)
         for job in jobs:
             self.assertIn("targets/vega_fast", job.src.as_posix())
+
+    def test_fp32_exact_grid_jobs_and_spirv_safe_shaders(self):
+        jobs = lite_bld.grid_compile_jobs(
+            Path("gen"), lambda k: [f"-DFULL_K={k}"], [], vega_fast=False,
+            target="fp32-exact",
+        )
+        self.assertEqual(len(jobs), 31)
+        keys = {j.key for j in jobs}
+        for k in (1, 2, 4):
+            for cs in (0, 1, 2, 3):
+                self.assertIn(("grid_pre", k, cs), keys)
+            self.assertIn(("grid_posta", k), keys)
+        for cs in (0, 1, 2, 3):
+            for name in ("grid_postb", "grid_postb_gg",
+                         "grid_postb_lap5", "grid_postb_gg_lap5"):
+                self.assertIn((name, cs), keys)
+
+        for job in jobs:
+            src = job.src.as_posix()
+            if job.key[0] == "grid_pre":
+                self.assertIn("targets/fp32_exact/pre_grid05_vega.hlsl", src)
+            elif job.key[0] == "grid_posta":
+                self.assertIn("targets/fp32_exact/lite_postpass_a_grid_vega.hlsl", src)
+            else:
+                self.assertIn("reimpl412_lite/lite_postpass_b_grid.hlsl", src)
+            self.assertTrue(job.src.is_file(), f"missing grid shader {job.src}")
+            self.assertNotIn("-DVEGA_FAST_HISTORY_MODE=2", job.args)
+        for name in ("pre_grid05_vega.hlsl", "lite_postpass_a_grid_vega.hlsl"):
+            src = (REPO_ROOT / "provider" / "shaders" / "targets" / "fp32_exact" / name).read_text(
+                encoding="utf8"
+            )
+            self.assertNotRegex(src, r"Texture2D<\s*half3\s*>")
+            self.assertNotRegex(src, r"RWTexture2D<\s*half4\s*>")
+            self.assertNotRegex(src, r"Texture2D<\s*half4\s*>")
 
 
 class TestVkBackendContracts(unittest.TestCase):

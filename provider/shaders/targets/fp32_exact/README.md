@@ -63,3 +63,20 @@ target don't re-hit the same hardware quirks:
   - **Total 1080p frame:** `64.70 → 31.11 ms` (**2.08×**)
 - **Full compiled DLL (`oracle411`, boost):** `41.08 → 21.16 ms` (**1.94×**) at 1080p Quality; `26.82 → 10.01 ms` (**2.68×**) at 720p Quality.
 - **Live Sponza (`FidelityFX_FSR.exe`, FG off):** `121.14 → 99.65 ms` (`+21.4%` FPS) at 1080p Quality; `93.97 → 76.98 ms` (`+22.1%` FPS) at 720p Quality (`q_corr = 1.000`, `q_resid = 0.0%`, `badexp = 0`).
+
+## Opt-in `fast_grid` (0.5x strided neural grid)
+
+`fp32-exact` also compiles the opt-in 0.5x neural grid (`FSR411_NEURAL_GRID=ON`,
+selected at runtime via the `fast_grid` preset / `neural_grid=1` /
+`FSR411_NEURAL_GRID=1`, default off):
+
+- `pre_grid05_vega.hlsl` — Vega-optimized full-res PRE history / dilation +
+  0.5x strided FP32 stem (same raw stem weights + FP32 biases as
+  `pre_rev_411_vega.hlsl`, history read back `*2` from the R10G10B10A2 grid
+  history, recurrent from the half-res rec grid).
+- `lite_postpass_a_grid_vega.hlsl` — FP32 expanded-weight DW / PW1 / PW2 /
+  residual / CT2D at the 0.5x grid, writing the RGBA8 steer + rec grids.
+- Shared `provider/shaders/reimpl412_lite/lite_postpass_b_grid.hlsl` — full-res
+  bilinear steer composite, colorspaces 0-3, ghost-guard / lap5 variants.
+
+Default `neural_grid=0` stays 100% bit-exact; `fast_grid` is an approximate mode.
