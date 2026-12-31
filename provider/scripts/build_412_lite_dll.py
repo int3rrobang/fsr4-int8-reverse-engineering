@@ -822,6 +822,9 @@ def _prepare():
                     help="Optional multi-slot weight table (repeatable): bake NAME=PATH raw 27,392 B t18 as "
                          "weight slot i; the first entry becomes slot 0 (kT18) and the default. "
                          "Used by the OptiScaler 'Weights' dropdown for instant in-game A/B toggling.")
+    ap.add_argument("--grid-default-slot", default=None, metavar="NAME_OR_INDEX",
+                    help="Weight slot used when neural_grid is active and `weights` is unset in ini/UI/env "
+                         "(name from --weight-slot or integer index; default 0 = first slot / stock)")
     ap.add_argument("--list-targets", action="store_true", help="List available builtin and plugin targets and exit")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON (with --list-targets)")
     ap.add_argument("--vega-fix", action="store_true", help="Alias for --target vega-fix")
@@ -1023,6 +1026,24 @@ def _prepare():
     else:
         weight_slots = [("stock", t18, hashlib.sha256(raw_t18).hexdigest()[:16])]
 
+    # Resolve the build's grid-default weight slot: used at runtime when
+    # neural_grid > 0 (0.5x fast grid) and no explicit weights override exists.
+    grid_default_slot = 0
+    if args.grid_default_slot is not None:
+        slot_names = [n for n, _, _ in weight_slots]
+        if args.grid_default_slot in slot_names:
+            grid_default_slot = slot_names.index(args.grid_default_slot)
+        else:
+            try:
+                grid_default_slot = int(args.grid_default_slot)
+            except ValueError:
+                ap.error(f"--grid-default-slot unknown name/index {args.grid_default_slot!r}; "
+                         f"expected one of {slot_names} or 0..{len(weight_slots)-1}")
+            if not (0 <= grid_default_slot < len(weight_slots)):
+                ap.error(f"--grid-default-slot index {grid_default_slot} out of range; "
+                         f"expected 0..{len(weight_slots)-1}")
+    print(f"  grid-default weight slot: {grid_default_slot} ({weight_slots[grid_default_slot][0]})")
+
     return {
         "args": args,
         "manifest": manifest,
@@ -1044,6 +1065,7 @@ def _prepare():
         "t18": t18,
         "t18_up": t18_up,
         "weight_slots": weight_slots,
+        "grid_default_slot": grid_default_slot,
         "ffx_sdk": ffx_sdk,
     }
 
@@ -1064,6 +1086,7 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
     t18 = ctx["t18"]
     t18_up = ctx["t18_up"]
     weight_slots = ctx["weight_slots"]
+    grid_default_slot = ctx["grid_default_slot"]
     ffx_sdk = ctx["ffx_sdk"]
     is_vk = backend == "vk"
     dxbc_dir = gen / ("spv" if is_vk else "dxbc")
@@ -1416,9 +1439,9 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
     # vega-fast only. PRE (kRowStride via FFX_MLSR_RESOLUTION) and POST_A
     # (LITE_STRIDE_16 / LITE_OFF_S1/S2 via LITE_K) carry class-dependent
     # scratch strides, so they are compiled per class k=1/2/4
-    # (1080/2160/4320): 3x4 PRE cs + 3 POST_A + 4 POST_B cs + 4 POST_B
-    # ghost-guard cs. POST_B reads grid/steer dims from b1 and is
-    # resolution-agnostic, so one shared set covers every class.
+    # (1080/2160/4320): 3x4 PRE cs + 3 POST_A + 8 POST_B cs (bilinear/lap5
+    # history filter x ghost-guard). POST_B reads grid/steer dims from b1 and
+    # is resolution-agnostic, so one shared set covers every class.
     if vega_fast:
         grid_pre_src = SHADERS / "targets/vega_fast/pre_grid05_vega_fast.hlsl"
         grid_posta_src = SHADERS / "targets/vega_fast/lite_postpass_a_grid_vega_fast.hlsl"
@@ -1446,7 +1469,12 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
                 args=tuple(cargs), out=out, verify_vega=False, label=f"grid_posta_k{k}",
             ))
         for cs in (0, 1, 2, 3):
-            for gg, tag, key_name in ((0, "", "grid_postb"), (1, "_gg", "grid_postb_gg")):
+            for gg, lap5, tag, key_name in (
+                (0, 0, "", "grid_postb"),
+                (1, 0, "_gg", "grid_postb_gg"),
+                (0, 1, "_lap5", "grid_postb_lap5"),
+                (1, 1, "_gg_lap5", "grid_postb_gg_lap5"),
+            ):
                 out = dxbc_dir / f"grid_postb{tag}_cs{cs}.dxbc"
                 cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
                          "-O3", "-no-warnings", "-enable-16bit-types",
@@ -1454,6 +1482,7 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
                          "-DVEGA_FAST_DILATE_MODE=1",
                          "-DVEGA_FAST_POST_KERNEL=1",
                          f"-DVEGA_FAST_GHOST_GUARD={gg}",
+                         f"-DVEGA_FAST_HIST_LAP5={lap5}",
                          "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_LOW_RES_MV=1",
                          "-I", str(SHADERS)]
                 jobs.append(dxc_cache.CompileJob(
@@ -1828,6 +1857,10 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
             emit_grid_array(f"fsr411_grid_postb_cs{cs}", blobs_by_key[("grid_postb", cs)])
         for cs in (0, 1, 2, 3):
             emit_grid_array(f"fsr411_grid_postb_gg_cs{cs}", blobs_by_key[("grid_postb_gg", cs)])
+        for cs in (0, 1, 2, 3):
+            emit_grid_array(f"fsr411_grid_postb_lap5_cs{cs}", blobs_by_key[("grid_postb_lap5", cs)])
+        for cs in (0, 1, 2, 3):
+            emit_grid_array(f"fsr411_grid_postb_gg_lap5_cs{cs}", blobs_by_key[("grid_postb_gg_lap5", cs)])
 
         grid_cpp.append('extern "C" const struct fsr411_grid_blob fsr411_grid_pre_blobs[3][4] = {')
         for k in grid_ks:
@@ -1852,6 +1885,16 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
             sym = f"fsr411_grid_postb_gg_cs{cs}"
             grid_cpp.append(f"    {{ {sym}, {sym}_size }},")
         grid_cpp.append("};")
+        grid_cpp.append('extern "C" const struct fsr411_grid_blob fsr411_grid_postb_lap5_blobs[4] = {')
+        for cs in (0, 1, 2, 3):
+            sym = f"fsr411_grid_postb_lap5_cs{cs}"
+            grid_cpp.append(f"    {{ {sym}, {sym}_size }},")
+        grid_cpp.append("};")
+        grid_cpp.append('extern "C" const struct fsr411_grid_blob fsr411_grid_postb_gg_lap5_blobs[4] = {')
+        for cs in (0, 1, 2, 3):
+            sym = f"fsr411_grid_postb_gg_lap5_cs{cs}"
+            grid_cpp.append(f"    {{ {sym}, {sym}_size }},")
+        grid_cpp.append("};")
         (gen / "grid_blobs.cpp").write_text("\n".join(grid_cpp) + "\n", encoding="utf8")
         grid_hdr = [
             "// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
@@ -1862,6 +1905,8 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
             "extern const struct fsr411_grid_blob fsr411_grid_posta_blobs[3];",
             "extern const struct fsr411_grid_blob fsr411_grid_postb_blobs[4];",
             "extern const struct fsr411_grid_blob fsr411_grid_postb_gg_blobs[4];",
+            "extern const struct fsr411_grid_blob fsr411_grid_postb_lap5_blobs[4];",
+            "extern const struct fsr411_grid_blob fsr411_grid_postb_gg_lap5_blobs[4];",
             "#ifdef __cplusplus\n}\n#endif",
             "",
         ]
@@ -1905,6 +1950,12 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
         json.dumps(n) for n, _, _ in weight_slots) + " };")
     slot_lines.append(f"static const int kT18SlotCount = {len(weight_slots)};")
     (gen / "t18_slots.inc").write_text("\n".join(slot_lines) + "\n", encoding="utf8")
+    (gen / "t18_slot_roles.inc").write_text(
+        "/* Generated by build_412_lite_dll.py (--grid-default-slot).\n"
+        " * Weight slot used when no explicit weights override (ini/UI/env) is present\n"
+        " * and neural_grid > 0 (0.5x fast grid); the 1x full grid defaults to slot 0. */\n"
+        f"#define FSR411_T18_GRID_DEFAULT_SLOT {grid_default_slot}\n",
+        encoding="utf8")
     t18_up_lines = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                     f"// t21_lite_up ({len(raw_t18_up)} B) zero-padded to {len(t18_up)} B."]
     emit_c_array("kT18_UP", t18_up, "static const unsigned char", t18_up_lines)

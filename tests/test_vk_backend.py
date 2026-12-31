@@ -213,6 +213,8 @@ class TestVkSpirvProbing(unittest.TestCase):
             ("grid_posta", 1),
             ("grid_postb", 0),
             ("grid_postb_gg", 0),
+            ("grid_postb_lap5", 0),
+            ("grid_postb_gg_lap5", 0),
         ):
             self.assertFalse(lite_bld.should_unroll_spirv(key, True))
         # Non-vega-fast targets always use the base legalization args.

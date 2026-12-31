@@ -151,7 +151,7 @@ def _psnr(a: np.ndarray, b: np.ndarray) -> float:
     return 99.0 if mse < 1e-12 else float(10.0 * np.log10(1.0 / mse))
 
 
-def _acquire_lock(lock_file: Path, timeout_s: float = 600.0):
+def _acquire_lock(lock_file: Path, timeout_s: float = 3600.0):
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     fh = lock_file.open("a+b")
     if os.name == "nt":
@@ -377,7 +377,12 @@ def main() -> int:
     ap.add_argument("--leg", action="append", required=True, help="Candidate leg spec: name=path[::K=V,...]")
     ap.add_argument("--flip-pkg", type=Path, default=Path("downloads/flip_pkg"))
     ap.add_argument("--flip-frames", default="all", help="Comma-separated frame indices for FLIP (default 'all' for 0..N-1)")
-    ap.add_argument("--lock-file", type=Path, default=Path("bench/.gpu-benchmark.lock"))
+    ap.add_argument("--no-gt-flip", action="store_true",
+                    help="Skip the vs-GT FLIP evaluations (the dominant CPU cost; vs_gt PSNR is still computed). Cached under a separate key.")
+    ap.add_argument("--no-temporal", action="store_true",
+                    help="Skip the motion-compensated temporal outlier metrics (alt_strobe/t_mae/warped). Cached under a separate key.")
+    ap.add_argument("--lock-file", type=Path, default=verify_dll.default_gpu_lock_path(),
+                    help="GPU lock held around each oracle run (default: FSR411_GPU_LOCK or %%TEMP%%/fsr4-gpu-benchmark.lock; pass an absolute shared path to serialize across checkouts)")
     ap.add_argument("--cache", type=Path, default=Path("D:/fsr_work/eval_reports/ood_eval_cache.json"),
                     help="Persistent content-addressed metric cache JSON (auto-skips already evaluated (case, ref, leg) pairs)")
     ap.add_argument("--cache-mirror", type=Path, default=None,
@@ -412,6 +417,18 @@ def main() -> int:
     sha_memo: Dict[str, str] = {}
     ref_id = _leg_identity(ref_dll, ref_env, sha_memo)
     leg_ids = {lname: _leg_identity(ldll, lenv, sha_memo) for lname, ldll, lenv in legs}
+
+    opts_tag = ""
+    if args.no_gt_flip or args.no_temporal:
+        opts_tag = f"gt_flip={int(not args.no_gt_flip)},temporal={int(not args.no_temporal)}"
+
+    def _key(csig: str, leg: Optional[Dict[str, Any]] = None) -> str:
+        payload: Dict[str, Any] = {"case_sig": csig, "ref": ref_id}
+        if leg is not None:
+            payload["leg"] = leg
+        if opts_tag:
+            payload["opts"] = opts_tag
+        return _make_key(payload)
 
     cache_path = None if args.no_cache else args.cache
     cache_mirror = None if args.no_cache else args.cache_mirror
@@ -511,13 +528,13 @@ def main() -> int:
                 cs = int(flags[i + 1])
         is_linear = (cs == 0)
         csig = _case_signature(cname, case["render"], case["output"], flags, n_frames, flip_idxs, cdir, gt_dir)
-        rkey = _make_key({"case_sig": csig, "ref": ref_id})
+        rkey = _key(csig)
 
         cached_ref = None if (args.no_cache or args.refresh_cache) else cache["refs"].get(rkey)
         missing_legs: List[Tuple[str, str, Dict[str, str]]] = []
         cached_legs: Dict[str, Dict[str, Any]] = {}
         for lname, ldll, lenv in legs:
-            lkey = _make_key({"case_sig": csig, "ref": ref_id, "leg": leg_ids[lname]})
+            lkey = _key(csig, leg_ids[lname])
             cent = None if (args.no_cache or args.refresh_cache) else cache["legs"].get(lkey)
             if cent is not None:
                 cached_legs[lname] = cent["metrics"]
@@ -599,8 +616,21 @@ def main() -> int:
             r_dom = [_mulaw(ref_frames[f]) if is_linear else np.clip(ref_frames[f], 0.0, 1.0) for f in range(n_frames)]
             ref_d_temp = float(np.mean([np.abs(r_dom[f] - r_dom[f - 1]).mean() for f in range(max(4, 1), n_frames)]))
             rw, rh = (int(v) for v in case["render"].split("x"))
-            ref_mv_frames = _load_clip_mv_upsampled(cdir, n_frames, rw, rh, ow, oh)
-            ref_out = _compute_temporal_outliers(r_dom, ref_mv_frames, None)
+            if args.no_temporal:
+                ref_out = {k: None for k in ("d_temp_p99", "alt_strobe_p99", "t_mae_p99", "alt_strobe_warped_p99")}
+            elif cached_ref is not None and all(
+                cached_ref.get(k) is not None
+                for k in ("ref_d_temp_p99", "ref_alt_strobe_p99", "ref_t_mae_p99", "ref_alt_strobe_warped_p99")
+            ):
+                ref_out = {
+                    "d_temp_p99": cached_ref["ref_d_temp_p99"],
+                    "alt_strobe_p99": cached_ref["ref_alt_strobe_p99"],
+                    "t_mae_p99": cached_ref["ref_t_mae_p99"],
+                    "alt_strobe_warped_p99": cached_ref["ref_alt_strobe_warped_p99"],
+                }
+            else:
+                ref_mv_frames = _load_clip_mv_upsampled(cdir, n_frames, rw, rh, ow, oh)
+                ref_out = _compute_temporal_outliers(r_dom, ref_mv_frames, None)
 
             gt_frames: Optional[List[np.ndarray]] = None
             ref_gt_flip_mean: Optional[float] = None
@@ -705,8 +735,11 @@ def main() -> int:
                 flip_stats_ref = [_eval_pair_flip(fe, ref_frames[f], lframes[f], cs) for f in flip_idxs]
                 flips_ref = [s[0] for s in flip_stats_ref]
                 l_dom = [_mulaw(lframes[f]) if is_linear else np.clip(lframes[f], 0.0, 1.0) for f in range(n_frames)]
-                l_mv_frames = _load_clip_mv_upsampled(cdir, n_frames, rw, rh, ow, oh)
-                l_out = _compute_temporal_outliers(l_dom, l_mv_frames, None)
+                if args.no_temporal:
+                    l_out = {k: None for k in ("d_temp_p99", "alt_strobe_mean", "alt_strobe_p99", "t_mae_mean", "t_mae_p99", "alt_strobe_warped_mean", "alt_strobe_warped_p99")}
+                else:
+                    l_mv_frames = _load_clip_mv_upsampled(cdir, n_frames, rw, rh, ow, oh)
+                    l_out = _compute_temporal_outliers(l_dom, l_mv_frames, None)
                 psnrs_ref = [_psnr(l_dom[f], r_dom[f]) for f in range(n_frames)]
                 lhfs = [_lap_hf_mean(lframes[f], is_linear) for f in range(n_frames)]
                 hf_ratio = float(np.mean(lhfs[2:])) / max(ref_hf_settled, 1e-8)
@@ -717,10 +750,11 @@ def main() -> int:
                 gt_flip_p995: Optional[float] = None
                 gt_psnr_mean: Optional[float] = None
                 if gt_frames is not None:
-                    gt_stats = [_eval_pair_flip(fe, gt_frames[f], lframes[f], cs) for f in flip_idxs]
-                    gt_flip_mean = float(np.mean([s[0] for s in gt_stats]))
-                    gt_flip_p99 = float(np.mean([s[1] for s in gt_stats]))
-                    gt_flip_p995 = float(np.mean([s[2] for s in gt_stats]))
+                    if not args.no_gt_flip:
+                        gt_stats = [_eval_pair_flip(fe, gt_frames[f], lframes[f], cs) for f in flip_idxs]
+                        gt_flip_mean = float(np.mean([s[0] for s in gt_stats]))
+                        gt_flip_p99 = float(np.mean([s[1] for s in gt_stats]))
+                        gt_flip_p995 = float(np.mean([s[2] for s in gt_stats]))
                     gt_psnrs = [
                         _psnr(l_dom[f], _mulaw(gt_frames[f]) if is_linear else np.clip(gt_frames[f], 0.0, 1.0))
                         for f in range(2, n_frames)
@@ -752,7 +786,7 @@ def main() -> int:
                 }
                 case_rec["legs"][lname] = m
                 if cache_path is not None:
-                    lkey = _make_key({"case_sig": csig, "ref": ref_id, "leg": leg_ids[lname]})
+                    lkey = _key(csig, leg_ids[lname])
                     cache["legs"][lkey] = {
                         "case_name": cname,
                         "leg_name": lname,

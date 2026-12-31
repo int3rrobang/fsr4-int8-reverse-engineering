@@ -2,18 +2,20 @@
 # SPDX-License-Identifier: MIT
 """Download & pack a multi-scene Linear HDR subset of S2R-HDR (ICLR 2026, CC-BY 4.0).
 
-S2R-HDR (`iimmortall/S2R-HDR` on Hugging Face) provides 500 Unreal Engine 5
-dynamic 1080p sequences (24 frames each) in radiometric linear HDR EXR with
-per-frame UE5 NDC optical flow (`flow/*.exr`) and metric linear depth
+S2R-HDR (Hugging Face datasets `iimmortall/S2R-HDR` with scenes `scene_0..499`
+and `iimmortall/S2R-HDR-2` with scenes `scene_500..999`) provides 1000 Unreal
+Engine 5 dynamic 1080p sequences (24 frames each) in radiometric linear HDR EXR
+with per-frame UE5 NDC optical flow (`flow/*.exr`) and metric linear depth
 (`depth/*.exr`), spanning indoor/outdoor environments, daylight/twilight/night
 lighting, animated pedestrians/animals/vehicles, and Local/Full Motion modes.
+By default the scene pool merges both repos (`--repos` selects them).
 
 Only `img/`, `flow/`, and `depth/` are downloaded (~300 MB/scene; `diffuse/`
 and `normal/` are skipped). Packing converts each 24-frame scene into
 memory-mapped fp16 `.npy` arrays (`rgb.npy`, `mv_px.npy`, `inv_depth.npy`) so
 random 256x256 crops load in <0.2 ms during Colab BPTT training, and verifies
-the exact UE5 NDC flow warp convention on the first packed scene (fails closed
-if warped MAE is not substantially lower than no-warp MAE).
+the exact UE5 NDC flow warp convention on every packed scene (highest-motion
+frame pair, fails closed if warped MAE does not beat no-warp MAE).
 
 Verified S2R-HDR -> FSR4 conversions (empirically tested on `scene_0_FM`):
   - `img/*.exr`: linear HDR RGB (`np.maximum(rgb, 0.0)`, clamped to `64000.0`).
@@ -28,6 +30,8 @@ Verified S2R-HDR -> FSR4 conversions (empirically tested on `scene_0_FM`):
 Example (Colab L4):
   python training/prepare_s2r_hdr.py --out /content/data/s2r_hdr \\
       --train-scenes 30 --val-scenes 4 --workers 8 --delete-exr
+  python training/prepare_s2r_hdr.py --out /content/data/s2r_hdr2 \\
+      --repos iimmortall/S2R-HDR-2 --train-scenes 100 --val-scenes 0 --delete-exr
 """
 from __future__ import annotations
 
@@ -46,7 +50,24 @@ import numpy as np
 
 HF_REPO_ID = "iimmortall/S2R-HDR"
 HF_API_TREE = f"https://huggingface.co/api/datasets/{HF_REPO_ID}/tree/main"
+DEFAULT_REPOS = (HF_REPO_ID, "iimmortall/S2R-HDR-2")
 CATEGORIES = ("FM", "FM_Shake", "LM", "LM_Shake")
+
+
+def hf_api_tree(repo_id: str) -> str:
+    if repo_id == HF_REPO_ID:
+        return HF_API_TREE
+    return f"https://huggingface.co/api/datasets/{repo_id}/tree/main"
+
+
+def list_repo_scenes(repo_id: str) -> List[str]:
+    """Return top-level `scene_*` directory names listed in a Hugging Face dataset repo."""
+    top = json.loads(urllib.request.urlopen(hf_api_tree(repo_id), timeout=30).read())
+    return [
+        x["path"]
+        for x in top
+        if x.get("type") == "directory" and x["path"].startswith("scene_") and "/" not in x["path"]
+    ]
 
 
 def read_exr_rgb(path: Path) -> np.ndarray:
@@ -167,43 +188,68 @@ def select_stratified_scenes(all_scenes: List[str], n_train: int, n_val: int) ->
     return train_scenes, val_scenes
 
 
-def verify_scene_warp(rgb: np.ndarray, mv_px: np.ndarray) -> Tuple[float, float]:
-    """Verify backward warp MAE (f0 -> f1 using mv_px[1]) beats no-warp MAE in MuLaw domain."""
+def _verify_scene_warp_detail(rgb: np.ndarray, mv_px: np.ndarray) -> Tuple[float, float, float, float]:
+    """Verify backward warp MAE beats no-warp MAE in MuLaw domain on the highest-motion frame pair.
+
+    Evaluates every consecutive frame pair at half resolution and reports the pair with the
+    largest mean flow magnitude, so the UE5 NDC convention is tested where it is most
+    discriminative (low-motion scenes still catch sign/scale/axis mistakes). Returns
+    `(no_warp_mulaw_mae, warp_mulaw_mae, mean_flow_px, moving_frac)` where `moving_frac` is the
+    fraction of valid pixels with >= 1 px full-res motion on that pair.
+    """
     def _mu(x: np.ndarray) -> np.ndarray:
         return 0.1174 * np.log1p(150.0 * np.maximum(x.astype(np.float32), 0.0))
 
-    m0 = _mu(rgb[0, ::2, ::2])
-    m1 = _mu(rgb[1, ::2, ::2])
-    mv1 = mv_px[1, ::2, ::2].astype(np.float32) * 0.5
-    h, w = m0.shape[:2]
+    n = min(rgb.shape[0], mv_px.shape[0])
+    if n < 2:
+        raise RuntimeError("verify_scene_warp needs at least 2 frames")
+    mu = _mu(rgb[:n, ::2, ::2])
+    h, w = mu.shape[1:3]
     yy, xx = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
-    mx = xx + mv1[..., 0]
-    my = yy + mv1[..., 1]
-    x0 = np.clip(np.floor(mx).astype(np.int32), 0, w - 1)
-    y0 = np.clip(np.floor(my).astype(np.int32), 0, h - 1)
-    x1 = np.clip(x0 + 1, 0, w - 1)
-    y1 = np.clip(y0 + 1, 0, h - 1)
-    fx = np.clip(mx - x0, 0.0, 1.0)[..., None]
-    fy = np.clip(my - y0, 0.0, 1.0)[..., None]
-    warped = (
-        m0[y0, x0] * (1.0 - fx) * (1.0 - fy)
-        + m0[y0, x1] * fx * (1.0 - fy)
-        + m0[y1, x0] * (1.0 - fx) * fy
-        + m0[y1, x1] * fx * fy
-    )
-    valid = (mx >= 16) & (mx < w - 16) & (my >= 16) & (my < h - 16)
-    no_warp = float(np.abs(m1[valid] - m0[valid]).mean())
-    with_warp = float(np.abs(m1[valid] - warped[valid]).mean())
+    best = (0.0, 0.0, -1.0, 0.0)
+    for i in range(1, n):
+        mv = mv_px[i, ::2, ::2].astype(np.float32) * 0.5
+        mx = xx + mv[..., 0]
+        my = yy + mv[..., 1]
+        valid = (mx >= 16) & (mx < w - 16) & (my >= 16) & (my < h - 16)
+        abs_mv = np.abs(mv[valid])
+        flow_px = float(abs_mv.mean())
+        if flow_px <= best[2]:
+            continue
+        moving_frac = float((abs_mv >= 0.5).mean())
+        m0 = mu[i - 1]
+        m1 = mu[i]
+        x0 = np.clip(np.floor(mx).astype(np.int32), 0, w - 1)
+        y0 = np.clip(np.floor(my).astype(np.int32), 0, h - 1)
+        x1 = np.clip(x0 + 1, 0, w - 1)
+        y1 = np.clip(y0 + 1, 0, h - 1)
+        fx = np.clip(mx - x0, 0.0, 1.0)[..., None]
+        fy = np.clip(my - y0, 0.0, 1.0)[..., None]
+        warped = (
+            m0[y0, x0] * (1.0 - fx) * (1.0 - fy)
+            + m0[y0, x1] * fx * (1.0 - fy)
+            + m0[y1, x0] * (1.0 - fx) * fy
+            + m0[y1, x1] * fx * fy
+        )
+        no_warp = float(np.abs(m1[valid] - m0[valid]).mean())
+        with_warp = float(np.abs(m1[valid] - warped[valid]).mean())
+        best = (no_warp, with_warp, flow_px, moving_frac)
+    return best
+
+
+def verify_scene_warp(rgb: np.ndarray, mv_px: np.ndarray) -> Tuple[float, float]:
+    """Verify backward warp MAE beats no-warp MAE in MuLaw domain on the highest-motion frame pair."""
+    no_warp, with_warp, _, _ = _verify_scene_warp_detail(rgb, mv_px)
     return no_warp, with_warp
 
 
 def _download_and_pack_scene(
     scene: str,
     split: str,
+    repo_id: str,
     out_root: Path,
     raw_cache: Path,
     delete_exr: bool,
-    verify_warp: bool,
 ) -> dict:
     from huggingface_hub import snapshot_download
 
@@ -214,7 +260,7 @@ def _download_and_pack_scene(
 
     local_raw = raw_cache / scene
     snapshot_download(
-        repo_id=HF_REPO_ID,
+        repo_id=repo_id,
         repo_type="dataset",
         allow_patterns=[f"{scene}/img/*.exr", f"{scene}/flow/*.exr", f"{scene}/depth/*.exr"],
         local_dir=str(raw_cache),
@@ -243,12 +289,24 @@ def _download_and_pack_scene(
         dp = read_exr_rgb(depth_files[i])
         inv_d[i] = convert_s2r_depth_to_inv(dp).astype(np.float16)
 
-    warp_info = {}
-    if verify_warp:
-        nw, ww = verify_scene_warp(rgb, mv_px)
-        warp_info = {"no_warp_mulaw_mae": round(nw, 5), "warp_mulaw_mae": round(ww, 5)}
-        if nw > 0.005 and ww >= nw * 0.85:
-            raise RuntimeError(f"Warp verification failed on {scene}: no_warp={nw:.5f} vs warp={ww:.5f}")
+    nw, ww, flow_px, moving_frac = _verify_scene_warp_detail(rgb, mv_px)
+    warp_info = {
+        "no_warp_mulaw_mae": round(nw, 5),
+        "warp_mulaw_mae": round(ww, 5),
+        "mean_flow_px": round(flow_px, 3),
+        "moving_frac": round(moving_frac, 4),
+    }
+    # Fail closed where the scene carries enough motion evidence to test the UE5 NDC convention:
+    # substantial global motion (>= 5 px mean flow) must cut MAE by >= 15%; moderate motion with
+    # >= 10% moving pixels must at least improve. Near-static or sparse-motion scenes (e.g. LM with
+    # a small moving object over a static background) carry no convention signal; metrics only.
+    max_ratio = 0.85 if flow_px >= 5.0 else 1.0
+    has_evidence = flow_px >= 5.0 or (flow_px >= 0.5 and moving_frac >= 0.10)
+    if has_evidence and nw > 0.005 and ww >= nw * max_ratio:
+        raise RuntimeError(
+            f"Warp verification failed on {scene}: no_warp={nw:.5f} vs warp={ww:.5f} "
+            f"(mean_flow={flow_px:.2f}px, moving_frac={moving_frac:.3f}, max_ratio={max_ratio})"
+        )
 
     dst_dir.mkdir(parents=True, exist_ok=True)
     np.save(dst_dir / "rgb.npy", rgb)
@@ -257,6 +315,7 @@ def _download_and_pack_scene(
     meta = {
         "scene": scene,
         "split": split,
+        "repo": repo_id,
         "frames": n,
         "hw": [h, w],
         "p50_linear": round(float(np.median(rgb[0])), 5),
@@ -274,14 +333,28 @@ def _download_and_pack_scene(
 def main() -> int:
     ap = argparse.ArgumentParser(description="Download and pack a stratified multi-scene subset of S2R-HDR.")
     ap.add_argument("--out", type=Path, required=True, help="Output root for packed train/ and val/ scenes")
+    ap.add_argument(
+        "--repos",
+        "--repo",
+        dest="repos",
+        nargs="+",
+        default=list(DEFAULT_REPOS),
+        help=f"Hugging Face dataset repos to pull from (default: {' '.join(DEFAULT_REPOS)})",
+    )
     ap.add_argument("--train-scenes", type=int, default=30)
     ap.add_argument("--val-scenes", type=int, default=4)
     ap.add_argument("--workers", type=int, default=4, help="Parallel scenes to download & pack")
     ap.add_argument("--delete-exr", action="store_true", help="Remove raw EXR files after packing each scene")
     args = ap.parse_args()
 
-    top = json.loads(urllib.request.urlopen(HF_API_TREE, timeout=30).read())
-    all_scenes = [x["path"] for x in top if x.get("type") == "directory" and x["path"].startswith("scene_")]
+    scene_repo: Dict[str, str] = {}
+    for repo_id in args.repos:
+        repo_scenes = list_repo_scenes(repo_id)
+        new = [s for s in repo_scenes if s not in scene_repo]
+        for s in new:
+            scene_repo[s] = repo_id
+        print(f"Listed {len(repo_scenes)} scenes from {repo_id} ({len(new)} new)", flush=True)
+    all_scenes = list(scene_repo)
     train_scenes, val_scenes = select_stratified_scenes(all_scenes, args.train_scenes, args.val_scenes)
     print(f"Selected {len(train_scenes)} train + {len(val_scenes)} val scenes from {len(all_scenes)} S2R-HDR sequences", flush=True)
 
@@ -289,12 +362,15 @@ def main() -> int:
     raw_cache = args.out / "_raw_exr_cache"
     raw_cache.mkdir(parents=True, exist_ok=True)
 
-    jobs = [(s, "train", i == 0) for i, s in enumerate(train_scenes)] + [(s, "val", i == 0) for i, s in enumerate(val_scenes)]
+    jobs = (
+        [(s, "train", scene_repo[s]) for s in train_scenes]
+        + [(s, "val", scene_repo[s]) for s in val_scenes]
+    )
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
         futs = {
-            ex.submit(_download_and_pack_scene, s, sp, args.out, raw_cache, args.delete_exr, vw): (s, sp)
-            for s, sp, vw in jobs
+            ex.submit(_download_and_pack_scene, s, sp, repo_id, args.out, raw_cache, args.delete_exr): (s, sp)
+            for s, sp, repo_id in jobs
         }
         for i, fut in enumerate(concurrent.futures.as_completed(futs), 1):
             s, sp = futs[fut]
@@ -302,15 +378,22 @@ def main() -> int:
             results.append(meta)
             print(
                 f"[{i:2d}/{len(jobs)}] {sp:5s} {s:20s} | f={meta['frames']} p99={meta['p99_linear']} max={meta['max_linear']}"
-                + (f" | warp {meta['no_warp_mulaw_mae']}->{meta['warp_mulaw_mae']}" if "warp_mulaw_mae" in meta else ""),
+                + (
+                    f" | warp {meta['no_warp_mulaw_mae']}->{meta['warp_mulaw_mae']}"
+                    f" ({meta.get('mean_flow_px')}px, mov={meta.get('moving_frac')})"
+                    if "warp_mulaw_mae" in meta
+                    else ""
+                ),
                 flush=True,
             )
 
     if args.delete_exr and raw_cache.is_dir():
         shutil.rmtree(raw_cache, ignore_errors=True)
 
+    sources = [f"https://huggingface.co/datasets/{r}" for r in args.repos]
     manifest = {
-        "source": f"https://huggingface.co/datasets/{HF_REPO_ID}",
+        "source": sources[0] if len(sources) == 1 else sources,
+        "repos": list(args.repos),
         "license": "CC-BY-4.0",
         "train": [r for r in results if r["split"] == "train"],
         "val": [r for r in results if r["split"] == "val"],

@@ -825,6 +825,19 @@ class FileLock:
         self.file.close()
 
 
+def default_gpu_lock_path() -> Path:
+    """Machine-wide GPU lock shared by every checkout (see AGENTS.md GPU arbiter).
+
+    Resolution: `FSR411_GPU_LOCK` env var if set, else `%TEMP%/fsr4-gpu-benchmark.lock`
+    (the OS temp dir is identical from every checkout on the machine). Pass
+    `--lock-file` explicitly to pin a project-specific shared path.
+    """
+    env = os.environ.get("FSR411_GPU_LOCK")
+    if env:
+        return Path(env)
+    return Path(tempfile.gettempdir()) / "fsr4-gpu-benchmark.lock"
+
+
 def _runner_path(p: str | Path) -> str:
     """Translate an absolute POSIX path to Wine's Z:\\ mapping."""
     if os.name == "nt":

@@ -23,10 +23,10 @@ def _inv_mulaw(mu: np.ndarray) -> np.ndarray:
     return (np.exp(np.asarray(mu, dtype=np.float32) * np.log(151.0)) - 1.0) / 150.0
 
 
-def _output_grid(ow: int, oh: int) -> tuple[np.ndarray, np.ndarray]:
+def _output_axes(ow: int, oh: int) -> tuple[np.ndarray, np.ndarray]:
     ox = np.arange(ow, dtype=np.float32) + 0.5
     oy = np.arange(oh, dtype=np.float32) + 0.5
-    return np.meshgrid(ox, oy)
+    return ox, oy
 
 
 def _full_masks(oh: int, ow: int, frames: int) -> list[dict[str, np.ndarray]]:
@@ -39,8 +39,8 @@ def _full_masks(oh: int, ow: int, frames: int) -> list[dict[str, np.ndarray]]:
 class TestSubpixelStrobeProbe(unittest.TestCase):
     def test_eval_scene_and_masks_shape_and_hdr(self) -> None:
         ow, oh = 256, 144
-        oxg, oyg = _output_grid(ow, oh)
-        rgb, masks = ssp._eval_scene(oxg, oyg, 0, ow, oh)
+        ox, oy = _output_axes(ow, oh)
+        rgb, masks = ssp._eval_scene(ox, oy, 0, ow, oh)
 
         self.assertEqual(rgb.shape, (oh, ow, 3))
         self.assertTrue(np.all(np.isfinite(rgb)))
@@ -102,7 +102,11 @@ class TestSubpixelStrobeProbe(unittest.TestCase):
             self.assertAlmostEqual(m["alt_strobe_mean"], 0.0, places=5)
             self.assertAlmostEqual(m["alt_strobe_p99"], 0.0, places=5)
             self.assertAlmostEqual(m["gt_mae"], 0.0, places=5)
-            self.assertAlmostEqual(m["gt_hf_ratio"], 1.0, places=3)
+            if r == "bg_flat":
+                # v2 guards flat-region GT HF < 1e-4 to 0.0 instead of dividing by noise.
+                self.assertEqual(m["gt_hf_ratio"], 0.0)
+            else:
+                self.assertAlmostEqual(m["gt_hf_ratio"], 1.0, places=3)
         self.assertAlmostEqual(base["worst_alt_p99"], 0.0, places=5)
 
         pred = [g.copy() for g in gt]
@@ -118,9 +122,9 @@ class TestSubpixelStrobeProbe(unittest.TestCase):
         ow, oh = 256, 144
         frames, eval_start = 6, 2
         vx, vy = 0.5, 0.0
-        oxg, oyg = _output_grid(ow, oh)
+        ox, oy = _output_axes(ow, oh)
         masks = [
-            ssp._eval_scene(oxg, oyg, f, ow, oh, vx, vy)[1]
+            ssp._eval_scene(ox, oy, f, ow, oh, vx, vy)[1]
             for f in range(frames)
         ]
 

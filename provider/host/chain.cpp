@@ -505,7 +505,10 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         // + reprojTex blend -> u1/u2/u6).
         const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
         ID3D12PipelineState* psoA = postAGridPSO_;
-        ID3D12PipelineState* const* postBArr = (ghostGuardMode_ > 0) ? postBGridGgPSO_ : postBGridPSO_;
+        ID3D12PipelineState* const* postBArr =
+            (histFilterMode_ > 0)
+                ? ((ghostGuardMode_ > 0) ? postBGridGgLap5PSO_ : postBGridLap5PSO_)
+                : ((ghostGuardMode_ > 0) ? postBGridGgPSO_ : postBGridPSO_);
         ID3D12PipelineState* psoB = postBArr[cs] ? postBArr[cs] : postBArr[0];
         if (!psoA || !psoB || !steerTex_ || !recGridTex_)
             FSR411_THROW(err, "neural grid shells missing");

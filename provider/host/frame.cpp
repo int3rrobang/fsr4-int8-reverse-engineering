@@ -146,6 +146,8 @@ void Provider::ReleaseGridShells() {
     for (int cs = 0; cs < 4; ++cs) {
         if (postBGridPSO_[cs]) { postBGridPSO_[cs]->Release(); postBGridPSO_[cs] = nullptr; }
         if (postBGridGgPSO_[cs]) { postBGridGgPSO_[cs]->Release(); postBGridGgPSO_[cs] = nullptr; }
+        if (postBGridLap5PSO_[cs]) { postBGridLap5PSO_[cs]->Release(); postBGridLap5PSO_[cs] = nullptr; }
+        if (postBGridGgLap5PSO_[cs]) { postBGridGgLap5PSO_[cs]->Release(); postBGridGgLap5PSO_[cs] = nullptr; }
     }
     if (steerTex_) { steerTex_->Release(); steerTex_ = nullptr; }
     if (recGridTex_) { recGridTex_->Release(); recGridTex_ = nullptr; }
@@ -199,6 +201,8 @@ bool Provider::EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* e
     for (int cs = 0; cs < 4; ++cs) {
         if (!makePso(rootPre_, fsr411_grid_postb_blobs[cs], &postBGridPSO_[cs], "postb")) return false;
         if (!makePso(rootPre_, fsr411_grid_postb_gg_blobs[cs], &postBGridGgPSO_[cs], "postb_gg")) return false;
+        if (!makePso(rootPre_, fsr411_grid_postb_lap5_blobs[cs], &postBGridLap5PSO_[cs], "postb_lap5")) return false;
+        if (!makePso(rootPre_, fsr411_grid_postb_gg_lap5_blobs[cs], &postBGridGgLap5PSO_[cs], "postb_gg_lap5")) return false;
     }
     gridShellsBuilt_ = true;
     return true;
@@ -426,6 +430,7 @@ bool Provider::CreateFrameShells(const uint8_t* preCbv, size_t npre,
 #if FSR411_VEGA_FAST
         neuralGridMode_ = cfg.neuralGrid;
         ghostGuardMode_ = cfg.ghostGuard;
+        histFilterMode_ = cfg.histFilter;
 #endif
     }
     if (!CreateTex(device_, DXGI_FORMAT_R16G16B16A16_FLOAT, maxUpW, maxUpH, true,
@@ -1537,6 +1542,7 @@ bool Provider::RecordFrameDispatch(ID3D12GraphicsCommandList* cl, const FrameBin
 #if FSR411_VEGA_FAST
     neuralGridMode_ = cfg.neuralGrid;
     ghostGuardMode_ = cfg.ghostGuard;
+    histFilterMode_ = cfg.histFilter;
     gridActive_ = false;
     if (neuralGridMode_ > 0 && !gridShellsBuilt_) {
         if (!EnsureGridShells(cfg_.maxUpscaleW, cfg_.maxUpscaleH, err)) return false;

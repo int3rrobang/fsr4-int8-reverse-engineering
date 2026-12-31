@@ -651,6 +651,7 @@ private:
     // default and checkerboard paths stay byte-identical.
     int neuralGridMode_ = 0;
     int ghostGuardMode_ = 0;
+    int histFilterMode_ = 1;   // 0 = bilinear history (baseline), 1 = lap5 5-tap unsharp
     bool gridShellsBuilt_ = false;
     bool gridActive_ = false;             // latched per frame in RecordFrameDispatch
     uint32_t gridW_ = 0, gridH_ = 0;      // workW x workH reduced cells
@@ -664,6 +665,8 @@ private:
     ID3D12PipelineState* postAGridPSO_ = nullptr;
     ID3D12PipelineState* postBGridPSO_[4] = {}; // [colorspace]
     ID3D12PipelineState* postBGridGgPSO_[4] = {}; // [colorspace], 9-tap ghost-guard
+    ID3D12PipelineState* postBGridLap5PSO_[4] = {}; // [colorspace], lap5 history filter
+    ID3D12PipelineState* postBGridGgLap5PSO_[4] = {}; // [colorspace], ghost-guard + lap5
     bool EnsureGridShells(uint32_t maxUpW, uint32_t maxUpH, std::string* err);
     void ReleaseGridShells();
 #endif

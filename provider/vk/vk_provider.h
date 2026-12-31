@@ -150,7 +150,7 @@ private:
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
     VkPipeline EnsureGridPrePipe(int cs, std::string* err);
     VkPipeline EnsureGridPostAPipe(std::string* err);
-    VkPipeline EnsureGridPostBPipe(int cs, bool gg, std::string* err);
+    VkPipeline EnsureGridPostBPipe(int cs, bool gg, bool lap5, std::string* err);
 #endif
 
     VkProviderConfig cfg_;
@@ -190,6 +190,8 @@ private:
     VkPipeline gridPostAPipe_ = VK_NULL_HANDLE;
     VkPipeline gridPostBPipes_[4] = {};
     VkPipeline gridPostBGgPipes_[4] = {};
+    VkPipeline gridPostBLap5Pipes_[4] = {};
+    VkPipeline gridPostBGgLap5Pipes_[4] = {};
 #endif
 
     // Weight tables: device-local slots + host-visible staging prefilled at Init.
@@ -265,6 +267,7 @@ private:
     uint32_t checkerFullCount_ = 0;
     int neuralGridMode_ = 0;
     int ghostGuardMode_ = 0;
+    int histFilterMode_ = 0;
     bool gridActive_ = false;
     uint32_t gridW_ = 0, gridH_ = 0, steerW_ = 0, steerH_ = 0;
 

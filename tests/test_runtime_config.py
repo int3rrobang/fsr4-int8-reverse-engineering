@@ -75,6 +75,23 @@ static int WeightEnvCase() {
     return 0;
 }
 
+static int GridDefaultCase() {
+    RuntimeConfig& rc = RuntimeConfig::Instance();
+    rc.ResetForTesting();
+    rc.SetIniTextForTesting("preset=fast_grid\n");
+    CHECK(rc.Values().weights == 5);
+    rc.ResetForTesting();
+    rc.SetIniTextForTesting("preset=fast_grid\nweights=0\n");
+    CHECK(rc.Values().weights == 0);
+    rc.ResetForTesting();
+    rc.SetIniTextForTesting("preset=default\n");
+    CHECK(rc.Values().weights == 0);
+    rc.ResetForTesting();
+    if (g_fail) return 1;
+    std::printf("OK\n");
+    return 0;
+}
+
 static int EnvCase2() {
     RuntimeConfig& rc = RuntimeConfig::Instance();
     rc.ResetForTesting();
@@ -93,6 +110,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "envcase") == 0) return EnvCase();
     if (argc > 1 && std::strcmp(argv[1], "envcase2") == 0) return EnvCase2();
     if (argc > 1 && std::strcmp(argv[1], "weightenv") == 0) return WeightEnvCase();
+    if (argc > 1 && std::strcmp(argv[1], "griddefault") == 0) return GridDefaultCase();
 
     // Defaults: quality/default, all lossy modes off.
     RuntimeValues d = DefaultRuntimeValues();
@@ -102,6 +120,7 @@ int main(int argc, char** argv) {
     CHECK(near(d.checkerAdaptThr, 0.0125f));
     CHECK(d.checkerFeather == 0);
     CHECK(d.frameSkip == 0);
+    CHECK(!d.weightsExplicit);
 
     // Preset mapping.
     RuntimeValues p = ParseIniText("preset = adaptive_checkerboard\n");
@@ -175,11 +194,77 @@ int main(int argc, char** argv) {
         fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nghost_guard=1\n"),
                                   UiOverrides{}, envGg, true, true, true);
         CHECK(fg.ghostGuard == 0);
+        // hist_filter: default 1 (lap5), parses 0/1/bool, clamps >1 -> 1,
+        // zeroes without neuralGridCompiled, env > UI > ini.
+        CHECK(DefaultRuntimeValues().histFilter == 1);
+        CHECK(ParseIniText("").histFilter == 1);
+        CHECK(ParseIniText("hist_filter=0\n").histFilter == 0);
+        CHECK(ParseIniText("hist_filter=9\n").histFilter == 1);
+        CHECK(ParseIniText("hist_filter=on\n").histFilter == 1);
+        CHECK(ParseIniText("hist_filter=off\n").histFilter == 0);
+        fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nhist_filter=0\n"),
+                                  UiOverrides{}, EnvOverrides{}, true, true, true);
+        CHECK(fg.histFilter == 0);
+        fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nhist_filter=1\n"),
+                                  UiOverrides{}, EnvOverrides{}, true, true, false);
+        CHECK(fg.histFilter == 0);
+        {
+            UiOverrides uiHist;
+            uiHist.hasHistFilter = true;
+            uiHist.histFilter = 0;
+            fg = ResolveRuntimeValues(ParseIniText("hist_filter=1\n"),
+                                      uiHist, EnvOverrides{}, true, true, true);
+            CHECK(fg.histFilter == 0);
+            EnvOverrides envHist;
+            envHist.hasHistFilter = true;
+            envHist.histFilter = 1;
+            fg = ResolveRuntimeValues(ParseIniText("hist_filter=0\n"),
+                                      uiHist, envHist, true, true, true);
+            CHECK(fg.histFilter == 1);
+        }
         // weights: default 0, int parse, clamps, ini < UI < env precedence.
         CHECK(DefaultRuntimeValues().weights == 0);
         CHECK(ParseIniText("weights=2\n").weights == 2);
         CHECK(ParseIniText("weights=-3\n").weights == 0);
         CHECK(ParseIniText("weights=999\n").weights == 63);
+        CHECK(ParseIniText("weights=2\n").weightsExplicit);
+        CHECK(!ParseIniText("preset=fast_grid\n").weightsExplicit);
+        {
+            // Grid-following default weight slot: applies only when neural_grid
+            // is active and no layer explicitly supplied a weight slot.
+            RuntimeValues gv = ResolveRuntimeValues(ParseIniText("preset=fast_grid\n"),
+                                                    UiOverrides{}, EnvOverrides{},
+                                                    true, true, true, 5);
+            CHECK(gv.neuralGrid == 1);
+            CHECK(gv.weights == 5);
+            CHECK(!gv.weightsExplicit);
+            gv = ResolveRuntimeValues(ParseIniText("preset=default\n"),
+                                      UiOverrides{}, EnvOverrides{}, true, true, true, 5);
+            CHECK(gv.neuralGrid == 0);
+            CHECK(gv.weights == 0);
+            gv = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nweights=2\n"),
+                                      UiOverrides{}, EnvOverrides{}, true, true, true, 5);
+            CHECK(gv.weights == 2);
+            CHECK(gv.weightsExplicit);
+            UiOverrides gui;
+            gui.hasWeights = true;
+            gui.weights = 1;
+            gv = ResolveRuntimeValues(ParseIniText("preset=fast_grid\n"), gui, EnvOverrides{},
+                                      true, true, true, 5);
+            CHECK(gv.weights == 1);
+            CHECK(gv.weightsExplicit);
+            EnvOverrides genv;
+            genv.hasWeights = true;
+            genv.weights = 4;
+            gv = ResolveRuntimeValues(ParseIniText("preset=fast_grid\n"), UiOverrides{}, genv,
+                                      true, true, true, 5);
+            CHECK(gv.weights == 4);
+            CHECK(gv.weightsExplicit);
+            gv = ResolveRuntimeValues(ParseIniText("preset=fast_grid\n"), UiOverrides{},
+                                      EnvOverrides{}, true, true, false, 5);
+            CHECK(gv.neuralGrid == 0);
+            CHECK(gv.weights == 0);
+        }
         {
             UiOverrides wui;
             wui.hasWeights = true;
@@ -386,6 +471,7 @@ def _find_compiler() -> tuple[str, str] | None:
 class TestRuntimeConfig(unittest.TestCase):
     _tmp: tempfile.TemporaryDirectory | None = None
     _exe: Path | None = None
+    _exe_griddefault: Path | None = None
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -423,6 +509,41 @@ class TestRuntimeConfig(unittest.TestCase):
                 f"runtime_config harness compile failed:\n{proc.stdout}\n{proc.stderr}"
             )
         cls._exe = exe
+
+        grid_exe = tmp / (
+            "runtime_config_harness_griddefault.exe"
+            if os.name == "nt"
+            else "runtime_config_harness_griddefault"
+        )
+        if kind == "gxx":
+            grid_cmd = [
+                cc, "-std=c++17", "-O0",
+                "-DFSR411_LITE_1080=1", "-DFSR411_VEGA_FAST=1",
+                "-DFSR411_CHECKER=1",
+                "-DFSR411_T18_GRID_DEFAULT_SLOT=5",
+                f"-I{HOST_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(grid_exe),
+            ]
+            grid_cwd = None
+        else:
+            grid_cmd = [
+                cc, "/nologo", "/std:c++17", "/EHsc",
+                "/DFSR411_LITE_1080=1", "/DFSR411_VEGA_FAST=1",
+                "/DFSR411_CHECKER=1",
+                "/DFSR411_T18_GRID_DEFAULT_SLOT=5",
+                "/I", str(HOST_DIR), str(harness), str(RUNTIME_CPP),
+                f"/Fe:{grid_exe.name}",
+            ]
+            grid_cwd = str(tmp)
+        grid_proc = subprocess.run(grid_cmd, capture_output=True, text=True, cwd=grid_cwd)
+        if grid_proc.returncode != 0:
+            cls._tmp.cleanup()
+            cls._tmp = None
+            cls._exe = None
+            raise AssertionError(
+                "runtime_config griddefault harness compile failed:\n"
+                f"{grid_proc.stdout}\n{grid_proc.stderr}"
+            )
+        cls._exe_griddefault = grid_exe
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -465,6 +586,16 @@ class TestRuntimeConfig(unittest.TestCase):
                 "FSR411_CHECKER_ADAPT_THR": "0",
             },
         )
+
+    def test_grid_default_slot_macro(self) -> None:
+        assert self._exe_griddefault is not None
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FSR411_")}
+        proc = subprocess.run(
+            [str(self._exe_griddefault), "griddefault"],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, f"harness failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("OK", proc.stdout)
 
 
 if __name__ == "__main__":
