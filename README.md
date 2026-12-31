@@ -66,20 +66,25 @@ wave64/FP16-capable hardware) with these user-facing presets:
   frame pacing: `5.94 ms`** with `ghost_guard=1` (`5.50 ms` with it off) vs
   `10.4 ms` (`13.4 ms` on fast pans) for `adaptive_checkerboard`, and `37.9 ms`
   sustained TDP vs `45.7 ms` normal / `57.0 ms` fast-pan fallback — **zero
-  fast-pan fallback spike**. It also grades higher: **Grade B** on
-  [`docs/QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md) vs **Grade C** for
-  `mode3_adapt`, cutting worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
-  `0.2226`) and matching or beating `t_mae` on all 4 clips. Select the
+  fast-pan fallback spike**. It is an honest speed mode: under
+  [`docs/QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md) Rubric v2 (ColorVideoVDP,
+  real clips, 2026-12-31) `fast_grid` grades **D** (`cvvdp_jod_min` `7.51–7.62`,
+  `< 8.0`), while the 1× default grades **A** (provisional). Against
+  `mode3_adapt` it cuts worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
+  `0.2226`) and matches or beats `t_mae` on all 4 clips (`0.0362` vs
+  `0.0363` max); the historical Rubric v1 FovVideoVDP ladder graded it **B**
+  vs **C** for `mode3_adapt` (kept in the folded v1 table). Select the
   `fast_grid` preset in `fsr4_lite.ini` or the OptiScaler **FSR4 Reimpl** tab,
   or set `FSR411_NEURAL_GRID=1` directly. Available on `vega-fast` and
-  `generic` (DP4A, approximate B-tier; standard `t18` layout, zero
+  `generic` (DP4A, approximate tier; standard `t18` layout, zero
   retraining). `hist_filter=1` (lap5 sharp history) is the default whenever
   `neural_grid=1`; `ghost_guard` is **default OFF (`0`)** everywhere and is
   strictly opt-in (`ghost_guard=1` / `FSR411_GHOST_GUARD=1`).
 - **Adaptive Checkerboard (`adaptive_checkerboard`, legacy opt-in):** Refreshes
   half the screen tiles every frame and falls back to the full chain on fast
   camera turns. `fast_grid` supersedes `MODE=3` checkerboard for general use
-  (faster, flatter pacing, higher quality grade and lower motion FLIP); keep
+  (faster, flatter pacing, lower motion FLIP, better worst-case Sponza
+  HDR-FLIP and `t_mae`); keep
   `MODE=3` only if you specifically want its static-camera sharpness (higher
   static FovVideoVDP JOD on untrained stock weights, `9.19` vs `8.84` avg).
   Select the `adaptive_checkerboard` preset in `fsr4_lite.ini` or the
@@ -110,8 +115,10 @@ clock; sustained 15 W TDP: default 55.0 ms vs. exact reference 73.7 ms = **1.34�
 
 \* *HelixSR 3.4.1 falls back to FP32 on Vega; `HLX FSR 4 Full` outputs all zeros on Vega (~66 ms/frame). More GPU targets (e.g. NVIDIA Turing) will be added to this section as verified. Full logs: [`scorecards/`](docs/scorecards/README.md), [`QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md).*
 
-**Fast Grid vs. Checkerboard:** `fast_grid` grades **B** on the rubric (vs **C**
-for `mode3_adapt`), cuts worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
+**Fast Grid vs. Checkerboard:** under historical Rubric v1 (FovVideoVDP)
+`fast_grid` graded **B** vs **C** for `mode3_adapt`; under Rubric v2
+(ColorVideoVDP, real clips) it grades **D** (`cvvdp_jod_min` `7.51–7.62`) —
+an honest speed mode. It cuts worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
 `0.2226`), matches or beats `t_mae` on all 4 clips (`0.0362` vs `0.0363` max),
 and has zero fast-pan fallback. `adaptive_checkerboard` keeps only its
 static-camera sharpness edge (`real_0` static FLIP `0.038` vs `0.133`; avg
@@ -157,7 +164,7 @@ the same targets also build for **Vulkan** (`--backend vk`, SPIR-V):
 
 | GPU Family | Recommended Target | Status | Notes |
 |---|---|---|---|
-| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target fp32-exact` *(exact, aliases `vega-opt`, `vega_gfx9`)* · `--target vega-fix` *(legacy exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `fp32-exact`: zero-DP4a portable SM6.x FP32 matmul, `~2×` faster, `0` mismatches ([`targets/fp32_exact/`](provider/shaders/targets/fp32_exact/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `5.94 ms` with `fast_grid` + `ghost_guard=1` (Grade B), legacy `MODE=3` checkerboard `10.35 ms`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). Builds for DX12 and Vulkan (`--backend vk`). `vega-fix`: legacy dot4 workaround, superseded. |
+| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target fp32-exact` *(exact, aliases `vega-opt`, `vega_gfx9`)* · `--target vega-fix` *(legacy exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `fp32-exact`: zero-DP4a portable SM6.x FP32 matmul, `~2×` faster, `0` mismatches ([`targets/fp32_exact/`](provider/shaders/targets/fp32_exact/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, Grade A prov., `5.94 ms` with `fast_grid` + `ghost_guard=1` (Grade D under Rubric v2), legacy `MODE=3` checkerboard `10.35 ms`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). Builds for DX12 and Vulkan (`--backend vk`). `vega-fix`: legacy dot4 workaround, superseded. |
 | **AMD RDNA 1** (`RX 5600/5700 XT`) | `--target fp32-exact` (alias `vega-opt`) or `--target vega-fix` *(legacy)* | **Ready to test** | Same lack of hardware `v_dot4_i32_i8` & Windows `amdxc64.dll` bug as Vega — reports & tuning PRs welcome! |
 | **AMD RDNA 2 / 3 / 3.5** (`RX 6000/7000`, `Steam Deck`, `780M/890M`) | `--target generic` | **Supported (reports welcome)** | Uses native hardware `dot4add_i8packed` + folded LDS/wave wins. Great candidate for dedicated `targets/rdna2` / `targets/rdna3` tuning! |
 | **NVIDIA GeForce** (`GTX 16xx`, `RTX 20xx–50xx`) | `--target generic` | **Supported** | Uses native hardware DP4A (`dot4add_i8packed`). Historical 4.1.1/4.0.2 GTX 1650 evidence is preserved in [`docs/evidence411/`](docs/evidence411/). |
@@ -174,7 +181,7 @@ Pick the archive for your GPU family:
 | **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3/3.5, **Intel** Arc / Xe (Lite) | `fsr4-lite-generic.zip` | 100% bit-exact (DP4A) |
 | **NVIDIA** GTX 16xx / RTX 20xx–50xx, **AMD** RDNA 2/3, **Intel** Arc (Full 4.1.1) | `fsr4-full-411-turing-dp4a.zip` | 100% bit-exact, TU117/Turing-tuned (exact-only, no .ini/plugin tab) |
 | **AMD** RDNA 1 (RX 5000), Polaris, or Vega exact (Lite) | `fsr4-lite-fp32-exact.zip` | Universal FP32 (no DP4A), 100% bit-exact |
-| **AMD** Vega / GCN5 — fastest (Lite) | `fsr4-lite-vega-fast.zip` | Approximate ([rubric](docs/QUALITY_RUBRIC.md): Grade A default, Grade B `fast_grid`) |
+| **AMD** Vega / GCN5 — fastest (Lite) | `fsr4-lite-vega-fast.zip` | Approximate ([rubric](docs/QUALITY_RUBRIC.md): Grade A default (prov.), Grade D `fast_grid`) |
 
 **Install:** put the provider DLL at `custom\fsr4-reimpl\ffx\amd_fidelityfx_upscaler_dx12.dll`
 and select `fsr4-reimpl`; or use the ASI at `plugins\fsr4_reimpl.asi` with the
