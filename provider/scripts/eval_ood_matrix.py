@@ -376,7 +376,7 @@ def main() -> int:
     ap.add_argument("--no-temporal", action="store_true",
                     help="Skip the motion-compensated temporal outlier metrics (alt_strobe/t_mae/warped). Cached under a separate key.")
     ap.add_argument("--lock-file", type=Path, default=verify_dll.default_gpu_lock_path(),
-                    help="GPU lock held around each oracle run (default: FSR411_GPU_LOCK or %TEMP%/fsr4-gpu-benchmark.lock; pass an absolute shared path to serialize across checkouts)")
+                    help="GPU lock held around each oracle run (default: FSR411_GPU_LOCK or %%TEMP%%/fsr4-gpu-benchmark.lock; pass an absolute shared path to serialize across checkouts)")
     ap.add_argument("--cache", type=Path, default=Path("D:/fsr_work/eval_reports/ood_eval_cache.json"),
                     help="Persistent content-addressed metric cache JSON (auto-skips already evaluated (case, ref, leg) pairs)")
     ap.add_argument("--cache-mirror", type=Path, default=None,

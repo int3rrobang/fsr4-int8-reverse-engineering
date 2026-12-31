@@ -67,10 +67,12 @@ preset = default
 # baseline, 1 = lap5 phase-weighted 5-tap unsharp; default 1)
 #hist_filter = 1
 #
-# weights: embedded weight-table slot (multi-slot test builds only; default 0 =
-# first/stock table). The host swaps the bound t18 SRV on the next frame, so
-# switching slots is instant (same scene, no restart). UP/DRS contexts keep
-# their own single table (slot 0 only).
+# weights: slot index into the DLL's embedded weight tables (multi-slot builds).
+# Omit this key (or delete the line) to follow neural_grid automatically: the
+# 0.5x fast_grid default slot when neural_grid=1, slot 0 (stock) otherwise. An
+# explicit value pins the slot. The host swaps the bound t18 SRV on the next
+# frame, so switching slots is instant (same scene, no restart). UP/DRS
+# contexts keep their own single table (slot 0 only).
 #weights = 0
 
 # Equivalent environment variables (always override this file and the UI):
