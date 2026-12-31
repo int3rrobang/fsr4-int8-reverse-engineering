@@ -531,8 +531,12 @@ class TestVerifyDllDiagnostics(unittest.TestCase):
         self.assertEqual(ref_vid.shape, (2, 4, 4, 3))
         self.assertEqual(dim_order, "FHWC")
         self.assertEqual(fps, 30.0)
-        self.assertGreaterEqual(float(test_vid.min()), 0.0)
-        self.assertGreaterEqual(float(ref_vid.min()), 0.0)
+        # standard_hdr_linear expects absolute cd/m^2: scene-linear frames are
+        # multiplied by ref_white_nits=200.0 and negatives clamp to 0.
+        np.testing.assert_allclose(test_vid[0], np.zeros((4, 4, 3)), atol=1e-6)
+        np.testing.assert_allclose(test_vid[1], np.full((4, 4, 3), 160.0), atol=1e-4)
+        np.testing.assert_allclose(ref_vid[0], np.full((4, 4, 3), 20.0), atol=1e-4)
+        np.testing.assert_allclose(ref_vid[1], np.full((4, 4, 3), 120.0), atol=1e-4)
 
         run = _make_run(
             [_make_frame() for _ in range(2)],
@@ -578,6 +582,16 @@ class _MockFlip:
         diff = np.abs(np.asarray(ref, dtype=np.float32) - np.asarray(test, dtype=np.float32))
         err_map = diff.mean(axis=-1)
         return err_map, float(np.mean(err_map)), {}
+
+
+class _ParamFlip(_MockFlip):
+    """HDR-FLIP stand-in that accepts and records locked exposure parameters."""
+
+    def evaluate(self, ref, test, mode, applyMagma=False, parameters=None):
+        self.calls.append((mode, applyMagma, parameters))
+        diff = np.abs(np.asarray(ref, dtype=np.float32) - np.asarray(test, dtype=np.float32))
+        err_map = diff.mean(axis=-1)
+        return err_map, float(np.mean(err_map)), parameters or {}
 
 
 def _write_clip_mv_depth(clip_dir: Path, frame_idx: int,
@@ -692,6 +706,23 @@ class TestVerifyDllGroundTruthMetrics(unittest.TestCase):
         self.assertIsNone(metrics["t_mae"][0])
         self.assertAlmostEqual(metrics["t_mae"][1], 0.15, places=6)
         self.assertAlmostEqual(metrics["t_rmse"][1], float(np.sqrt(0.025)), places=6)
+        # Locked clip-level exposure range is recorded and shared by all frames.
+        self.assertEqual(
+            metrics["hdr_exposure_range"],
+            list(vd.estimate_clip_hdr_exposures(ref_frames)),
+        )
+        self.assertEqual(len(metrics["hdr_exposure_range"]), 2)
+        # PU21 statistics are computed per frame (frame 0 identical -> 99 dB).
+        for key in ("pu21_psnr_db", "pu21_mae", "pu21_bias_mean",
+                    "pu21_bias_p95", "chroma_bias_rg", "chroma_bias_yb"):
+            self.assertEqual(len(metrics[key]), 2)
+        self.assertEqual(metrics["pu21_psnr_db"][0], 99.0)
+        self.assertLess(metrics["pu21_psnr_db"][1], 99.0)
+        self.assertEqual(metrics["pu21_bias_mean"][0], 0.0)
+        self.assertGreater(metrics["pu21_bias_mean"][1], 0.0)
+        # Attribution lists exist; ref is black so no highlight pixels.
+        self.assertEqual(metrics["flip_highlight"], [None, None])
+        self.assertEqual(len(metrics["flip_depth_edge"]), 2)
 
         mse1 = float(np.mean(cols ** 2))
         psnr1 = float(10.0 * np.log10(1.0 / mse1))
@@ -708,6 +739,11 @@ class TestVerifyDllGroundTruthMetrics(unittest.TestCase):
             {"name": "std_1080_q", "gt_metrics": None},
         ]
         summary = vd.summarize_gt_metrics(cases)
+        self.assertIsNotNone(summary["mean_pu21_psnr_db"])
+        self.assertIsNotNone(summary["max_pu21_bias_abs"])
+        self.assertGreater(summary["max_pu21_bias_abs"], 0.0)
+        self.assertIn("mean_pu21_mae", summary)
+        self.assertIn("max_flip_highlight", summary)
         self.assertAlmostEqual(summary["mean_flip"], 0.1875, places=6)
         self.assertAlmostEqual(summary["max_flip_mean"], 0.375, places=6)
         self.assertAlmostEqual(summary["max_flip_p99"],
@@ -722,6 +758,32 @@ class TestVerifyDllGroundTruthMetrics(unittest.TestCase):
         self.assertIsNone(summary["mean_fvvdp_jod"])
         self.assertIsNone(summary["min_fvvdp_jod"])
         self.assertEqual(vd.summarize_gt_metrics([{"name": "real_0"}]), {})
+
+    def test_evaluate_frames_locks_clip_exposure_across_frames(self):
+        rw, rh, ow, oh = 4, 2, 4, 2
+        dark = np.full((oh, ow, 3), 0.05, dtype=np.float32)
+        bright = np.full((oh, ow, 3), 1.5, dtype=np.float32)
+        ref_frames = [dark, bright]
+        test_frames = [dark * 0.9, bright * 0.9]
+        flip = _ParamFlip()
+        metrics = vd.evaluate_frames_vs_reference(
+            test_frames, ref_frames, None, rw, rh, ow, oh, flip, None
+        )
+        exp = vd.estimate_clip_hdr_exposures(ref_frames)
+        expected_params = {"startExposure": exp[0], "stopExposure": exp[1]}
+        self.assertEqual(metrics["hdr_exposure_range"], [exp[0], exp[1]])
+        self.assertEqual(len(flip.calls), 2)
+        for mode, apply_magma, params in flip.calls:
+            self.assertEqual(mode, "HDR")
+            self.assertIs(apply_magma, False)
+            self.assertEqual(params, expected_params)
+        # Per-frame auto stops would drift between dark and bright frames; the
+        # locked clip-wide range matches neither single-frame estimate.
+        dark_exp = vd.estimate_clip_hdr_exposures([dark])
+        bright_exp = vd.estimate_clip_hdr_exposures([bright])
+        self.assertNotEqual(dark_exp, bright_exp)
+        self.assertNotEqual(exp, dark_exp)
+        self.assertNotEqual(exp, bright_exp)
 
 
 class TestVerifyDllOfflineGtCli(unittest.TestCase):

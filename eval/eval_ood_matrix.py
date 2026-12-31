@@ -33,8 +33,10 @@ for p in (THIS_DIR, TRAINING_DIR):
 
 from lite_numpy_ref import unpack_r11g11b10f  # noqa: E402
 import verify_dll  # noqa: E402
+import metrics as eval_metrics  # noqa: E402
 
-METRIC_SCHEMA_VER = 3
+METRIC_SCHEMA_VER = 4
+REF_WHITE_NITS = 200.0
 
 
 def _sha256_file(path: Path) -> str:
@@ -265,32 +267,204 @@ def _flip_stats(err_map: np.ndarray) -> Tuple[float, float, float]:
     )
 
 
-def _eval_pair_flip(fe, ref_img: np.ndarray, cand_img: np.ndarray, cs: int) -> Tuple[float, float, float]:
-    """Return (mean_flip, p99, p99.5) for a candidate/ref pair in the case colorspace."""
+def _srgb_to_linear(img: np.ndarray) -> np.ndarray:
+    v = np.clip(np.asarray(img, dtype=np.float32), 0.0, 1.0)
+    return np.where(
+        v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4
+    ).astype(np.float32)
+
+
+def _to_scene_linear(img: np.ndarray, cs: int) -> np.ndarray:
+    """Convert a case-domain frame to scene-linear RGB (1.0 == REF_WHITE_NITS)."""
     if cs == 2:
-        err_map, m, _ = fe.evaluate(np.clip(ref_img, 0.0, 1.0), np.clip(cand_img, 0.0, 1.0), "LDR", applyMagma=False)
+        return _srgb_to_linear(img)
+    if cs == 3:
+        return _pq_to_linear(img)
+    return np.maximum(np.asarray(img, dtype=np.float32), 0.0)
+
+
+def _exposure_inputs(frames: List[np.ndarray], cs: int):
+    """Generator of linear HDR frames for clip exposure locking (None for LDR)."""
+    if cs == 2:
+        return None
+    if cs == 3:
+        return (_pq_to_linear(f) for f in frames)
+    return (np.maximum(f, 0.0) for f in frames)
+
+
+def _eval_pair_flip_full(
+    fe, ref_img: np.ndarray, cand_img: np.ndarray, cs: int,
+    parameters: Optional[Dict[str, float]] = None,
+) -> Tuple[np.ndarray, float, float, float]:
+    """Return (err_map, mean_flip, p99, p99.5) with optional locked exposures."""
+    if cs == 2:
+        err_map, m, _ = eval_metrics.flip_evaluate(
+            fe, np.clip(ref_img, 0.0, 1.0), np.clip(cand_img, 0.0, 1.0), "LDR"
+        )
     elif cs == 3:
-        err_map, m, _ = fe.evaluate(_pq_to_linear(ref_img), _pq_to_linear(cand_img), "HDR", applyMagma=False)
+        err_map, m, _ = eval_metrics.flip_evaluate(
+            fe, _pq_to_linear(ref_img), _pq_to_linear(cand_img), "HDR",
+            parameters=parameters,
+        )
     else:
-        err_map, m, _ = fe.evaluate(np.maximum(ref_img, 0.0), np.maximum(cand_img, 0.0), "HDR", applyMagma=False)
+        err_map, m, _ = eval_metrics.flip_evaluate(
+            fe, np.maximum(ref_img, 0.0), np.maximum(cand_img, 0.0), "HDR",
+            parameters=parameters,
+        )
     _, p99, p995 = _flip_stats(err_map)
-    return float(m), p99, p995
+    return err_map, float(m), p99, p995
+
+
+def _eval_pair_flip(
+    fe, ref_img: np.ndarray, cand_img: np.ndarray, cs: int,
+    parameters: Optional[Dict[str, float]] = None,
+) -> Tuple[float, float, float]:
+    """Return (mean_flip, p99, p99.5) for a candidate/ref pair in the case colorspace."""
+    _err_map, m, p99, p995 = _eval_pair_flip_full(fe, ref_img, cand_img, cs, parameters)
+    return m, p99, p995
+
+
+def _attribution_buckets(
+    err_map: np.ndarray,
+    mv_up: Optional[np.ndarray],
+    depth_up: Optional[np.ndarray],
+    prev_depth_up: Optional[np.ndarray],
+    ref_img: np.ndarray,
+    cs: int,
+) -> Dict[str, Optional[float]]:
+    """Split an error map into static/motion/disocc/depth_edge/highlight buckets."""
+    masks = eval_metrics.compute_attribution_masks(
+        err_map,
+        mv_up=mv_up,
+        depth_up=depth_up,
+        prev_depth_up=prev_depth_up,
+        ref_rgb=_to_scene_linear(ref_img, cs),
+        highlight_luma=1.0,
+    )
+    return eval_metrics.bucket_error_map(err_map, masks)
+
+
+def _pu21_clip_stats(
+    cand_frames: List[np.ndarray],
+    ref_frames: List[np.ndarray],
+    cs: int,
+    ref_white_nits: float = REF_WHITE_NITS,
+) -> Dict[str, float]:
+    """Mean PU21 statistics over a clip's frames (scene-linearised per case)."""
+    acc: Dict[str, List[float]] = {}
+    for cf, rf in zip(cand_frames, ref_frames):
+        st = eval_metrics.compute_pu21_stats(
+            _to_scene_linear(cf, cs), _to_scene_linear(rf, cs),
+            ref_white_nits=ref_white_nits,
+        )
+        for k, v in st.items():
+            acc.setdefault(k, []).append(float(v))
+    return {k: float(np.mean(v)) for k, v in acc.items() if v}
+
+
+def _mean_valid(vals: List[Optional[float]]) -> Optional[float]:
+    xs = [float(v) for v in vals if isinstance(v, (int, float)) and np.isfinite(float(v))]
+    return float(np.mean(xs)) if xs else None
+
+
+def _round_opt(v: Optional[float], nd: int = 4) -> Optional[float]:
+    if v is None or not isinstance(v, (int, float)) or not np.isfinite(float(v)):
+        return None
+    return round(float(v), nd)
+
+
+def _load_clip_mv_depth_upsampled(
+    cdir: Path, n_frames: int, rw: int, rh: int, ow: int, oh: int
+) -> Tuple[Optional[List[np.ndarray]], Optional[List[np.ndarray]]]:
+    """Load + upsample per-frame clip MVs and depth to output resolution."""
+    mvs: List[np.ndarray] = []
+    depths: List[np.ndarray] = []
+    for f in range(n_frames):
+        try:
+            mv, depth = verify_dll.load_clip_mv_depth(cdir, f, rw, rh)
+        except Exception:
+            return None, None
+        if mv is None or depth is None:
+            return None, None
+        mvs.append(verify_dll.upsample_bilinear_2d(mv, oh, ow).astype(np.float32, copy=False))
+        depths.append(verify_dll.upsample_bilinear_2d(depth, oh, ow).astype(np.float32, copy=False))
+    return mvs, depths
 
 
 def _load_clip_mv_upsampled(
     cdir: Path, n_frames: int, rw: int, rh: int, ow: int, oh: int
 ) -> Optional[List[np.ndarray]]:
     """Load + upsample per-frame clip motion vectors to output resolution; None if unavailable."""
-    mvs: List[np.ndarray] = []
-    for f in range(n_frames):
-        try:
-            mv, _depth = verify_dll.load_clip_mv_depth(cdir, f, rw, rh)
-        except Exception:
-            return None
-        if mv is None:
-            return None
-        mvs.append(verify_dll.upsample_bilinear_2d(mv, oh, ow).astype(np.float32, copy=False))
+    mvs, _depths = _load_clip_mv_depth_upsampled(cdir, n_frames, rw, rh, ow, oh)
     return mvs
+
+
+def _paired_vs_stock_summary(
+    results: Dict[str, Any],
+    baseline: str = "stock",
+    n_boot: int = 2000,
+    seed: int = 0,
+) -> Dict[str, Any]:
+    """Paired bootstrap summaries of every leg against `baseline`, split vs_gt / vs_ref."""
+    cases = results.get("cases") or {}
+    leg_names: List[str] = []
+    for crec in cases.values():
+        for lname in (crec.get("legs") or {}):
+            if lname not in leg_names:
+                leg_names.append(lname)
+    if baseline not in leg_names:
+        return {}
+    metric_specs: Dict[str, Tuple[Tuple[str, bool], ...]] = {
+        "vs_gt": (
+            ("vs_gt_flip_mean", False),
+            ("vs_gt_flip_p99", False),
+            ("vs_gt_flip_disocc", False),
+            ("vs_gt_flip_depth_edge", False),
+            ("vs_gt_flip_highlight", False),
+            ("vs_gt_psnr_db", True),
+            ("pu21_psnr_vs_gt_db", True),
+            ("pu21_bias_abs_vs_gt", False),
+        ),
+        "vs_ref": (
+            ("vs_ref_flip_mean", False),
+            ("vs_ref_flip_p99", False),
+            ("vs_ref_flip_disocc", False),
+            ("vs_ref_flip_depth_edge", False),
+            ("vs_ref_flip_highlight", False),
+            ("vs_ref_psnr_db", True),
+            ("pu21_psnr_vs_ref_db", True),
+            ("pu21_bias_abs_vs_ref", False),
+        ),
+    }
+    out: Dict[str, Any] = {}
+    for lname in leg_names:
+        if lname == baseline:
+            continue
+        leg_out: Dict[str, Any] = {}
+        for domain, specs in metric_specs.items():
+            dom_out: Dict[str, Any] = {}
+            for metric, higher in specs:
+                cand_vals: List[float] = []
+                base_vals: List[float] = []
+                for cname in sorted(cases):
+                    legs = cases[cname].get("legs") or {}
+                    if lname not in legs or baseline not in legs:
+                        continue
+                    cv = (legs[lname] or {}).get(metric)
+                    bv = (legs[baseline] or {}).get(metric)
+                    if isinstance(cv, (int, float)) and isinstance(bv, (int, float)):
+                        cand_vals.append(float(cv))
+                        base_vals.append(float(bv))
+                if len(cand_vals) >= 2:
+                    dom_out[metric] = eval_metrics.paired_bootstrap_delta(
+                        cand_vals, base_vals,
+                        higher_is_better=higher, n_boot=n_boot, seed=seed,
+                    )
+            if dom_out:
+                leg_out[domain] = dom_out
+        if leg_out:
+            out[lname] = leg_out
+    return out
 
 
 def _compute_temporal_outliers(
@@ -393,6 +567,8 @@ def main() -> int:
                     help="Optional directory to persist ref_fp32 raw R11G11B10 frame dumps across runs (e.g. on Google Drive)")
     ap.add_argument("--backfill-from", type=Path, default=None,
                     help="Ingest an existing eval_ood_matrix JSON report into --cache using the current --ref/--leg/--matrix identities and exit")
+    ap.add_argument("--stock-leg", default="stock",
+                    help="Baseline leg name for the paired bootstrap summary (default: stock)")
     ap.add_argument("--json-out", type=Path, required=False, default=None)
     args = ap.parse_args()
     if args.backfill_from is None and args.json_out is None:
@@ -476,6 +652,15 @@ def main() -> int:
                     "ref_vs_gt_flip_p99": crec.get("ref_vs_gt_flip_p99"),
                     "ref_vs_gt_flip_p995": crec.get("ref_vs_gt_flip_p995"),
                     "ref_vs_gt_psnr_db": crec.get("ref_vs_gt_psnr_db"),
+                    "ref_vs_gt_pu21_psnr_db": crec.get("ref_vs_gt_pu21_psnr_db"),
+                    "ref_vs_gt_pu21_bias": crec.get("ref_vs_gt_pu21_bias"),
+                    "ref_vs_gt_flip_disocc": crec.get("ref_vs_gt_flip_disocc"),
+                    "ref_vs_gt_flip_depth_edge": crec.get("ref_vs_gt_flip_depth_edge"),
+                    "ref_vs_gt_flip_highlight": crec.get("ref_vs_gt_flip_highlight"),
+                    "ref_hdr_exposure_range": crec.get(
+                        "ref_hdr_exposure_range", crec.get("hdr_exposure_range")
+                    ),
+                    "gt_hdr_exposure_range": crec.get("gt_hdr_exposure_range"),
                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "source_report": str(args.backfill_from),
                 }
@@ -507,7 +692,9 @@ def main() -> int:
         "ref": ref_name,
         "ref_id": ref_id,
         "leg_ids": leg_ids,
+        "ref_white_nits": REF_WHITE_NITS,
         "cases": {},
+        "paired_vs_stock": {},
     }
 
     for case in matrix["cases"]:
@@ -562,8 +749,14 @@ def main() -> int:
                 "ref_vs_gt_flip_p995": cached_ref.get("ref_vs_gt_flip_p995"),
                 "ref_vs_gt_flip": cached_ref.get("ref_vs_gt_flip"),
                 "ref_vs_gt_psnr_db": cached_ref.get("ref_vs_gt_psnr_db"),
-                "ref_vs_gt_flip": cached_ref.get("ref_vs_gt_flip"),
-                "ref_vs_gt_psnr_db": cached_ref.get("ref_vs_gt_psnr_db"),
+                "ref_vs_gt_pu21_psnr_db": cached_ref.get("ref_vs_gt_pu21_psnr_db"),
+                "ref_vs_gt_pu21_bias": cached_ref.get("ref_vs_gt_pu21_bias"),
+                "ref_vs_gt_flip_disocc": cached_ref.get("ref_vs_gt_flip_disocc"),
+                "ref_vs_gt_flip_depth_edge": cached_ref.get("ref_vs_gt_flip_depth_edge"),
+                "ref_vs_gt_flip_highlight": cached_ref.get("ref_vs_gt_flip_highlight"),
+                "hdr_exposure_range": cached_ref.get("ref_hdr_exposure_range"),
+                "ref_hdr_exposure_range": cached_ref.get("ref_hdr_exposure_range"),
+                "gt_hdr_exposure_range": cached_ref.get("gt_hdr_exposure_range"),
                 "legs": {},
             }
             if case_rec["ref_vs_gt_flip"] is not None:
@@ -616,6 +809,19 @@ def main() -> int:
             r_dom = [_mulaw(ref_frames[f]) if is_linear else np.clip(ref_frames[f], 0.0, 1.0) for f in range(n_frames)]
             ref_d_temp = float(np.mean([np.abs(r_dom[f] - r_dom[f - 1]).mean() for f in range(max(4, 1), n_frames)]))
             rw, rh = (int(v) for v in case["render"].split("x"))
+            if cs != 2:
+                ref_exp: Optional[Tuple[float, float]] = eval_metrics.estimate_clip_hdr_exposures(
+                    _exposure_inputs(ref_frames, cs)
+                )
+            else:
+                ref_exp = None
+            ref_flip_params = eval_metrics.hdr_flip_parameters(ref_exp)
+            clip_mv_frames: Optional[List[np.ndarray]] = None
+            clip_depth_frames: Optional[List[np.ndarray]] = None
+            if cdir.is_dir():
+                clip_mv_frames, clip_depth_frames = _load_clip_mv_depth_upsampled(
+                    cdir, n_frames, rw, rh, ow, oh
+                )
             if args.no_temporal:
                 ref_out = {k: None for k in ("d_temp_p99", "alt_strobe_p99", "t_mae_p99", "alt_strobe_warped_p99")}
             elif cached_ref is not None and all(
@@ -629,40 +835,83 @@ def main() -> int:
                     "alt_strobe_warped_p99": cached_ref["ref_alt_strobe_warped_p99"],
                 }
             else:
-                ref_mv_frames = _load_clip_mv_upsampled(cdir, n_frames, rw, rh, ow, oh)
-                ref_out = _compute_temporal_outliers(r_dom, ref_mv_frames, None)
+                ref_out = _compute_temporal_outliers(r_dom, clip_mv_frames, None)
 
             gt_frames: Optional[List[np.ndarray]] = None
+            gt_exp: Optional[Tuple[float, float]] = None
+            gt_flip_params: Optional[Dict[str, float]] = None
             ref_gt_flip_mean: Optional[float] = None
             ref_gt_flip_p99: Optional[float] = None
             ref_gt_flip_p995: Optional[float] = None
             ref_gt_psnr_mean: Optional[float] = None
+            ref_gt_pu21_psnr: Optional[float] = None
+            ref_gt_pu21_bias: Optional[float] = None
+            ref_gt_flip_disocc: Optional[float] = None
+            ref_gt_flip_depth_edge: Optional[float] = None
+            ref_gt_flip_highlight: Optional[float] = None
             if gt_dir is not None and (gt_dir / "f00_gt.bin").is_file():
                 gt_frames = [
                     np.fromfile(gt_dir / f"f{f:02d}_gt.bin", dtype=np.float16).reshape(oh, ow, 3).astype(np.float32)
                     for f in range(n_frames)
                 ]
+                if cs != 2:
+                    gt_exp = eval_metrics.estimate_clip_hdr_exposures(
+                        _exposure_inputs(gt_frames, cs)
+                    )
+                gt_flip_params = eval_metrics.hdr_flip_parameters(gt_exp)
                 if (
                     cached_ref is not None
                     and cached_ref.get("ref_vs_gt_flip") is not None
                     and cached_ref.get("ref_vs_gt_psnr_db") is not None
                     and cached_ref.get("ref_vs_gt_flip_p99") is not None
                     and cached_ref.get("ref_vs_gt_flip_p995") is not None
+                    and cached_ref.get("ref_vs_gt_pu21_psnr_db") is not None
                 ):
                     ref_gt_flip_mean = float(cached_ref["ref_vs_gt_flip"])
                     ref_gt_flip_p99 = float(cached_ref["ref_vs_gt_flip_p99"])
                     ref_gt_flip_p995 = float(cached_ref["ref_vs_gt_flip_p995"])
                     ref_gt_psnr_mean = float(cached_ref["ref_vs_gt_psnr_db"])
+                    ref_gt_pu21_psnr = float(cached_ref["ref_vs_gt_pu21_psnr_db"])
+                    if cached_ref.get("ref_vs_gt_pu21_bias") is not None:
+                        ref_gt_pu21_bias = float(cached_ref["ref_vs_gt_pu21_bias"])
+                    ref_gt_flip_disocc = cached_ref.get("ref_vs_gt_flip_disocc")
+                    ref_gt_flip_depth_edge = cached_ref.get("ref_vs_gt_flip_depth_edge")
+                    ref_gt_flip_highlight = cached_ref.get("ref_vs_gt_flip_highlight")
                 else:
-                    ref_gt_stats = [_eval_pair_flip(fe, gt_frames[f], ref_frames[f], cs) for f in flip_idxs]
+                    ref_gt_stats = []
+                    attr_ref_gt: Dict[str, List[Optional[float]]] = {
+                        "disocc": [], "depth_edge": [], "highlight": []
+                    }
+                    for f in flip_idxs:
+                        err_map, m_, p99_, p995_ = _eval_pair_flip_full(
+                            fe, gt_frames[f], ref_frames[f], cs, parameters=gt_flip_params
+                        )
+                        ref_gt_stats.append((m_, p99_, p995_))
+                        mv_f = clip_mv_frames[f] if clip_mv_frames is not None else None
+                        d_f = clip_depth_frames[f] if clip_depth_frames is not None else None
+                        d_prev = (
+                            clip_depth_frames[f - 1]
+                            if clip_depth_frames is not None and f >= 1 else None
+                        )
+                        buckets = _attribution_buckets(
+                            err_map, mv_f, d_f, d_prev, gt_frames[f], cs
+                        )
+                        for k in attr_ref_gt:
+                            attr_ref_gt[k].append(buckets.get(k))
                     ref_gt_flip_mean = float(np.mean([s[0] for s in ref_gt_stats]))
                     ref_gt_flip_p99 = float(np.mean([s[1] for s in ref_gt_stats]))
                     ref_gt_flip_p995 = float(np.mean([s[2] for s in ref_gt_stats]))
+                    ref_gt_flip_disocc = _mean_valid(attr_ref_gt["disocc"])
+                    ref_gt_flip_depth_edge = _mean_valid(attr_ref_gt["depth_edge"])
+                    ref_gt_flip_highlight = _mean_valid(attr_ref_gt["highlight"])
                     ref_gt_psnrs = [
                         _psnr(r_dom[f], _mulaw(gt_frames[f]) if is_linear else np.clip(gt_frames[f], 0.0, 1.0))
                         for f in range(2, n_frames)
                     ]
                     ref_gt_psnr_mean = float(np.mean(ref_gt_psnrs))
+                    ref_gt_pu21 = _pu21_clip_stats(ref_frames, gt_frames, cs)
+                    ref_gt_pu21_psnr = ref_gt_pu21["pu21_psnr_db"]
+                    ref_gt_pu21_bias = ref_gt_pu21["pu21_bias_mean"]
 
             case_rec = {
                 "render": case["render"],
@@ -681,6 +930,23 @@ def main() -> int:
                 "ref_vs_gt_flip_p99": round(ref_gt_flip_p99, 4) if ref_gt_flip_p99 is not None else None,
                 "ref_vs_gt_flip_p995": round(ref_gt_flip_p995, 4) if ref_gt_flip_p995 is not None else None,
                 "ref_vs_gt_psnr_db": round(ref_gt_psnr_mean, 3) if ref_gt_psnr_mean is not None else None,
+                "ref_vs_gt_pu21_psnr_db": _round_opt(ref_gt_pu21_psnr, 3),
+                "ref_vs_gt_pu21_bias": _round_opt(ref_gt_pu21_bias, 4),
+                "ref_vs_gt_flip_disocc": _round_opt(ref_gt_flip_disocc, 4),
+                "ref_vs_gt_flip_depth_edge": _round_opt(ref_gt_flip_depth_edge, 4),
+                "ref_vs_gt_flip_highlight": _round_opt(ref_gt_flip_highlight, 4),
+                "ref_hdr_exposure_range": (
+                    [ref_exp[0], ref_exp[1]] if ref_exp is not None else None
+                ),
+                "hdr_exposure_range": (
+                    [ref_exp[0], ref_exp[1]] if ref_exp is not None else None
+                ),
+                "ref_hdr_exposure_range": (
+                    [ref_exp[0], ref_exp[1]] if ref_exp is not None else None
+                ),
+                "gt_hdr_exposure_range": (
+                    [gt_exp[0], gt_exp[1]] if gt_exp is not None else None
+                ),
                 "legs": {},
             }
             if cache_path is not None:
@@ -699,6 +965,13 @@ def main() -> int:
                     "ref_vs_gt_flip_p99": case_rec["ref_vs_gt_flip_p99"],
                     "ref_vs_gt_flip_p995": case_rec["ref_vs_gt_flip_p995"],
                     "ref_vs_gt_psnr_db": case_rec["ref_vs_gt_psnr_db"],
+                    "ref_vs_gt_pu21_psnr_db": case_rec["ref_vs_gt_pu21_psnr_db"],
+                    "ref_vs_gt_pu21_bias": case_rec["ref_vs_gt_pu21_bias"],
+                    "ref_vs_gt_flip_disocc": case_rec["ref_vs_gt_flip_disocc"],
+                    "ref_vs_gt_flip_depth_edge": case_rec["ref_vs_gt_flip_depth_edge"],
+                    "ref_vs_gt_flip_highlight": case_rec["ref_vs_gt_flip_highlight"],
+                    "ref_hdr_exposure_range": case_rec["ref_hdr_exposure_range"],
+                    "gt_hdr_exposure_range": case_rec["gt_hdr_exposure_range"],
                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 }
                 _save_cache()
@@ -732,14 +1005,31 @@ def main() -> int:
                 badexp = sum(int(fr.get("badexp", 0)) for fr in lrun.get("frames", []))
                 removed = any(int(fr.get("removed", 0)) != 0 for fr in lrun.get("frames", []))
 
-                flip_stats_ref = [_eval_pair_flip(fe, ref_frames[f], lframes[f], cs) for f in flip_idxs]
+                attr_keys = ("static", "motion", "disocc", "depth_edge", "highlight")
+                flip_stats_ref = []
+                attr_ref: Dict[str, List[Optional[float]]] = {k: [] for k in attr_keys}
+                for f in flip_idxs:
+                    err_map, m_, p99_, p995_ = _eval_pair_flip_full(
+                        fe, ref_frames[f], lframes[f], cs, parameters=ref_flip_params
+                    )
+                    flip_stats_ref.append((m_, p99_, p995_))
+                    mv_f = clip_mv_frames[f] if clip_mv_frames is not None else None
+                    d_f = clip_depth_frames[f] if clip_depth_frames is not None else None
+                    d_prev = (
+                        clip_depth_frames[f - 1]
+                        if clip_depth_frames is not None and f >= 1 else None
+                    )
+                    buckets = _attribution_buckets(
+                        err_map, mv_f, d_f, d_prev, ref_frames[f], cs
+                    )
+                    for k in attr_keys:
+                        attr_ref[k].append(buckets.get(k))
                 flips_ref = [s[0] for s in flip_stats_ref]
                 l_dom = [_mulaw(lframes[f]) if is_linear else np.clip(lframes[f], 0.0, 1.0) for f in range(n_frames)]
                 if args.no_temporal:
                     l_out = {k: None for k in ("d_temp_p99", "alt_strobe_mean", "alt_strobe_p99", "t_mae_mean", "t_mae_p99", "alt_strobe_warped_mean", "alt_strobe_warped_p99")}
                 else:
-                    l_mv_frames = _load_clip_mv_upsampled(cdir, n_frames, rw, rh, ow, oh)
-                    l_out = _compute_temporal_outliers(l_dom, l_mv_frames, None)
+                    l_out = _compute_temporal_outliers(l_dom, clip_mv_frames, None)
                 psnrs_ref = [_psnr(l_dom[f], r_dom[f]) for f in range(n_frames)]
                 lhfs = [_lap_hf_mean(lframes[f], is_linear) for f in range(n_frames)]
                 hf_ratio = float(np.mean(lhfs[2:])) / max(ref_hf_settled, 1e-8)
@@ -749,9 +1039,26 @@ def main() -> int:
                 gt_flip_p99: Optional[float] = None
                 gt_flip_p995: Optional[float] = None
                 gt_psnr_mean: Optional[float] = None
+                attr_gt: Dict[str, List[Optional[float]]] = {k: [] for k in attr_keys}
                 if gt_frames is not None:
                     if not args.no_gt_flip:
-                        gt_stats = [_eval_pair_flip(fe, gt_frames[f], lframes[f], cs) for f in flip_idxs]
+                        gt_stats = []
+                        for f in flip_idxs:
+                            err_map, m_, p99_, p995_ = _eval_pair_flip_full(
+                                fe, gt_frames[f], lframes[f], cs, parameters=gt_flip_params
+                            )
+                            gt_stats.append((m_, p99_, p995_))
+                            mv_f = clip_mv_frames[f] if clip_mv_frames is not None else None
+                            d_f = clip_depth_frames[f] if clip_depth_frames is not None else None
+                            d_prev = (
+                                clip_depth_frames[f - 1]
+                                if clip_depth_frames is not None and f >= 1 else None
+                            )
+                            buckets = _attribution_buckets(
+                                err_map, mv_f, d_f, d_prev, gt_frames[f], cs
+                            )
+                            for k in attr_keys:
+                                attr_gt[k].append(buckets.get(k))
                         gt_flip_mean = float(np.mean([s[0] for s in gt_stats]))
                         gt_flip_p99 = float(np.mean([s[1] for s in gt_stats]))
                         gt_flip_p995 = float(np.mean([s[2] for s in gt_stats]))
@@ -761,6 +1068,10 @@ def main() -> int:
                     ]
                     gt_psnr_mean = float(np.mean(gt_psnrs))
 
+                pu21_ref = _pu21_clip_stats(lframes, ref_frames, cs)
+                pu21_gt = _pu21_clip_stats(lframes, gt_frames, cs) if gt_frames is not None else None
+                has_gt_flip = gt_frames is not None and not args.no_gt_flip
+
                 m = {
                     "badexp": badexp,
                     "removed": removed,
@@ -768,7 +1079,22 @@ def main() -> int:
                     "vs_ref_flip_max": round(float(max(flips_ref)), 4),
                     "vs_ref_flip_p99": round(float(np.mean([s[1] for s in flip_stats_ref])), 4),
                     "vs_ref_flip_p995": round(float(np.mean([s[2] for s in flip_stats_ref])), 4),
+                    "vs_ref_flip_static": _round_opt(_mean_valid(attr_ref["static"]), 4),
+                    "vs_ref_flip_motion": _round_opt(_mean_valid(attr_ref["motion"]), 4),
+                    "vs_ref_flip_disocc": _round_opt(_mean_valid(attr_ref["disocc"]), 4),
+                    "vs_ref_flip_depth_edge": _round_opt(_mean_valid(attr_ref["depth_edge"]), 4),
+                    "vs_ref_flip_highlight": _round_opt(_mean_valid(attr_ref["highlight"]), 4),
                     "vs_ref_psnr_db": round(float(np.mean(psnrs_ref)), 3),
+                    "pu21_psnr_vs_ref_db": _round_opt(pu21_ref["pu21_psnr_db"], 3),
+                    "pu21_mae_vs_ref": _round_opt(pu21_ref["pu21_mae"], 4),
+                    "pu21_bias_vs_ref": _round_opt(pu21_ref["pu21_bias_mean"], 4),
+                    "pu21_bias_abs_vs_ref": _round_opt(abs(pu21_ref["pu21_bias_mean"]), 4),
+                    "pu21_bias_p95_vs_ref": _round_opt(pu21_ref["pu21_bias_p95"], 4),
+                    "chroma_bias_rg_vs_ref": _round_opt(pu21_ref["chroma_bias_rg"], 4),
+                    "chroma_bias_yb_vs_ref": _round_opt(pu21_ref["chroma_bias_yb"], 4),
+                    "hdr_exposure_range": (
+                        [ref_exp[0], ref_exp[1]] if ref_exp is not None else None
+                    ),
                     "hf_ratio_vs_ref": round(hf_ratio, 4),
                     "d_temp_settled": round(d_temp_settled, 6),
                     "d_temp_p99": l_out["d_temp_p99"],
@@ -782,7 +1108,46 @@ def main() -> int:
                     "vs_gt_flip_mean": round(gt_flip_mean, 4) if gt_flip_mean is not None else None,
                     "vs_gt_flip_p99": round(gt_flip_p99, 4) if gt_flip_p99 is not None else None,
                     "vs_gt_flip_p995": round(gt_flip_p995, 4) if gt_flip_p995 is not None else None,
+                    "vs_gt_flip_static": (
+                        _round_opt(_mean_valid(attr_gt["static"]), 4) if has_gt_flip else None
+                    ),
+                    "vs_gt_flip_motion": (
+                        _round_opt(_mean_valid(attr_gt["motion"]), 4) if has_gt_flip else None
+                    ),
+                    "vs_gt_flip_disocc": (
+                        _round_opt(_mean_valid(attr_gt["disocc"]), 4) if has_gt_flip else None
+                    ),
+                    "vs_gt_flip_depth_edge": (
+                        _round_opt(_mean_valid(attr_gt["depth_edge"]), 4) if has_gt_flip else None
+                    ),
+                    "vs_gt_flip_highlight": (
+                        _round_opt(_mean_valid(attr_gt["highlight"]), 4) if has_gt_flip else None
+                    ),
                     "vs_gt_psnr_db": round(gt_psnr_mean, 3) if gt_psnr_mean is not None else None,
+                    "pu21_psnr_vs_gt_db": (
+                        _round_opt(pu21_gt["pu21_psnr_db"], 3) if pu21_gt is not None else None
+                    ),
+                    "pu21_mae_vs_gt": (
+                        _round_opt(pu21_gt["pu21_mae"], 4) if pu21_gt is not None else None
+                    ),
+                    "pu21_bias_vs_gt": (
+                        _round_opt(pu21_gt["pu21_bias_mean"], 4) if pu21_gt is not None else None
+                    ),
+                    "pu21_bias_abs_vs_gt": (
+                        _round_opt(abs(pu21_gt["pu21_bias_mean"]), 4) if pu21_gt is not None else None
+                    ),
+                    "pu21_bias_p95_vs_gt": (
+                        _round_opt(pu21_gt["pu21_bias_p95"], 4) if pu21_gt is not None else None
+                    ),
+                    "chroma_bias_rg_vs_gt": (
+                        _round_opt(pu21_gt["chroma_bias_rg"], 4) if pu21_gt is not None else None
+                    ),
+                    "chroma_bias_yb_vs_gt": (
+                        _round_opt(pu21_gt["chroma_bias_yb"], 4) if pu21_gt is not None else None
+                    ),
+                    "vs_gt_hdr_exposure_range": (
+                        [gt_exp[0], gt_exp[1]] if gt_exp is not None else None
+                    ),
                 }
                 case_rec["legs"][lname] = m
                 if cache_path is not None:
@@ -807,6 +1172,7 @@ def main() -> int:
             results["cases"][cname] = case_rec
             _atomic_write_json(args.json_out, results)
 
+    results["paired_vs_stock"] = _paired_vs_stock_summary(results, baseline=args.stock_leg)
     _atomic_write_json(args.json_out, results)
     print(f"\nWrote OOD matrix eval report -> {args.json_out}", flush=True)
     return 0
