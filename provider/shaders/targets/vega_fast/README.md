@@ -57,5 +57,5 @@ clock; quality = `verify_dll.py --tier approximate` against the exact
 | checker warp | 55 | 58 | 0 |
 | checker guard | 10 | 26 | 1,024 |
 
-See [`docs/VEGA_FAST_RESEARCH.md`](../../../../docs/VEGA_FAST_RESEARCH.md) and
-[`docs/VEGA_FAST_V6_SCORECARD.md`](../../../../docs/VEGA_FAST_V6_SCORECARD.md).
+See [`docs/scorecards/VEGA_FAST_RESEARCH.md`](../../../../docs/scorecards/VEGA_FAST_RESEARCH.md) and
+[`docs/scorecards/VEGA_FAST_V6_SCORECARD.md`](../../../../docs/scorecards/VEGA_FAST_V6_SCORECARD.md).

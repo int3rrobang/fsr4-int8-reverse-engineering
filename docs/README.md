@@ -24,13 +24,10 @@
 | `evidence411/411_public_dll_build.json` | What the public build compiled, carved and checked, and what it did not verify (GPU dispatch) | Yes |
 | [`FSR412_LITE_NOTES.md`](FSR412_LITE_NOTES.md) | How the 10-pass FSR 4.1.2 Lite reimplementation is built, verified and tuned (`fp32-exact` (alias `vega-opt`) / `vega-fast` targets) | Yes |
 | [`../provider/host/README.md`](../provider/host/README.md) | Provider host build, runtime config precedence (`fsr4_lite.ini`, env, plugin tab), and OptiScaler plugin/ASI install (`fsr4_reimpl.asi`) | Yes |
-| [`VEGA_FAST_RESEARCH.md`](VEGA_FAST_RESEARCH.md) | Vega 8 packed-FP16 research: per-pass design, RGA findings, measured speedups and traps | Yes |
-| [`VEGA_FAST_V6_SCORECARD.md`](VEGA_FAST_V6_SCORECARD.md) | V6 scorecard: 1080p timing + quality ladder (legacy/dev/real HDR-FLIP/held-out) for default, `MODE=3` and adaptive guard | Yes |
-| [`VEGA_FAST_TRACK2_GRID_SCORECARD.md`](VEGA_FAST_TRACK2_GRID_SCORECARD.md) | Track 2.1 R&D scorecard: reduced neural grid (`0.5x` / `0.707x` / `0.75x` / jittered TAA) vs. `MODE=3` (sustained + turbo timing, masked FLIP, `t_mae`, FVVDP JOD; `varA_stride` promoted as opt-in `fast_grid`) | Yes |
-| [`HELIXSR_VEGA_SCORE.md`](HELIXSR_VEGA_SCORE.md) | Head-to-head scoring of HelixSR 3.4.1 on Vega 8 against the same ladder and timing harness | Yes |
+| [`scorecards/`](scorecards/README.md) | All Vega 8 scorecards: V3-V6 progression, Track 2 grid R&D, packed-FP16 research and the HelixSR head-to-head (index in [`scorecards/README.md`](scorecards/README.md)) | Yes |
 | [`QUALITY_RUBRIC.md`](QUALITY_RUBRIC.md) | Objective worst-axis quality rubric (`S`/`A`/`B+`/`B`/`C`/`D` + `FovVideoVDP JOD`) and separate cross-upscaler GT Pareto protocol | Yes |
 | [`LINUX.md`](LINUX.md) | MinGW-w64 cross-build, Wine/Proton/`vkd3d-proton` runs and Linux release flow | Yes |
-| `notebook/FSR4_TU117_MASTER.md`, `notebook/FSR4_TU117_MASTER_part2.md` | Chronological lab notebook, §1-§53 in two files ([map](notebook/README.md)) | Historical log |
+| `notebook/FSR4_TU117_MASTER.md`, `notebook/FSR4_TU117_MASTER_part2.md` | Chronological lab notebook, §1-§55 in two files ([map](notebook/README.md)) | Historical log |
 | `PROVIDER_411_INTEGRATION.md` | Phase-by-phase plan for bringing up the provider DLL (P1-P4) | Historical |
 | `archive/2026-08-29_402_kernel_report.md` | Benchmark report from the first phase (4.0.2 kernels only) | Archived |
 | `archive/2026-08-30_corpus_mvp_handoff.json` | Hand-off note between agent sessions, kept for history | Archived |

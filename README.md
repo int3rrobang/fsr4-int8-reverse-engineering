@@ -105,7 +105,7 @@ clock; sustained 15 W TDP: default 55.0 ms vs. exact reference 73.7 ms = **1.34�
 | **Performance (`MODE=3`, opt-in)** | **10.35 ms** | **2.15×** | 7/14 | 0/6 | 0/4 | 0/10 |
 | Performance + adaptive guard (`MODE=3`, `ADAPT=1`, `FEATHER=2`) | 10.4 ms (13.4 ms fast pan) | 2.14× | 13/14 | 2/6 | 0/4 | 4/10 |
 
-\* *HelixSR 3.4.1 falls back to FP32 on Vega; `HLX FSR 4 Full` outputs all zeros on Vega (~66 ms/frame). More GPU targets (e.g. NVIDIA Turing) will be added to this section as verified. Full logs: [`VEGA_FAST_V6_SCORECARD.md`](docs/VEGA_FAST_V6_SCORECARD.md), [`VEGA_FAST_TRACK2_GRID_SCORECARD.md`](docs/VEGA_FAST_TRACK2_GRID_SCORECARD.md), [`HELIXSR_VEGA_SCORE.md`](docs/HELIXSR_VEGA_SCORE.md), [`QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md).*
+\* *HelixSR 3.4.1 falls back to FP32 on Vega; `HLX FSR 4 Full` outputs all zeros on Vega (~66 ms/frame). More GPU targets (e.g. NVIDIA Turing) will be added to this section as verified. Full logs: [`scorecards/`](docs/scorecards/README.md), [`QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md).*
 
 **Fast Grid vs. Checkerboard:** `fast_grid` grades **B** on the rubric (vs **C**
 for `mode3_adapt`), cuts worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
@@ -122,7 +122,7 @@ switches to the full chain on fast pans (13.4 ms on `real_1`), which is why its
 quality row rises while normal-motion clips stay at ~10.4 ms. `fast_grid` and
 `MODE=3` rows use the rubric's 1080p Quality GPU timings; sustained 15 W TDP
 pacing (grid `37.9 ms` vs checkerboard `45.7 ms` normal / `57.0 ms` fast-pan
-fallback) is from [`VEGA_FAST_TRACK2_GRID_SCORECARD.md`](docs/VEGA_FAST_TRACK2_GRID_SCORECARD.md).
+fallback) is from [`VEGA_FAST_TRACK2_GRID_SCORECARD.md`](docs/scorecards/VEGA_FAST_TRACK2_GRID_SCORECARD.md).
 
 #### Versus AMD's original 4.1.2 Lite baseline (Vega-patched, byte-exact)
 
@@ -358,7 +358,7 @@ flowchart LR
 | [`autoresearch/`](autoresearch/README.md) | D3D12 HLSL & pass-graph optimization loop (`chain_bench`, `eval.py`, `prepare_fixtures.py`, `pre_bench`, `post_bench`, `omp` hooks) |
 | [`AGENTS.md`](AGENTS.md) & [`.agents/skills/`](.agents/skills/fsr4-autoresearch/SKILL.md) | Agent orientation and autonomous GPU kernel optimization skill |
 | [`analysis/`](analysis/README.md) | Read-only PE/DXBC inspection utilities (never executes supplied DLLs) |
-| [`docs/`](docs/README.md) | Verification evidence (`docs/evidence411/`), [`FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md), [`VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md), [`LINUX.md`](docs/LINUX.md) (MinGW cross-build + Wine/Proton), and lab notebook |
+| [`docs/`](docs/README.md) | Verification evidence (`docs/evidence411/`), [`scorecards/`](docs/scorecards/README.md), [`FSR412_LITE_NOTES.md`](docs/FSR412_LITE_NOTES.md), [`VEGA8_DOT4_NOTES.md`](docs/VEGA8_DOT4_NOTES.md), [`LINUX.md`](docs/LINUX.md) (MinGW cross-build + Wine/Proton), and lab notebook |
 | [`legacy/`](legacy/flywheel_tu117/README.md) | Archived 4.0.2 single-pass flywheel & D3D12 harness |
 
 ## Validation Summary & Limits
