@@ -142,7 +142,8 @@ if(MINGW)
 endif()
 
 # Synthetic GPU end-to-end verifier: exercises create/dispatch/readback/hash/timestamps.
-add_executable(ffx_oracle oracle.cpp)
+add_executable(ffx_oracle oracle.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../common/oracle_common.cpp)
+target_include_directories(ffx_oracle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../common)
 target_compile_definitions(ffx_oracle PRIVATE NOMINMAX)
 target_link_libraries(ffx_oracle PRIVATE d3d12 dxgi advapi32)
 if(MINGW)
