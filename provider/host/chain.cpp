@@ -441,7 +441,7 @@ std::vector<uint8_t> Provider::pre_cbv_bytes(std::string* err) {
 }
 
 bool Provider::RecordPre(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t dy, uint32_t dz, std::string* err) {
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (gridActive_) {
         // Opt-in 0.5x strided neural-grid PRE: full-res reprojTex + reduced stem.
         const int cs = colorspace_ < 0 ? 0 : (colorspace_ > 3 ? 3 : colorspace_);
@@ -497,7 +497,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
     cl->SetComputeRootDescriptorTable(0, hGpu);
     cl->SetComputeRootDescriptorTable(1, hSrv);
     cl->SetComputeRootConstantBufferView(2, (activePostCbv_ ? activePostCbv_ : postCbv1_)->GetGPUVirtualAddress());
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (gridActive_) {
         // Opt-in 0.5x neural-grid POST: POST_A_GRID at workW x workH cells
         // (DW+PW1+PW2+residual+CT2D -> u4 steer / u5 rec grid), then
@@ -536,7 +536,7 @@ bool Provider::RecordPost(ID3D12GraphicsCommandList* cl, uint32_t dx, uint32_t d
         UAVBarrier(cl, steerTex_);
         return true;
     }
-#endif  // FSR411_LITE_1080 && FSR411_VEGA_FAST
+#endif  // FSR411_LITE_1080 && FSR411_NEURAL_GRID
 #if FSR411_LITE_1080 && FSR411_CHECKER && FSR411_VEGA_FAST
     const int psoA = FindPassIndex("FFX_FSR4_PASS_25");
     if (psoA < 0 || !psos_[psoA]) FSR411_THROW(err, "no PSO for FFX_FSR4_PASS_25");

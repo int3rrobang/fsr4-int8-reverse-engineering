@@ -244,6 +244,68 @@ class TestVkSpirvProbing(unittest.TestCase):
         self.assertTrue(lite_bld.should_unroll_spirv(("var", 2, "FFX_FSR4_PASS_25", False), only_k2))
 
 
+class TestNeuralGridJobs(unittest.TestCase):
+    def test_generic_grid_jobs_are_generated_and_spirv_safe(self):
+        self.assertTrue(lite_bld.neural_grid_enabled_for("generic", False))
+        self.assertTrue(lite_bld.neural_grid_enabled_for("vega-fast", True))
+        self.assertFalse(lite_bld.neural_grid_enabled_for("fp32-exact", False))
+        self.assertFalse(lite_bld.neural_grid_enabled_for("vega-fix", False))
+
+        jobs = lite_bld.grid_compile_jobs(
+            Path("gen"), lambda k: [f"-DFULL_K={k}"], [], vega_fast=False
+        )
+        # 3 classes x 4 PRE colours + 3 POST_A + 4 colours x 4 POST_B variants.
+        self.assertEqual(len(jobs), 31)
+        keys = {j.key for j in jobs}
+        for k in (1, 2, 4):
+            for cs in (0, 1, 2, 3):
+                self.assertIn(("grid_pre", k, cs), keys)
+            self.assertIn(("grid_posta", k), keys)
+        for cs in (0, 1, 2, 3):
+            for name in ("grid_postb", "grid_postb_gg",
+                         "grid_postb_lap5", "grid_postb_gg_lap5"):
+                self.assertIn((name, cs), keys)
+
+        for job in jobs:
+            self.assertIn("reimpl412_lite", job.src.as_posix())
+            self.assertTrue(job.src.is_file(), f"missing grid shader {job.src}")
+            # Generic grid must stay on the standard t18 layout, not vega-fast.
+            self.assertNotIn("-DVEGA_FAST_HISTORY_MODE=2", job.args)
+        # Ghost guard is a compile-time variant; default (no suffix) has both off.
+        for job in jobs:
+            if job.key[0] == "grid_postb":
+                self.assertIn("-DFSR4_GRID_GHOST_GUARD=0", job.args)
+                self.assertIn("-DFSR4_GRID_HIST_LAP5=0", job.args)
+            elif job.key[0] == "grid_postb_lap5":
+                self.assertIn("-DFSR4_GRID_GHOST_GUARD=0", job.args)
+                self.assertIn("-DFSR4_GRID_HIST_LAP5=1", job.args)
+            elif job.key[0] == "grid_postb_gg":
+                self.assertIn("-DFSR4_GRID_GHOST_GUARD=1", job.args)
+                self.assertIn("-DFSR4_GRID_HIST_LAP5=0", job.args)
+            elif job.key[0] == "grid_postb_gg_lap5":
+                self.assertIn("-DFSR4_GRID_GHOST_GUARD=1", job.args)
+                self.assertIn("-DFSR4_GRID_HIST_LAP5=1", job.args)
+
+        # SPIR-V rejects half sampled/storage texture declarations; the three
+        # generic grid shaders must not use them.
+        for name in ("pre_grid05.hlsl", "lite_postpass_a_grid.hlsl",
+                     "lite_postpass_b_grid.hlsl"):
+            src = (REPO_ROOT / "provider" / "shaders" / "reimpl412_lite" / name).read_text(
+                encoding="utf8"
+            )
+            self.assertNotRegex(src, r"Texture2D<\s*half3\s*>")
+            self.assertNotRegex(src, r"RWTexture2D<\s*half4\s*>")
+            self.assertNotRegex(src, r"Texture2D<\s*half4\s*>")
+
+    def test_vega_fast_grid_jobs_keep_existing_shader_set(self):
+        jobs = lite_bld.grid_compile_jobs(
+            Path("gen"), lambda k: [f"-DFULL_K={k}"], [], vega_fast=True
+        )
+        self.assertEqual(len(jobs), 31)
+        for job in jobs:
+            self.assertIn("targets/vega_fast", job.src.as_posix())
+
+
 class TestVkBackendContracts(unittest.TestCase):
     def test_fp32_exact_is_enabled_for_vk_and_spirv_safe_shader(self):
         workflow = (REPO_ROOT / ".github" / "workflows" / "ci-build.yml").read_text(encoding="utf8")

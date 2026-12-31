@@ -183,7 +183,7 @@ void DrawTab(void* /*userData*/) {
             api->SaveSettings(plugin);
         }
         if (gridDisabled) api->Disabled(false);
-        api->ItemTooltip("1.0x = full-resolution neural network (Default). 0.5x = half-resolution fast grid used by Fast Grid (vega-fast only; ignored by MV Reuse / Checkerboard).");
+        api->ItemTooltip("1.0x = full-resolution neural network (Default). 0.5x = half-resolution fast grid used by Fast Grid (generic and vega-fast; approximate B-tier; ignored by MV Reuse / Checkerboard).");
     }
 
     // Embedded weight-table slot combo (multi-slot test builds bake several
@@ -219,7 +219,7 @@ void DrawTab(void* /*userData*/) {
         api->SaveSettings(plugin);
     }
     if (ggDisabled) api->Disabled(false);
-    api->ItemTooltip("3x3 temporal neighborhood clamp on the fast_grid history sample (vega-fast only). Off by default - not recommended unless you know what you're doing (mainly useful when running stock weights at low resolution).");
+    api->ItemTooltip("3x3 temporal neighborhood clamp on the fast_grid history sample (generic and vega-fast). Default OFF (0): opt-in only, not recommended unless you know what you're doing (mainly useful when running stock weights at low resolution).");
 
     // fast_grid POST_B history filter toggle (lap5 phase-weighted 5-tap unsharp).
     bool hist = cur.histFilter != 0;
@@ -231,7 +231,7 @@ void DrawTab(void* /*userData*/) {
         api->SaveSettings(plugin);
     }
     if (histDisabled) api->Disabled(false);
-    api->ItemTooltip("fast_grid: phase-weighted 5-tap unsharp on the temporal history - sharper history detail for about +2.4% frame time. No effect at 3x UP.");
+    api->ItemTooltip("fast_grid: phase-weighted 5-tap unsharp on the temporal history (default ON with neural_grid=1) - sharper history detail for about +2.4% frame time. No effect at 3x UP.");
 
     // Adaptive guard toggle (only meaningful with checkerboard mode).
     bool adapt = cur.checkerAdapt;

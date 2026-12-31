@@ -99,7 +99,7 @@ int FindPassIndexByNum(const fsr411_pass_entry* table, int count, int num)
 
 }  // namespace
 
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
 bool VkProvider::EnsureGridShells(VkCommandBuffer cmd, std::string* err)
 {
     if (gridShellsBuilt_)
@@ -325,7 +325,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
     checkerAdaptThr_ = rv.checkerAdaptThr;
     checkerFeather_ = rv.checkerFeather;
 #endif
-#if FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     neuralGridMode_ = rv.neuralGrid;
     ghostGuardMode_ = rv.ghostGuard;
     histFilterMode_ = rv.histFilter;
@@ -376,7 +376,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
         ClearImgInline(vk_, d.cmd, aeAtomic_, zeroU, VK_IMAGE_LAYOUT_GENERAL);
         ClearImgInline(vk_, d.cmd, expoOnesTex_, ones, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         ClearImgInline(vk_, d.cmd, aeTex_, ones, VK_IMAGE_LAYOUT_GENERAL);
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
         if (gridShellsBuilt_) {
             ClearImgInline(vk_, d.cmd, steerTex_, zero, VK_IMAGE_LAYOUT_GENERAL);
             ClearImgInline(vk_, d.cmd, recGridTex_, zero, VK_IMAGE_LAYOUT_GENERAL);
@@ -506,8 +506,8 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
     ++checkerFrame_;
 #endif
 
-    // ---- Neural grid latch (vega-fast) ----
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+    // ---- Neural grid latch (generic + vega-fast) ----
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     {
         bool checkerNow = false;
 #if FSR411_CHECKER
@@ -984,7 +984,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
     }
 
     // ---- PRE ----
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (gridActive_) {
         TransitionImg(vk_, d.cmd, gridHistTex_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         TransitionImg(vk_, d.cmd, recGridTex_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1104,7 +1104,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
     RecordDebugStageCopy(d.cmd, 1);
 
     // ---- POST ----
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (gridActive_) {
         VkDescriptorSet aset = VK_NULL_HANDLE;
         aset = ring_.AllocSet(vk_, slot, RoleLayout::PostAGrid, err);
@@ -1370,7 +1370,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
 #endif
 
     // ---- Restore internal image invariants ----
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     if (!gridActive_)
 #endif
     {

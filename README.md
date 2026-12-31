@@ -70,9 +70,12 @@ wave64/FP16-capable hardware) with these user-facing presets:
   [`docs/QUALITY_RUBRIC.md`](docs/QUALITY_RUBRIC.md) vs **Grade C** for
   `mode3_adapt`, cutting worst-case Sponza HDR-FLIP by ~20% (`0.1788` vs
   `0.2226`) and matching or beating `t_mae` on all 4 clips. Select the
-  `fast_grid` preset in `fsr4_lite.ini` or the OptiScaler **FSR4 Reimpl** tab
-  and enable **Ghost guard** (`ghost_guard=1` / `FSR411_GHOST_GUARD=1`), or set
-  `FSR411_NEURAL_GRID=1 FSR411_GHOST_GUARD=1` directly (`vega-fast` only).
+  `fast_grid` preset in `fsr4_lite.ini` or the OptiScaler **FSR4 Reimpl** tab,
+  or set `FSR411_NEURAL_GRID=1` directly. Available on `vega-fast` and
+  `generic` (DP4A, approximate B-tier; standard `t18` layout, zero
+  retraining). `hist_filter=1` (lap5 sharp history) is the default whenever
+  `neural_grid=1`; `ghost_guard` is **default OFF (`0`)** everywhere and is
+  strictly opt-in (`ghost_guard=1` / `FSR411_GHOST_GUARD=1`).
 - **Adaptive Checkerboard (`adaptive_checkerboard`, legacy opt-in):** Refreshes
   half the screen tiles every frame and falls back to the full chain on fast
   camera turns. `fast_grid` supersedes `MODE=3` checkerboard for general use
@@ -208,12 +211,15 @@ next to the DLL as `fsr4_lite.ini` to use it. Presets:
 `adaptive_checkerboard` (mode 3 + adaptive guard + feather 2), and
 `fast_grid` (`neural_grid=1`, recommended performance mode). Per-knob keys
 (`reuse_mode`, `checker_adapt`, `checker_feather`, `checker_adapt_thr`,
-`frame_skip`, `neural_grid`, `ghost_guard`) override the preset, and
-`ghost_guard=1` is recommended with `fast_grid` (Grade B, `5.94 ms`; `5.50 ms`
-with it off). `fast_grid` blobs are compiled for `vega-fast` only; checkerboard
-blobs are compiled for `generic`, `fp32-exact`, and `vega-fast`. `vega-fix`,
-`vega-fp16`, and Full 4.1.1 builds fall back safely to the full chain if mode 3
-or `fast_grid` is requested.
+`frame_skip`, `neural_grid`, `ghost_guard`, `hist_filter`) override the preset.
+With `fast_grid`, `hist_filter=1` (lap5 sharp history) is the default and
+`ghost_guard` is **default off (`0`)**; `ghost_guard=1` remains an opt-in
+trade-off (user testing found it worsens temporal stability, so keep it off
+unless you know what you're doing). `fast_grid` blobs are compiled for
+`generic` (DP4A, approximate B-tier, standard `t18`, `FSR411_NEURAL_GRID=ON`)
+and `vega-fast`; checkerboard blobs are compiled for `generic`, `fp32-exact`,
+and `vega-fast`. `vega-fix`, `vega-fp16`, and Full 4.1.1 builds fall back
+safely to the full chain if mode 3 or `fast_grid` is requested.
 
 ### OptiScaler install
 
