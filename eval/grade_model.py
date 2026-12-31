@@ -47,14 +47,14 @@ AXIS_RULES: tuple[AxisRule, ...] = (
     AxisRule("legacy_passed", "min", {"S": 14, "A": 13, "B+": 12, "B": 12}),
     AxisRule("motion_hf_ratio", "min", {"S": 0.995, "A": 0.95, "B+": 0.95, "B": 0.92, "C": 0.75}),
     AxisRule("idle_shim", "max", {"S": 0.00025, "A": 0.00035, "B+": 0.00040, "B": 0.00075, "C": 0.00150}),
-    AxisRule("real_flip_max", "max", {"S": 0.001, "A": 0.06, "B+": 0.16, "B": 0.20, "C": 0.28}),
-    AxisRule("real_flip_p99_max", "max", {"S": 0.02, "A": 0.40, "B+": 0.60, "B": 0.75, "C": 1.00}),
+    AxisRule("real_flip_max", "max", {"S": 0.001, "A": 0.06, "B+": 0.16, "B": 0.22, "C": 0.30}),
+    AxisRule("real_flip_p99_max", "max", {"S": 0.02, "A": 0.25, "B+": 0.60, "B": 0.75, "C": 1.00}),
     AxisRule("cvvdp_jod_min", "min", {"S": 9.99, "A": 9.70, "B+": 9.10, "B": 8.80, "C": 8.00}),
-    AxisRule("pu21_bias_abs_max", "max", {"S": 0.05, "A": 0.70, "B+": 1.40, "B": 2.10, "C": 4.00}),
+    AxisRule("pu21_bias_abs_max", "max", {"S": 0.05, "A": 0.50, "B+": 1.40, "B": 2.10, "C": 4.00}),
     AxisRule("t_mae_ratio", "max", {"S": 1.005, "A": 1.10, "B+": 1.15, "B": 1.35, "C": 2.00}),
-    AxisRule("disocc_flip_max", "max", {"S": 0.001, "A": 0.08, "B+": 0.20, "B": 0.30, "C": 0.45}),
-    AxisRule("depth_edge_flip_max", "max", {"S": 0.01, "A": 0.15, "B+": 0.30, "B": 0.40, "C": 0.60}),
-    AxisRule("highlight_flip_max", "max", {"S": 0.01, "A": 0.18, "B+": 0.35, "B": 0.45, "C": 0.65}),
+    AxisRule("disocc_flip_max", "max", {"S": 0.001, "A": 0.10, "B+": 0.20, "B": 0.30, "C": 0.50}),
+    AxisRule("depth_edge_flip_max", "max", {"S": 0.01, "A": 0.10, "B+": 0.16, "B": 0.30, "C": 0.55}),
+    AxisRule("highlight_flip_max", "max", {"S": 0.01, "A": 0.08, "B+": 0.12, "B": 0.20, "C": 0.35}),
 )
 
 # Table 1B (fine-tuned weight PRs) safety floors and regression tolerances.
@@ -63,11 +63,12 @@ WEIGHT_DELTA_DEFAULTS: dict[str, float] = {
     "jod_tolerance": 0.25,
     "pu21_tolerance": 0.25,
 }
-WEIGHT_DELTA_SAFETY_FLOORS: tuple[tuple[str, str, float], ...] = (
-    ("motion_hf_ratio", "min", 0.92),
-    ("plaster_idle_shim", "max", 0.00075),
-    ("t_mae_ratio", "max", 1.35),
-    ("pu21_bias_abs_max", "max", 2.10),
+# (axis_name, direction, abs_limit, rel_delta_vs_stock)
+WEIGHT_DELTA_SAFETY_FLOORS: tuple[tuple[str, str, float, float], ...] = (
+    ("motion_hf_ratio", "min", 0.92, 0.05),
+    ("plaster_idle_shim", "max", 0.00075, 0.00010),
+    ("t_mae_ratio", "max", 1.35, 0.10),
+    ("pu21_bias_abs_max", "max", 2.10, 0.30),
 )
 
 
@@ -330,46 +331,54 @@ def extract_from_verify_report(report: dict[str, Any], ref_t_mae: float | None =
                 legacy_passed += 1
         if name.startswith("real_"):
             gm = c.get("gt_metrics") if isinstance(c.get("gt_metrics"), dict) else None
+            # Table 1 is `vs fp32-exact` (the top-level case metrics). Native
+            # GT (`gt_metrics`) is only a fallback for GT-only reports
+            # (`--primary-dumps` / `--compare-gt` without `--ref`); never mix
+            # per-field vs-GT metrics into a case that already has vs-ref data.
+            has_vs_ref = bool(
+                _num_list(c.get("flip_mean"))
+                or _num_list(c.get("pu21_bias_mean"))
+                or isinstance(c.get("cvvdp_jod"), (int, float))
+                or isinstance(c.get("fvvdp_jod"), (int, float))
+            )
+            src = c if has_vs_ref else (gm if gm is not None else c)
 
-            def _mlist(key: str) -> list[float]:
-                vals = _num_list(gm.get(key)) if gm is not None else []
-                if not vals:
-                    vals = _num_list(c.get(key))
-                return vals
-
-            fm = _mlist("flip_mean")
+            fm = _num_list(src.get("flip_mean"))
             if fm:
                 real_flips.append(max(fm))
-            p99s = _mlist("flip_p99")
+            p99s = _num_list(src.get("flip_p99"))
             if p99s:
                 real_p99s.append(max(p99s))
-            dis = _mlist("flip_disocc")
+            dis = _num_list(src.get("flip_disocc"))
             if dis:
                 disoccs.append(max(dis))
                 if name == "real_0":
                     out["real0_flip_di"] = max(dis)
-            des = _mlist("flip_depth_edge")
+            des = _num_list(src.get("flip_depth_edge"))
             if des:
                 depth_edges.append(max(des))
-            his = _mlist("flip_highlight")
+            his = _num_list(src.get("flip_highlight"))
             if his:
                 highlights.append(max(his))
-            bias_vals = _num_list(gm.get("pu21_bias_mean")) if gm is not None else []
-            if not bias_vals:
-                bias_vals = _num_list(c.get("pu21_bias_mean"))
+            bias_vals = _num_list(src.get("pu21_bias_mean"))
             if bias_vals:
                 pu21_biases.append(abs(sum(bias_vals) / len(bias_vals)))
-            cvj = (gm.get("cvvdp_jod") if gm is not None else None)
-            if cvj is None:
-                cvj = c.get("cvvdp_jod")
+            cvj = src.get("cvvdp_jod")
             if isinstance(cvj, (int, float)):
                 cvjods.append(float(cvj))
-            jod = (gm.get("fvvdp_jod") if gm is not None else None)
-            if jod is None:
-                jod = c.get("fvvdp_jod")
+            jod = src.get("fvvdp_jod")
             if isinstance(jod, (int, float)):
                 jods.append(float(jod))
-            tm = _mlist("t_mae")
+            # `t_mae_ratio` compares candidate-vs-GT warped temporal residual
+            # against `fp32-exact`-vs-GT (`ref_t_mae`, e.g. 0.02465). Never
+            # mix top-level vs-ref `t_mae` with a vs-GT denominator: prefer
+            # `gt_metrics.t_mae` whenever present, and only fall back to
+            # top-level `c["t_mae"]` on legacy/GT-only reports without vs-ref.
+            tm_src = (
+                gm if (gm is not None and _num_list(gm.get("t_mae")))
+                else (None if has_vs_ref else c)
+            )
+            tm = _num_list(tm_src.get("t_mae")) if tm_src is not None else []
             if tm:
                 t_maes.append(sum(tm) / len(tm))
 
@@ -613,13 +622,40 @@ _TABLE1_KEYS = (
 )
 
 
-def _table1_grade_of(d: dict[str, Any]) -> str | None:
+def _table1_eval_of(d: dict[str, Any]) -> tuple[str | None, dict[str, str] | None]:
     explicit = d.get("table1_grade")
     if isinstance(explicit, str) and explicit in GRADE_RANK:
-        return explicit
+        return explicit, None
     if any(k in d for k in _TABLE1_KEYS):
-        return grade_metrics(d).get("grade")
-    return None
+        res = grade_metrics(d)
+        return res.get("grade"), res.get("axis_grades")
+    return None, None
+
+
+def _effective_safety_limit(
+    direction: str, abs_limit: float, stock_val: float | None, rel_delta: float,
+) -> float:
+    """Piecewise non-regression cap vs `stock` for Table 1B safety floors.
+
+    When `stock` clears the absolute Tier-B floor, the candidate must clear
+    both the absolute floor and a bounded regression from `stock`. When
+    `stock` itself sits on a C/D architecture that fails the absolute floor,
+    the floor tracks `stock ± rel_delta` so weight PRs are judged on
+    non-regression rather than an impossible architectural cap.
+    """
+    if stock_val is None:
+        return abs_limit
+    if direction == "max":
+        return (
+            stock_val + rel_delta
+            if stock_val > abs_limit
+            else min(abs_limit, stock_val + rel_delta)
+        )
+    return (
+        stock_val - rel_delta
+        if stock_val < abs_limit
+        else max(abs_limit, stock_val - rel_delta)
+    )
 
 
 def _safety_observed(d: dict[str, Any], name: str) -> float | None:
@@ -755,34 +791,81 @@ def grade_weight_delta(
     if removed:
         safety_failures.append("removed=True")
     safety_missing: list[str] = []
-    for name, direction, limit in WEIGHT_DELTA_SAFETY_FLOORS:
+    for name, direction, abs_limit, rel_delta in WEIGHT_DELTA_SAFETY_FLOORS:
         val = _safety_observed(cand, name)
-        req = f"{direction} {limit:g}"
+        stock_val = _safety_observed(stock, name)
+        eff_limit = _effective_safety_limit(direction, abs_limit, stock_val, rel_delta)
+        req = f"{direction} {eff_limit:g}"
+        if stock_val is not None:
+            sign = "-" if direction == "min" else "+"
+            req += f" (abs {abs_limit:g}, stock {stock_val:g} {sign} {rel_delta:g})"
         if val is None:
-            safety[name] = {"observed": None, "requirement": req, "passed": None}
+            safety[name] = {
+                "observed": None,
+                "stock": stock_val,
+                "abs_limit": abs_limit,
+                "effective_limit": eff_limit,
+                "requirement": req,
+                "passed": None,
+            }
             safety_missing.append(name)
             warnings.append(f"safety floor {name} not supplied; verdict cannot be PASS")
             continue
-        ok = val >= limit if direction == "min" else val <= limit
-        safety[name] = {"observed": val, "requirement": req, "passed": ok}
+        ok = val >= eff_limit if direction == "min" else val <= eff_limit
+        safety[name] = {
+            "observed": val,
+            "stock": stock_val,
+            "abs_limit": abs_limit,
+            "effective_limit": eff_limit,
+            "requirement": req,
+            "passed": ok,
+        }
         if not ok:
             safety_failures.append(f"{name}={val:g} violates {req}")
 
-    # Table 1 non-regression guardrail.
-    cand_grade = _table1_grade_of(cand)
-    stock_grade = _table1_grade_of(stock)
+    # Table 1 non-regression guardrail (including within-D axis check).
+    cand_grade, cand_axes = _table1_eval_of(cand)
+    stock_grade, stock_axes = _table1_eval_of(stock)
     table1_failures: list[str] = []
+    axis_regressions: list[dict[str, Any]] = []
     table1: dict[str, Any] = {
         "candidate_grade": cand_grade,
         "stock_grade": stock_grade,
         "passed": None,
     }
     if cand_grade is not None and stock_grade is not None:
-        table1["passed"] = GRADE_RANK[cand_grade] <= GRADE_RANK[stock_grade]
-        if not table1["passed"]:
+        grade_ok = GRADE_RANK[cand_grade] <= GRADE_RANK[stock_grade]
+        if not grade_ok:
             table1_failures.append(
                 f"Table 1 grade drops from stock {stock_grade} to candidate {cand_grade}"
             )
+        if cand_grade == "D" and stock_grade == "D" and cand_axes and stock_axes:
+            for ax in sorted(set(cand_axes) & set(stock_axes)):
+                sg = stock_axes[ax]
+                cg = cand_axes[ax]
+                drop = GRADE_RANK[cg] - GRADE_RANK[sg]
+                if drop <= 0:
+                    continue
+                severe = (
+                    (cg == "D" and sg != "D")
+                    or (GRADE_RANK[sg] <= GRADE_RANK["B"] and GRADE_RANK[cg] >= GRADE_RANK["C"])
+                    or drop >= 2
+                )
+                axis_regressions.append({
+                    "axis": ax,
+                    "stock": sg,
+                    "candidate": cg,
+                    "severe": severe,
+                })
+                if severe:
+                    table1_failures.append(
+                        f"Table 1 within-D axis regression: {ax} {sg} -> {cg}"
+                    )
+                else:
+                    warnings.append(f"Table 1 within-D axis slip: {ax} {sg} -> {cg}")
+            if axis_regressions:
+                table1["axis_regressions"] = axis_regressions
+        table1["passed"] = grade_ok and not table1_failures
     else:
         warnings.append("Table 1 grade guardrail unavailable (supply Table 1 axes or table1_grade)")
 
@@ -862,8 +945,17 @@ def grade_weight_delta(
     }
 
 
-def extract_weight_delta_metrics(report: dict[str, Any], leg: str) -> dict[str, Any]:
-    """Extract Table 1B candidate/stock metric dict from an OOD/real-content report leg."""
+def extract_weight_delta_metrics(
+    report: dict[str, Any], leg: str, *, skip_up: bool = True,
+) -> dict[str, Any]:
+    """Extract Table 1B candidate/stock metric dict from an OOD/real-content report leg.
+
+    By default `skip_up=True` skips `ultra_perf_*` cases because Ultra Performance
+    uses the un-trained stock carrier (`t18_up`) and adds byte-identical ties that
+    dilute paired bootstrap deltas. `motion_hf_ratio` is read only from an explicit
+    `motion_hf_ratio` field (never averaged from static `hf_ratio_vs_ref`), and
+    `pu21_bias_abs_max` uses `pu21_bias_abs_vs_ref` (Table 1 vs-ref bias, not vs-GT).
+    """
     cases = report.get("cases") or {}
     found = False
     flip_gt: list[float] = []
@@ -876,8 +968,10 @@ def extract_weight_delta_metrics(report: dict[str, Any], leg: str) -> dict[str, 
     badexp = 0
     nan_inf = 0
     removed = False
-    for _cname, case in cases.items():
+    for cname, case in cases.items():
         if not isinstance(case, dict):
+            continue
+        if skip_up and str(cname).startswith("ultra_perf"):
             continue
         legs = case.get("legs") or {}
         m = legs.get(leg)
@@ -900,20 +994,14 @@ def extract_weight_delta_metrics(report: dict[str, Any], leg: str) -> dict[str, 
         nan_inf += int(m.get("nan_inf") or 0)
         if m.get("removed"):
             removed = True
-        hf_v = m.get("motion_hf_ratio")
-        if hf_v is None:
-            hf_v = m.get("hf_ratio_vs_ref")
-        if isinstance(hf_v, (int, float)):
-            hf_ratios.append(float(hf_v))
+        if isinstance(m.get("motion_hf_ratio"), (int, float)):
+            hf_ratios.append(float(m["motion_hf_ratio"]))
         if isinstance(m.get("t_mae_ratio"), (int, float)):
             t_maes.append(float(m["t_mae_ratio"]))
         if isinstance(m.get("plaster_idle_shim"), (int, float)):
             idles.append(float(m["plaster_idle_shim"]))
-        bias_v = m.get("pu21_bias_abs_vs_gt")
-        if bias_v is None:
-            bias_v = m.get("pu21_bias_abs_vs_ref")
-        if isinstance(bias_v, (int, float)):
-            biases.append(float(bias_v))
+        if isinstance(m.get("pu21_bias_abs_vs_ref"), (int, float)):
+            biases.append(float(m["pu21_bias_abs_vs_ref"]))
     if not found:
         raise KeyError(f"Weight-delta leg {leg!r} not found (have cases: {sorted(cases)})")
     out: dict[str, Any] = {
@@ -939,6 +1027,38 @@ def extract_weight_delta_metrics(report: dict[str, Any], leg: str) -> dict[str, 
     return out
 
 
+def extract_weight_delta_from_verify_report(
+    report: dict[str, Any], ref_t_mae: float | None = None,
+) -> dict[str, Any]:
+    """Extract Table 1B metrics (primary vs-GT lists + Table 1 axes) from a `verify_dll.py` report."""
+    out = extract_from_verify_report(report, ref_t_mae=ref_t_mae)
+    flip_gt: list[float] = []
+    jod_gt: list[float] = []
+    pu21_gt: list[float] = []
+    for c in (report.get("cases") or []):
+        if not isinstance(c, dict) or not str(c.get("name", "")).startswith("real_"):
+            continue
+        gm = c.get("gt_metrics") if isinstance(c.get("gt_metrics"), dict) else None
+        if gm is None:
+            continue
+        fl = [float(x) for x in (gm.get("flip_mean") or []) if isinstance(x, (int, float))]
+        if fl:
+            flip_gt.append(sum(fl) / len(fl))
+        ps = [float(x) for x in (gm.get("pu21_psnr_db") or []) if isinstance(x, (int, float))]
+        if ps:
+            pu21_gt.append(sum(ps) / len(ps))
+        cj = gm.get("cvvdp_jod")
+        if isinstance(cj, (int, float)):
+            jod_gt.append(float(cj))
+    if flip_gt:
+        out["flip_gt"] = flip_gt
+    if jod_gt:
+        out["cvvdp_gt"] = jod_gt
+    if pu21_gt:
+        out["pu21_gt"] = pu21_gt
+    return out
+
+
 def _load_weight_delta_inputs(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
     if args.weight_delta_json is not None:
         doc = json.loads(args.weight_delta_json.read_text(encoding="utf-8"))
@@ -956,6 +1076,8 @@ def _load_weight_delta_inputs(args: argparse.Namespace) -> tuple[dict[str, Any],
 
     def _load(path: Path, leg: str | None) -> dict[str, Any]:
         doc = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(doc.get("cases"), list):
+            return extract_weight_delta_from_verify_report(doc, ref_t_mae=args.ref_t_mae)
         if leg is not None and isinstance(doc.get("cases"), dict):
             return extract_weight_delta_metrics(doc, leg)
         if isinstance(doc.get("cases"), dict):

@@ -549,6 +549,19 @@ class TestVerifyDllDiagnostics(unittest.TestCase):
             flip_static=[0.10, 0.11], flip_motion=[0.20, 0.22],
             flip_disocc=[0.30, 0.33], fvvdp_jod=jod,
         )
+        case_pu21 = vd.summarize_case(
+            "real_0", "1280x720", "1920x1080", 2,
+            ["--clip-dir", "clip0"], run, tier="approximate",
+            pu21_metrics={"pu21_bias_mean": [0.25, -0.75], "pu21_psnr_db": [99.0, 42.0]},
+        )
+        self.assertEqual(case_pu21["pu21_bias_mean"], [0.25, -0.75])
+        self.assertEqual(case_pu21["pu21_psnr_db"], [99.0, 42.0])
+        self.assertEqual(case_pu21["pu21_mae"], [])
+        self.assertAlmostEqual(
+            vd.summarize_metrics([case_pu21])["max_pu21_bias_abs"], 0.25, places=6
+        )
+        self.assertIsNone(vd.summarize_metrics([{"name": "std_1080_q"}])["max_pu21_bias_abs"])
+
         self.assertTrue(case["passed"])
         self.assertEqual(case["t_mae"], [None, 0.01])
         self.assertEqual(case["t_rmse"], [None, 0.02])

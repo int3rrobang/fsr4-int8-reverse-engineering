@@ -26,14 +26,14 @@ def _full_good(**overrides):
         "motion_hf_ratio": 1.0,
         "plaster_idle_shim": 0.00025,
         "idle_shim_source": "plaster",
-        "real_flip_max": 0.0524,
-        "real_flip_p99_max": 0.35,
-        "cvvdp_jod_min": 9.93,
-        "pu21_bias_abs_max": 0.60,
+        "real_flip_max": 0.0525,
+        "real_flip_p99_max": 0.155,
+        "cvvdp_jod_min": 9.79,
+        "pu21_bias_abs_max": 0.06,
         "t_mae_ratio": 1.00,
-        "disocc_flip_max": 0.049,
-        "depth_edge_flip_max": 0.12,
-        "highlight_flip_max": 0.15,
+        "disocc_flip_max": 0.0886,
+        "depth_edge_flip_max": 0.0564,
+        "highlight_flip_max": 0.0535,
     }
     base.update(overrides)
     return base
@@ -60,7 +60,7 @@ def _exact_good(**overrides):
 
 
 def _stock_table1_b(**overrides):
-    return _full_good(
+    base = dict(
         exact=False,
         legacy_passed=13,
         motion_hf_ratio=0.09616 / 0.095379,
@@ -71,10 +71,11 @@ def _stock_table1_b(**overrides):
         pu21_bias_abs_max=1.20,
         t_mae_ratio=1.01,
         disocc_flip_max=0.1859,
-        depth_edge_flip_max=0.25,
-        highlight_flip_max=0.30,
-        **overrides,
+        depth_edge_flip_max=0.15,
+        highlight_flip_max=0.11,
     )
+    base.update(overrides)
+    return _full_good(**base)
 
 
 class TestGradeModel(unittest.TestCase):
@@ -120,8 +121,8 @@ class TestGradeModel(unittest.TestCase):
             pu21_bias_abs_max=1.20,
             t_mae_ratio=1.00,
             disocc_flip_max=0.19,
-            depth_edge_flip_max=0.25,
-            highlight_flip_max=0.30,
+            depth_edge_flip_max=0.15,
+            highlight_flip_max=0.11,
         ))
         self.assertEqual(res["grade"], "C")
         self.assertEqual([x["axis"] for x in res["limiting_axes"]], ["motion_hf_ratio"])
@@ -138,8 +139,8 @@ class TestGradeModel(unittest.TestCase):
             pu21_bias_abs_max=1.20,
             t_mae_ratio=1.09,
             disocc_flip_max=0.19,
-            depth_edge_flip_max=0.25,
-            highlight_flip_max=0.30,
+            depth_edge_flip_max=0.15,
+            highlight_flip_max=0.11,
         ))
         self.assertEqual(res["grade"], "C")
         self.assertEqual([x["axis"] for x in res["limiting_axes"]], ["idle_shim"])
@@ -242,10 +243,12 @@ class TestGradeModel(unittest.TestCase):
             ("real_flip_p99_max", 0.90, "C"),
             ("pu21_bias_abs_max", 1.80, "B"),
             ("depth_edge_flip_max", 0.50, "C"),
-            ("highlight_flip_max", 0.50, "C"),
+            ("highlight_flip_max", 0.30, "C"),
+            ("highlight_flip_max", 0.14, "B"),
+            ("depth_edge_flip_max", 0.20, "B"),
         ]
         for axis, value, expected in cases:
-            with self.subTest(axis=axis):
+            with self.subTest(axis=axis, value=value):
                 res = grade_model.grade_metrics(_full_good(**{axis: value}))
                 self.assertEqual(res["grade"], expected)
                 self.assertIn(axis, {x["axis"] for x in res["limiting_axes"]})
@@ -314,6 +317,87 @@ class TestGradeModel(unittest.TestCase):
         self.assertAlmostEqual(m["pu21_bias_abs_max"], 1.2)
         self.assertAlmostEqual(m["cvvdp_jod_min"], 9.10)
         self.assertNotIn("fvvdp_jod_min", m)
+
+    def test_extract_table1_axes_prefer_vs_ref_over_gt_metrics(self) -> None:
+        """Table 1 is `vs fp32-exact`: top-level metrics win when `--compare-gt` is also on."""
+        verify_rep = {
+            "cases": [
+                {
+                    "name": "real_0",
+                    "exact": False,
+                    "flip_mean": [0.04],
+                    "flip_p99": [0.12],
+                    "flip_disocc": [0.08],
+                    "flip_depth_edge": [0.05],
+                    "flip_highlight": [0.06],
+                    "pu21_bias_mean": [0.30],
+                    "cvvdp_jod": 9.80,
+                    "t_mae": [None, 0.003],
+                    "gt_metrics": {
+                        "flip_mean": [0.38],
+                        "flip_p99": [0.90],
+                        "flip_disocc": [0.60],
+                        "flip_depth_edge": [0.50],
+                        "flip_highlight": [0.30],
+                        "pu21_bias_mean": [-20.0],
+                        "cvvdp_jod": 3.20,
+                        "t_mae": [None, 0.02],
+                    },
+                },
+                {
+                    "name": "real_1",
+                    "exact": False,
+                    # top-level absent -> falls back to native GT
+                    "gt_metrics": {
+                        "flip_mean": [0.20],
+                        "flip_p99": [0.40],
+                        "flip_disocc": [0.22],
+                        "flip_depth_edge": [0.18],
+                        "flip_highlight": [0.19],
+                        "pu21_bias_mean": [0.50],
+                        "cvvdp_jod": 9.10,
+                    },
+                },
+            ],
+        }
+        m = grade_model.extract_from_verify_report(verify_rep, ref_t_mae=0.02465)
+        # Worst clips come from the vs-ref top-level values on real_0 and the
+        # GT fallback on real_1 (0.20 > 0.04).
+        self.assertAlmostEqual(m["real_flip_max"], 0.20)
+        self.assertAlmostEqual(m["real_flip_p99_max"], 0.40)
+        self.assertAlmostEqual(m["disocc_flip_max"], 0.22)
+        self.assertAlmostEqual(m["depth_edge_flip_max"], 0.18)
+        self.assertAlmostEqual(m["highlight_flip_max"], 0.19)
+        self.assertAlmostEqual(m["pu21_bias_abs_max"], 0.50)
+        self.assertAlmostEqual(m["cvvdp_jod_min"], 9.10)
+        # `t_mae_ratio` must use `gt_metrics.t_mae` (0.02), NOT top-level
+        # vs-ref `t_mae` (0.003), because `ref_t_mae` (0.02465) is vs-GT.
+        self.assertAlmostEqual(m["t_mae_ratio"], 0.02 / 0.02465, places=5)
+
+        # Older vs-ref reports missing top-level pu21_bias_mean (and missing
+        # gt_metrics.t_mae) must NOT leak gt_metrics.pu21_bias_mean OR mix
+        # top-level vs-ref t_mae with a vs-GT denominator.
+        older_rep = {
+            "cases": [
+                {
+                    "name": "real_0",
+                    "exact": False,
+                    "flip_mean": [0.05],
+                    "cvvdp_jod": 9.80,
+                    "t_mae": [None, 0.003],
+                    "gt_metrics": {
+                        "flip_mean": [0.35],
+                        "pu21_bias_mean": [-28.7],
+                        "cvvdp_jod": 3.10,
+                    },
+                },
+            ],
+        }
+        m_old = grade_model.extract_from_verify_report(older_rep, ref_t_mae=0.02465)
+        self.assertAlmostEqual(m_old["real_flip_max"], 0.05)
+        self.assertAlmostEqual(m_old["cvvdp_jod_min"], 9.80)
+        self.assertNotIn("pu21_bias_abs_max", m_old)
+        self.assertNotIn("t_mae_ratio", m_old)
 
     def test_extract_from_ood_report(self) -> None:
         report = {
@@ -666,6 +750,50 @@ class TestGradeWeightDelta(unittest.TestCase):
         self.assertEqual(res4["verdict"], "CONDITIONAL")
         self.assertIsNone(res4["safety"]["plaster_idle_shim"]["passed"])
 
+    def test_relative_safety_floor_for_tier_cd_stock(self) -> None:
+        # On a C/D baseline (e.g. fast_grid stock with pu21_bias_abs_max=3.77 > 2.10),
+        # safety floors switch to non-regression (`stock + 0.30 = 4.07`): small drift
+        # passes, while real darkening regression (4.50) fails.
+        cand_ok, stock = _passing_pair()
+        stock["pu21_bias_abs_max"] = 3.77
+        cand_ok["pu21_bias_abs_max"] = 3.95
+        res_ok = grade_model.grade_weight_delta(cand_ok, stock)
+        self.assertEqual(res_ok["verdict"], "PASS")
+        self.assertTrue(res_ok["safety"]["pu21_bias_abs_max"]["passed"])
+        self.assertAlmostEqual(res_ok["safety"]["pu21_bias_abs_max"]["effective_limit"], 4.07)
+
+        cand_bad = dict(cand_ok, pu21_bias_abs_max=4.50)
+        res_bad = grade_model.grade_weight_delta(cand_bad, stock)
+        self.assertEqual(res_bad["verdict"], "FAIL")
+        self.assertFalse(res_bad["safety"]["pu21_bias_abs_max"]["passed"])
+
+    def test_within_d_axis_regression_guardrail(self) -> None:
+        # Both stock and candidate are Table 1 D (cvvdp_jod_min < 8.0), but
+        # candidate drops pu21_bias_abs_max from C (3.77) to D (4.50) -> FAIL.
+        cand, stock = _passing_pair()
+        cand.pop("table1_grade")
+        stock.pop("table1_grade")
+        base_d = _stock_table1_b(cvvdp_jod_min=7.51, pu21_bias_abs_max=3.77)
+        stock.update(base_d)
+        cand.update(dict(base_d, cvvdp_jod_min=7.62, pu21_bias_abs_max=4.50))
+        res = grade_model.grade_weight_delta(cand, stock)
+        self.assertEqual(res["table1"]["stock_grade"], "D")
+        self.assertEqual(res["table1"]["candidate_grade"], "D")
+        self.assertFalse(res["table1"]["passed"])
+        self.assertEqual(res["verdict"], "FAIL")
+        self.assertTrue(any(r["axis"] == "pu21_bias_abs_max" and r["severe"]
+                            for r in res["table1"]["axis_regressions"]))
+
+    def test_standard_non_inferiority_allows_regression_ci_within_tolerance(self) -> None:
+        # Standard non-inferiority: CI [-0.12, -0.08] excludes 0 in regression
+        # direction, yet lower bound >= -0.25 and worst >= -0.25 -> non_inferior.
+        cand = _delta_side(FLIP_BASE, [j - 0.10 for j in JOD_BASE], PU21_BASE)
+        stock = _delta_side(FLIP_BASE, JOD_BASE, PU21_BASE)
+        res = grade_model.grade_weight_delta(cand, stock)
+        self.assertEqual(res["primary"]["cvvdp_gt"]["verdict"], "regressed")
+        self.assertEqual(res["primary"]["cvvdp_gt"]["status"], "non_inferior")
+        self.assertEqual(res["verdict"], "PASS")
+
     def test_extract_weight_delta_metrics_from_ood_report(self) -> None:
         report = {
             "cases": {
@@ -677,7 +805,8 @@ class TestGradeWeightDelta(unittest.TestCase):
                             "cvvdp_jod": 9.1,
                             "badexp": 0,
                             "hf_ratio_vs_ref": 0.98,
-                            "pu21_bias_abs_vs_gt": 0.4,
+                            "pu21_bias_abs_vs_gt": 1.8,
+                            "pu21_bias_abs_vs_ref": 0.3,
                         },
                         "cand": {
                             "vs_gt_flip_mean": 0.11,
@@ -685,7 +814,8 @@ class TestGradeWeightDelta(unittest.TestCase):
                             "cvvdp_jod": 9.3,
                             "badexp": 0,
                             "hf_ratio_vs_ref": 1.00,
-                            "pu21_bias_abs_vs_gt": 0.6,
+                            "pu21_bias_abs_vs_gt": 1.9,
+                            "pu21_bias_abs_vs_ref": 0.4,
                         },
                     }
                 },
@@ -697,7 +827,7 @@ class TestGradeWeightDelta(unittest.TestCase):
                             "cvvdp_jod": 8.9,
                             "badexp": 0,
                             "hf_ratio_vs_ref": 0.96,
-                            "pu21_bias_abs_vs_gt": 0.5,
+                            "pu21_bias_abs_vs_ref": 0.5,
                         },
                         "cand": {
                             "vs_gt_flip_mean": 0.14,
@@ -705,22 +835,85 @@ class TestGradeWeightDelta(unittest.TestCase):
                             "cvvdp_jod": 9.0,
                             "badexp": 0,
                             "hf_ratio_vs_ref": 0.98,
-                            "pu21_bias_abs_vs_gt": 0.9,
+                            "pu21_bias_abs_vs_ref": 0.6,
                         },
+                    }
+                },
+                "ultra_perf_1080": {
+                    "legs": {
+                        "stock": {"vs_gt_flip_mean": 0.125, "pu21_psnr_vs_gt_db": 34.45, "badexp": 0},
+                        "cand": {"vs_gt_flip_mean": 0.125, "pu21_psnr_vs_gt_db": 34.45, "badexp": 0},
                     }
                 },
             }
         }
         m = grade_model.extract_weight_delta_metrics(report, "cand")
+        # ultra_perf_1080 skipped by default; static hf_ratio_vs_ref NOT mapped
+        # to motion_hf_ratio; pu21_bias_abs_max uses vs_ref (0.6), not vs_gt (1.9).
         self.assertEqual(m["flip_gt"], [0.11, 0.14])
         self.assertEqual(m["cvvdp_gt"], [9.3, 9.0])
         self.assertEqual(m["pu21_gt"], [30.4, 29.3])
         self.assertEqual(m["badexp"], 0)
         self.assertFalse(m["removed"])
-        self.assertAlmostEqual(m["motion_hf_ratio"], 0.99)
-        self.assertAlmostEqual(m["pu21_bias_abs_max"], 0.9)
+        self.assertNotIn("motion_hf_ratio", m)
+        self.assertAlmostEqual(m["pu21_bias_abs_max"], 0.6)
         with self.assertRaises(KeyError):
             grade_model.extract_weight_delta_metrics(report, "missing")
+
+    def test_extract_weight_delta_from_verify_report_and_cli(self) -> None:
+        def _rep(flip_g, pu21_g, jod_g, bias_r, jod_r):
+            return {
+                "cases": [
+                    {
+                        "name": "real_0",
+                        "exact": False,
+                        "flip_mean": [0.18],
+                        "pu21_bias_mean": [bias_r],
+                        "cvvdp_jod": jod_r,
+                        "gt_metrics": {
+                            "flip_mean": [flip_g],
+                            "pu21_psnr_db": [pu21_g],
+                            "cvvdp_jod": jod_g,
+                            "t_mae": [0.025],
+                        },
+                    },
+                    {
+                        "name": "real_1",
+                        "exact": False,
+                        "flip_mean": [0.18],
+                        "pu21_bias_mean": [bias_r],
+                        "cvvdp_jod": jod_r,
+                        "gt_metrics": {
+                            "flip_mean": [flip_g + 0.02],
+                            "pu21_psnr_db": [pu21_g - 0.5],
+                            "cvvdp_jod": jod_g - 0.1,
+                            "t_mae": [0.025],
+                        },
+                    },
+                ]
+            }
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cand_p = root / "cand.json"
+            stock_p = root / "stock.json"
+            out_p = root / "out.json"
+            stock_p.write_text(json.dumps(_rep(0.37, 25.5, 4.0, -3.77, 7.51)), encoding="utf-8")
+            cand_p.write_text(json.dumps(_rep(0.37, 24.8, 3.9, -4.50, 7.62)), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = grade_model.main([
+                    "--weight-delta",
+                    "--cand-json", str(cand_p),
+                    "--stock-json", str(stock_p),
+                    "--ref-t-mae", "0.02465",
+                    "--json-out", str(out_p),
+                ])
+            self.assertEqual(rc, 1)
+            doc = json.loads(out_p.read_text(encoding="utf-8"))
+            self.assertEqual(doc["verdict"], "FAIL")
+            self.assertEqual(doc["table1"]["stock_grade"], "D")
+            self.assertFalse(doc["table1"]["passed"])
+            self.assertFalse(doc["safety"]["pu21_bias_abs_max"]["passed"])
 
     def test_cli_weight_delta_mode(self) -> None:
         cand, stock = _passing_pair()

@@ -479,6 +479,12 @@ def find_sequence_frame(base_dir: Path, case_name: str, clip_name: str,
     return None
 
 
+_PU21_METRIC_KEYS = (
+    "pu21_psnr_db", "pu21_mae", "pu21_bias_mean", "pu21_bias_p95",
+    "pu21_bias_abs_p95", "chroma_bias_rg", "chroma_bias_yb",
+)
+
+
 def evaluate_frames_vs_reference(
     test_frames: list[np.ndarray],
     ref_frames: list[np.ndarray],
@@ -511,10 +517,7 @@ def evaluate_frames_vs_reference(
     mulaw_psnr_dbs: list[float] = []
     rmses: list[float] = []
     max_abs_diffs: list[float] = []
-    pu21_keys = (
-        "pu21_psnr_db", "pu21_mae", "pu21_bias_mean", "pu21_bias_p95",
-        "pu21_bias_abs_p95", "chroma_bias_rg", "chroma_bias_yb",
-    )
+    pu21_keys = _PU21_METRIC_KEYS
     pu21_frames: dict[str, list[float]] = {k: [] for k in pu21_keys}
 
     hdr_exposure_range = estimate_clip_hdr_exposures(ref_frames)
@@ -1417,7 +1420,8 @@ def summarize_case(name: str, render: str, output: str, frames: int,
                    fvvdp_jod: float | None = None,
                    cvvdp_jod: float | None = None,
                    vdp_backend: str | None = None,
-                   hdr_exposure_range: list[float] | None = None) -> dict[str, Any]:
+                   hdr_exposure_range: list[float] | None = None,
+                   pu21_metrics: dict[str, list[float]] | None = None) -> dict[str, Any]:
     data = run.get("data")
     exit_code = run["exit_code"]
     error = run.get("error")
@@ -1457,6 +1461,8 @@ def summarize_case(name: str, render: str, output: str, frames: int,
             "error": error or f"oracle exit code {exit_code}",
         }
         for key in _REF_METRIC_KEYS:
+            result[key] = []
+        for key in _PU21_METRIC_KEYS:
             result[key] = []
         return result
     frame_list = data.get("frames") or []
@@ -1593,6 +1599,8 @@ def summarize_case(name: str, render: str, output: str, frames: int,
         "target_error": target_error,
         "error": error if error else tier_error,
     }
+    for key in _PU21_METRIC_KEYS:
+        result[key] = list(pu21_metrics.get(key, [])) if pu21_metrics else []
     for key in _REF_METRIC_KEYS:
         result[key] = [f.get(key) for f in ref_frames]
     return result
@@ -1683,6 +1691,11 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         float(c["cvvdp_jod"]) for c in cases
         if isinstance(c.get("cvvdp_jod"), (int, float))
     ]
+    pu21_biases: list[float] = []
+    for c in cases:
+        vals = [float(v) for v in (c.get("pu21_bias_mean") or []) if isinstance(v, (int, float))]
+        if vals:
+            pu21_biases.append(float(np.mean(vals)))
     growth: float | None = None
     temporal = next((c for c in cases if c["name"] == "temporal_mv_1080"), None)
     if temporal is not None:
@@ -1709,6 +1722,7 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "max_flip_highlight": max(flip_his) if flip_his else None,
         "min_fvvdp_jod": min(fvvdp_jods) if fvvdp_jods else None,
         "min_cvvdp_jod": min(cvvdp_jods) if cvvdp_jods else None,
+        "max_pu21_bias_abs": max(abs(v) for v in pu21_biases) if pu21_biases else None,
         "temporal_growth_ratio": growth,
     }
 
@@ -2011,6 +2025,7 @@ def main(argv: list[str] | None = None) -> int:
                 flip_highlights: list[float | None] = []
                 fvvdp_jod: float | None = None
                 cvvdp_jod: float | None = None
+                pu21_metrics: dict[str, list[float]] | None = None
                 hdr_exposure_range: list[float] | None = None
                 gt_metrics: dict[str, Any] | None = None
                 if is_real and primary_dumps is None and not clips_ok:
@@ -2142,6 +2157,10 @@ def main(argv: list[str] | None = None) -> int:
                                         t_rmses = ev["t_rmse"]
                                         fvvdp_jod = ev["fvvdp_jod"]
                                         cvvdp_jod = ev["cvvdp_jod"]
+                                        pu21_metrics = {
+                                            k: ev[k] for k in _PU21_METRIC_KEYS
+                                            if isinstance(ev.get(k), list)
+                                        }
                                         hdr_exposure_range = ev["hdr_exposure_range"]
 
                                     if gt_dir is not None:
@@ -2192,6 +2211,7 @@ def main(argv: list[str] | None = None) -> int:
                     flip_depth_edge=flip_depth_edges, flip_highlight=flip_highlights,
                     fvvdp_jod=fvvdp_jod, cvvdp_jod=cvvdp_jod,
                     vdp_backend=vdp_backend, hdr_exposure_range=hdr_exposure_range,
+                    pu21_metrics=pu21_metrics,
                 )
                 if gt_metrics is not None:
                     case["gt_metrics"] = gt_metrics
