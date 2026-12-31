@@ -57,8 +57,12 @@ float2 LoadInputVelocity(int2 pos)
     const float2 raw = r_velocity[pc].xy;
     const float2 v = ok ? raw : float2(0.0f, 0.0f);
     float2 velocity = v * mv_scale;
+#ifdef __spirv__
+    velocity -= fMotionVectorJitterCancellation;
+#else
 #if FFX_MLSR_JITTERED_MOTION_VECTORS == 1
     velocity -= fMotionVectorJitterCancellation;
+#endif
 #endif
     return velocity;
 }
@@ -118,17 +122,17 @@ bool SampleTextureCatmullRom(in float2 reprojectedPos, in float2 texSize, out fl
     float2 texPos12 = (texPos1 + offset12) / texSize;
 
     float3 result = 0.0f;
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos0.x,  texPos0.y),  0.0f) * (w0.x  * w0.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos0.y),  0.0f) * (w12.x * w0.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos3.x,  texPos0.y),  0.0f) * (w3.x  * w0.y);
+    result += SampleHistoryColor(float2(texPos0.x,  texPos0.y)) * (w0.x  * w0.y);
+    result += SampleHistoryColor(float2(texPos12.x, texPos0.y)) * (w12.x * w0.y);
+    result += SampleHistoryColor(float2(texPos3.x,  texPos0.y)) * (w3.x  * w0.y);
 
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos0.x,  texPos12.y), 0.0f) * (w0.x  * w12.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos12.y), 0.0f) * (w12.x * w12.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos3.x,  texPos12.y), 0.0f) * (w3.x  * w12.y);
+    result += SampleHistoryColor(float2(texPos0.x,  texPos12.y)) * (w0.x  * w12.y);
+    result += SampleHistoryColor(float2(texPos12.x, texPos12.y)) * (w12.x * w12.y);
+    result += SampleHistoryColor(float2(texPos3.x,  texPos12.y)) * (w3.x  * w12.y);
 
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos0.x,  texPos3.y),  0.0f) * (w0.x  * w3.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos3.y),  0.0f) * (w12.x * w3.y);
-    result += r_history_color.SampleLevel(g_history_sampler, float2(texPos3.x,  texPos3.y),  0.0f) * (w3.x  * w3.y);
+    result += SampleHistoryColor(float2(texPos0.x,  texPos3.y)) * (w0.x  * w3.y);
+    result += SampleHistoryColor(float2(texPos12.x, texPos3.y)) * (w12.x * w3.y);
+    result += SampleHistoryColor(float2(texPos3.x,  texPos3.y)) * (w3.x  * w3.y);
 
     history_color = result;
     return true;
@@ -159,11 +163,11 @@ bool SampleTextureCatmullRom(in float2 reprojectedPos, in float2 texSize, out fl
     float wr = w3.x  * w12.y;
     float wb = w12.x * w3.y;
 
-    float3 result = r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos0.y),  0.0f) * wt;
-    result       += r_history_color.SampleLevel(g_history_sampler, float2(texPos0.x,  texPos12.y), 0.0f) * wl;
-    result       += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos12.y), 0.0f) * wc;
-    result       += r_history_color.SampleLevel(g_history_sampler, float2(texPos3.x,  texPos12.y), 0.0f) * wr;
-    result       += r_history_color.SampleLevel(g_history_sampler, float2(texPos12.x, texPos3.y),  0.0f) * wb;
+    float3 result = SampleHistoryColor(float2(texPos12.x, texPos0.y)) * wt;
+    result       += SampleHistoryColor(float2(texPos0.x,  texPos12.y)) * wl;
+    result       += SampleHistoryColor(float2(texPos12.x, texPos12.y)) * wc;
+    result       += SampleHistoryColor(float2(texPos3.x,  texPos12.y)) * wr;
+    result       += SampleHistoryColor(float2(texPos12.x, texPos3.y)) * wb;
 
     history_color = result * rcp(wt + wl + wc + wr + wb);
     return true;
@@ -211,10 +215,14 @@ int2 dilate_mv_lds(uint2 tid, float2 origin_offset, int2 tileMin, bool useLds)
         float depth_neighbour = useLds
             ? sDepth[mad(pos[i].y - tileMin.y, 24u, pos[i].x - tileMin.x)]
             : load_depth_safe(pos[i]);
+#ifdef __spirv__
+        if ((vk_depth_inverted != 0u) ? (depth_neighbour > closest_depth) : (depth_neighbour < closest_depth))
+#else
 #if FFX_MLSR_DEPTH_INVERTED == 1
         if (depth_neighbour > closest_depth)
 #else
         if (depth_neighbour < closest_depth)
+#endif
 #endif
         {
             closest_depth = depth_neighbour;
@@ -341,8 +349,8 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
             uint rw, rh;
             r_recurrent_0.GetDimensions(rw, rh);
             const float2 rec_uv = (history_xy + 0.5f) * float2(0.5f / (float)rw, 0.5f / (float)rh);
-            history = r_history_color.SampleLevel(g_history_sampler, history_uv, 0.0f) * 2.0f;
-            recurrent = r_recurrent_0.SampleLevel(g_history_sampler, rec_uv, 0);
+            history = SampleHistoryColor(history_uv) * 2.0f;
+            recurrent = SampleRecurrent0(rec_uv);
         }
 
         history = max(history, 0);
@@ -407,7 +415,9 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
         float16_t2 acc01 = pre_u2h2(bu.x);
         float16_t2 acc23 = pre_u2h2(bu.y);
 
-        [unroll]
+        // [loop] keeps the 4x(11 LDS + 14 v_pk_fma_f16) body rolled so amdxc64
+        // doesn't hoist all 44 ds_read ahead of the FMA block (78->35 VGPR, 3->7 waves).
+        [loop]
         for (uint t = 0; t < 4; t++)
         {
             const uint tx = t & 1u;
@@ -456,8 +466,13 @@ void fsr4_model_v07_fp8_no_scale_prepass(uint3 gid : SV_GroupID, uint3 LocalThre
 
         const uint cx = gid.x * 8u + qx;
         const uint cy = gid.y * 8u + qy;
+#ifdef __spirv__
+        const uint gridW = vk_grid_w;
+        const uint gridH = vk_grid_h;
+#else
         const uint gridW = asuint(grid_w);
         const uint gridH = grid_h;
+#endif
         const uint padW = (gridW + 3u) & ~3u;
         const uint padH = (gridH + 3u) & ~3u;
         if (cx < padW && cy < padH)

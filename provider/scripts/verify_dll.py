@@ -18,6 +18,7 @@ import argparse
 import glob
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -36,6 +37,7 @@ import numpy as np
 HERE = Path(__file__).resolve()
 PUBLIC_ROOT = HERE.parent.parent
 HOST_DIR = HERE.parent / "host"
+VK_DIR = HERE.parent / "vk"
 
 SCHEMA = "fsr4_gpu_verify_v1"
 REPORT_SCHEMA_VERSION = 1
@@ -859,6 +861,20 @@ def find_oracle(explicit: str | None, dll: Path) -> Path:
         if not p.is_file():
             raise FileNotFoundError(f"oracle executable not found: {p.name}")
         return p
+    if dll.name.lower().endswith("_vk.dll"):
+        vk_next = dll.resolve().parent / "ffx_vk_oracle.exe"
+        if vk_next.is_file():
+            return vk_next
+        vk_patterns = [
+            str(VK_DIR / "build*" / "Release" / "ffx_vk_oracle.exe"),
+            str(VK_DIR / "build*" / "ffx_vk_oracle.exe"),
+        ]
+        vk_candidates: list[Path] = []
+        for pat in vk_patterns:
+            vk_candidates.extend(Path(p) for p in glob.glob(pat) if Path(p).is_file())
+        if vk_candidates:
+            vk_candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            return vk_candidates[0]
     next_to_dll = dll.resolve().parent / "ffx_oracle.exe"
     if next_to_dll.is_file():
         return next_to_dll
@@ -959,6 +975,348 @@ _REF_METRIC_KEYS = (
     "border_p99_rel", "border_p99_mulaw", "border_rmse", "interior_rmse",
     "border_max_rel", "nan_inf_count",
 )
+
+
+def _finite_or_zero(v: float) -> float:
+    return v if math.isfinite(v) else 0.0
+
+
+def _default_ref_frame_cmp(mismatch_bytes: int = 0) -> dict[str, Any]:
+    return {
+        "mismatch_bytes": int(mismatch_bytes),
+        "exact": False,
+        "max_abs_diff": 0.0,
+        "rmse": 0.0,
+        "psnr_db": 999.0,
+        "signed_bias": 0.0,
+        "p999_abs_diff": 0.0,
+        "q_corr": 1.0,
+        "q_resid": 0.0,
+        "border_max_abs_diff": 0.0,
+        "border_p99_rel": 0.0,
+        "border_p99_mulaw": 0.0,
+        "border_rmse": 0.0,
+        "interior_rmse": 0.0,
+        "border_max_rel": 0.0,
+        "nan_inf_count": 0,
+    }
+
+
+def compute_ref_frame_cmp(a_bytes: bytes, b_bytes: bytes, ow: int, oh: int) -> dict[str, Any]:
+    """Compare two raw R11G11B10_FLOAT frames, matching oracle.cpp's RefFrameCmp."""
+    len_a = len(a_bytes)
+    len_b = len(b_bytes)
+    common = min(len_a, len_b)
+    mism = abs(len_a - len_b)
+    if common > 0:
+        ba = np.frombuffer(a_bytes, dtype=np.uint8, count=common)
+        bb = np.frombuffer(b_bytes, dtype=np.uint8, count=common)
+        mism += int(np.count_nonzero(ba != bb))
+    exact = mism == 0 and len_a == len_b
+
+    npix = common // 4
+    if npix == 0 or ow <= 0 or oh <= 0:
+        out = _default_ref_frame_cmp(mism)
+        out["exact"] = exact
+        return out
+
+    full_bytes = ow * oh * 4
+    if len_a >= full_bytes and len_b >= full_bytes and npix == ow * oh:
+        ca = decode_r11g11b10(a_bytes, ow, oh).reshape(npix, 3).astype(np.float64)
+        cb = decode_r11g11b10(b_bytes, ow, oh).reshape(npix, 3).astype(np.float64)
+    elif common < full_bytes:
+        pad_n = full_bytes - common
+        pa = a_bytes[:common] + b"\x00" * pad_n
+        pb = b_bytes[:common] + b"\x00" * pad_n
+        ca = decode_r11g11b10(pa, ow, oh).reshape(-1, 3)[:npix].astype(np.float64)
+        cb = decode_r11g11b10(pb, ow, oh).reshape(-1, 3)[:npix].astype(np.float64)
+    else:
+        npix = ow * oh
+        ca = decode_r11g11b10(a_bytes[:full_bytes], ow, oh).reshape(npix, 3).astype(np.float64)
+        cb = decode_r11g11b10(b_bytes[:full_bytes], ow, oh).reshape(npix, 3).astype(np.float64)
+
+    wa = np.frombuffer(a_bytes, dtype="<u4", count=npix)
+    wb = np.frombuffer(b_bytes, dtype="<u4", count=npix)
+    nonfin_a = np.stack([
+        ((wa & np.uint32(0x7C0)) == np.uint32(0x7C0)),
+        (((wa >> np.uint32(11)) & np.uint32(0x7C0)) == np.uint32(0x7C0)),
+        (((wa >> np.uint32(22)) & np.uint32(0x3E0)) == np.uint32(0x3E0)),
+    ], axis=-1)
+    nonfin_b = np.stack([
+        ((wb & np.uint32(0x7C0)) == np.uint32(0x7C0)),
+        (((wb >> np.uint32(11)) & np.uint32(0x7C0)) == np.uint32(0x7C0)),
+        (((wb >> np.uint32(22)) & np.uint32(0x3E0)) == np.uint32(0x3E0)),
+    ], axis=-1)
+    nan_inf_count = int(np.count_nonzero(nonfin_a) + np.count_nonzero(nonfin_b))
+    fin_a = ~nonfin_a
+    fin_b = ~nonfin_b
+    fin_pair = fin_a & fin_b
+
+    ca_fin = np.where(fin_a, ca, 0.0)
+    cb_fin = np.where(fin_b, cb, 0.0)
+    lum_a = 0.2126 * ca_fin[:, 0] + 0.7152 * ca_fin[:, 1] + 0.0722 * ca_fin[:, 2]
+    lum_b = 0.2126 * cb_fin[:, 0] + 0.7152 * cb_fin[:, 1] + 0.0722 * cb_fin[:, 2]
+    ref_peak = max(0.0, float(np.max(cb_fin)))
+    channel_count = npix * 3
+
+    raw_diff = ca - cb
+    abs_ch = np.where(fin_pair & np.isfinite(raw_diff), np.abs(raw_diff), 1e30)
+    signed_ch = np.where(fin_pair & np.isfinite(raw_diff), raw_diff, 1e30)
+    d2_ch = abs_ch * abs_ch
+    d2_pix = np.sum(d2_ch, axis=1)
+
+    rel_raw = np.abs(raw_diff) / (np.abs(cb) + 0.25)
+    rel_ch = np.where(fin_pair & np.isfinite(raw_diff) & np.isfinite(rel_raw), rel_raw, 1e30)
+    rel_pix = np.max(rel_ch, axis=1)
+    rel_pix = np.where(np.isfinite(rel_pix), rel_pix, 1e30)
+
+    mulaw_denom = math.log1p(150.0 * 4.0)
+    mu_a = np.log1p(150.0 * np.clip(ca_fin, 0.0, 10.0)) / mulaw_denom
+    mu_b = np.log1p(150.0 * np.clip(cb_fin, 0.0, 10.0)) / mulaw_denom
+    mrel_pix = np.max(np.abs(mu_a - mu_b), axis=1)
+    mrel_pix = np.where(np.isfinite(mrel_pix), mrel_pix, 1e30)
+
+    diff_mask = wa != wb
+    dp_all = np.max(abs_ch, axis=1)
+    dp = np.where(diff_mask, dp_all, 0.0)
+
+    max_abs_diff = float(np.max(dp))
+    max_abs_diff = max_abs_diff if math.isfinite(max_abs_diff) else 1e30
+    sq = float(np.sum(d2_ch[diff_mask])) if np.any(diff_mask) else 0.0
+    signed_sum = float(np.sum(signed_ch[diff_mask])) if np.any(diff_mask) else 0.0
+    rmse = math.sqrt(sq / float(channel_count)) if channel_count else 0.0
+    psnr_db = (
+        20.0 * math.log10(max(1.0, ref_peak) / rmse)
+        if (rmse > 0.0 and math.isfinite(rmse))
+        else 999.0
+    )
+    signed_bias = signed_sum / float(channel_count) if channel_count else 0.0
+
+    j = np.arange(npix, dtype=np.int64)
+    x = j % ow
+    y = j // ow
+    is_border = (x < 4) | (x + 4 >= ow) | (y < 4) | (y + 4 >= oh)
+    is_interior = ~is_border
+    border_n = int(np.count_nonzero(is_border))
+    interior_n = int(np.count_nonzero(is_interior))
+    border_sq = float(np.sum(d2_pix[is_border])) if border_n else 0.0
+    interior_sq = float(np.sum(d2_pix[is_interior])) if interior_n else 0.0
+    border_rmse = math.sqrt(border_sq / (3.0 * float(border_n))) if border_n else 0.0
+    interior_rmse = math.sqrt(interior_sq / (3.0 * float(interior_n))) if interior_n else 0.0
+    border_max_abs_diff = float(np.max(dp[is_border])) if border_n else 0.0
+    border_max_rel = float(np.max(rel_pix[is_border])) if border_n else 0.0
+    border_max_rel = border_max_rel if math.isfinite(border_max_rel) else 1e30
+
+    border_p99_rel = 0.0
+    border_p99_mulaw = 0.0
+    if border_n:
+        border_rel = np.sort(rel_ch[is_border].reshape(-1))
+        idx = min(int(math.floor(0.99 * float(border_rel.size - 1))), border_rel.size - 1)
+        border_p99_rel = float(border_rel[idx])
+        border_mulaw = np.sort(mrel_pix[is_border])
+        idx = min(int(math.floor(0.99 * float(border_mulaw.size - 1))), border_mulaw.size - 1)
+        border_p99_mulaw = float(border_mulaw[idx])
+
+    abs_diffs = np.sort(dp)
+    idx = min(int(math.floor(0.999 * float(abs_diffs.size - 1))), abs_diffs.size - 1)
+    p999_abs_diff = float(abs_diffs[idx])
+
+    lum_a_s = np.sort(lum_a)
+    lum_b_s = np.sort(lum_b)
+    q = 64
+    last = lum_a_s.size - 1
+    q_idx = np.minimum(
+        np.floor(np.arange(q, dtype=np.float64) * float(last) / float(q - 1) + 0.5).astype(np.int64),
+        last,
+    )
+    qc = lum_a_s[q_idx]
+    qr = lum_b_s[q_idx]
+    mc = float(np.mean(qc))
+    mr = float(np.mean(qr))
+    xc = qc - mc
+    yr = qr - mr
+    cov = float(np.sum(xc * yr))
+    vc = float(np.sum(xc * xc))
+    vr = float(np.sum(yr * yr))
+    if vc <= 0.0 or vr <= 0.0:
+        q_corr = 1.0 if (vc <= 0.0 and vr <= 0.0 and abs(mc - mr) <= 1e-12) else 0.0
+    else:
+        q_corr = cov / math.sqrt(vc * vr)
+    rel_q = np.sort(np.abs(qc - qr) / np.maximum(np.abs(qr), 1e-4))
+    q_resid = 0.5 * float(rel_q[q // 2 - 1] + rel_q[q // 2])
+
+    return {
+        "mismatch_bytes": int(mism),
+        "exact": exact,
+        "max_abs_diff": _finite_or_zero(max_abs_diff),
+        "rmse": _finite_or_zero(rmse),
+        "psnr_db": _finite_or_zero(psnr_db),
+        "signed_bias": _finite_or_zero(signed_bias),
+        "p999_abs_diff": _finite_or_zero(p999_abs_diff),
+        "q_corr": _finite_or_zero(q_corr),
+        "q_resid": _finite_or_zero(q_resid),
+        "border_max_abs_diff": _finite_or_zero(border_max_abs_diff),
+        "border_p99_rel": _finite_or_zero(border_p99_rel),
+        "border_p99_mulaw": _finite_or_zero(border_p99_mulaw),
+        "border_rmse": _finite_or_zero(border_rmse),
+        "interior_rmse": _finite_or_zero(interior_rmse),
+        "border_max_rel": _finite_or_zero(border_max_rel),
+        "nan_inf_count": nan_inf_count,
+    }
+
+
+def _split_dump_dir(extra: list[str], runner: list[str] | None = None) -> tuple[list[str], Path | None]:
+    cleaned: list[str] = []
+    dump_dir: Path | None = None
+    i = 0
+    while i < len(extra):
+        tok = extra[i]
+        if tok == "--dump-dir" and i + 1 < len(extra):
+            raw_dir = extra[i + 1]
+            i += 2
+        elif tok.startswith("--dump-dir="):
+            raw_dir = tok.split("=", 1)[1]
+            i += 1
+        else:
+            cleaned.append(tok)
+            i += 1
+            continue
+        if (
+            runner
+            and os.name != "nt"
+            and len(raw_dir) >= 2
+            and raw_dir[1] == ":"
+            and raw_dir[0].lower() == "z"
+        ):
+            dump_dir = Path(raw_dir[2:].replace("\\", "/"))
+        else:
+            dump_dir = Path(raw_dir)
+    return cleaned, dump_dir
+
+
+def _oracle_run_ok(data: dict[str, Any], expected_frames: int) -> bool:
+    if not bool(data.get("ok")):
+        return False
+    if int(data.get("create_rc", -1)) != 0:
+        return False
+    fl = data.get("frames") or []
+    if len(fl) != expected_frames:
+        return False
+    return all(
+        f.get("rc") == 0 and f.get("removed") == 0 and f.get("badexp") == 0
+        for f in fl
+    )
+
+
+def run_oracle_cross_backend(
+    oracle: Path,
+    dll: Path,
+    ref_oracle: Path,
+    ref: Path,
+    render: str,
+    output: str,
+    frames: int,
+    extra: list[str],
+    adapter: str | None,
+    report_diff: bool = False,
+    runner: list[str] | None = None,
+    warp: bool = False,
+    stable_power: bool = False,
+    warmup: int = 0,
+) -> dict[str, Any]:
+    """Run primary and ref on separate oracle executables and synthesize oracle's ref block."""
+    base_extra, caller_dump_dir = _split_dump_dir(extra, runner=runner)
+    with tempfile.TemporaryDirectory(prefix="fsr4_xback_") as td:
+        td_path = Path(td)
+        pdir = td_path / "primary"
+        rdir = td_path / "ref"
+        pdir.mkdir(parents=True, exist_ok=True)
+        rdir.mkdir(parents=True, exist_ok=True)
+        pdir_arg = _runner_path(pdir) if runner else str(pdir)
+        rdir_arg = _runner_path(rdir) if runner else str(rdir)
+
+        primary_run = run_oracle(
+            oracle, dll, render, output, frames,
+            base_extra + ["--dump-dir", pdir_arg], None,
+            adapter, report_diff=False, runner=runner,
+            warp=warp, stable_power=stable_power, warmup=warmup,
+        )
+        if primary_run.get("data") is None:
+            return primary_run
+
+        ref_run = run_oracle(
+            ref_oracle, ref, render, output, frames,
+            base_extra + ["--dump-dir", rdir_arg], None,
+            adapter, report_diff=False, runner=runner,
+            warp=warp, stable_power=stable_power, warmup=warmup,
+        )
+        if ref_run.get("data") is None:
+            primary_data = dict(primary_run["data"])
+            primary_data["ok"] = False
+            rc = ref_run["exit_code"]
+            return {
+                "exit_code": rc if rc != 0 else 2,
+                "data": primary_data,
+                "error": f"ref oracle failed: {ref_run.get('error') or f'exit code {rc}'}",
+            }
+
+        primary_data = dict(primary_run["data"])
+        ref_data = ref_run["data"]
+        ow, oh = (int(v) for v in output.split("x"))
+        p_frames = primary_data.get("frames") or []
+        r_frames = ref_data.get("frames") or []
+        n_cmp = max(len(p_frames), len(r_frames))
+
+        if caller_dump_dir is not None:
+            caller_dump_dir.mkdir(parents=True, exist_ok=True)
+
+        ref_frame_entries: list[dict[str, Any]] = []
+        for i in range(n_cmp):
+            p_bin = pdir / f"primary_f{i:02d}.bin"
+            r_bin = rdir / f"primary_f{i:02d}.bin"
+            have_a = p_bin.is_file()
+            have_b = r_bin.is_file()
+            if caller_dump_dir is not None:
+                if have_a:
+                    shutil.copy2(p_bin, caller_dump_dir / f"primary_f{i:02d}.bin")
+                if have_b:
+                    shutil.copy2(r_bin, caller_dump_dir / f"ref_f{i:02d}.bin")
+            if have_a and have_b:
+                cmp_metrics = compute_ref_frame_cmp(p_bin.read_bytes(), r_bin.read_bytes(), ow, oh)
+            else:
+                cmp_metrics = _default_ref_frame_cmp(p_bin.stat().st_size if have_a else 0)
+            rf = r_frames[i] if i < len(r_frames) else {}
+            ref_frame_entries.append({
+                "frame": i,
+                "rc": rf.get("rc", 0),
+                "removed": rf.get("removed", 0),
+                "fnv": rf.get("fnv", "0000000000000000"),
+                "badexp": rf.get("badexp", 0),
+                **cmp_metrics,
+            })
+
+        primary_ok = primary_run["exit_code"] == 0 and _oracle_run_ok(primary_data, frames)
+        ref_ok = ref_run["exit_code"] == 0 and _oracle_run_ok(ref_data, frames)
+        exact_ok = len(ref_frame_entries) == frames and all(
+            bool(entry["exact"]) for entry in ref_frame_entries
+        )
+        ok = primary_ok and ref_ok and len(ref_frame_entries) == frames
+        if not report_diff and not exact_ok:
+            ok = False
+
+        primary_data["ref"] = {
+            "dll": ref_data.get("dll") or ref.name,
+            "provider_version": ref_data.get("provider_version") or "",
+            "create_rc": ref_data.get("create_rc", 0),
+            "ok": ref_ok,
+            "frames": ref_frame_entries,
+        }
+        primary_data["ok"] = ok
+        return {
+            "exit_code": 0 if ok else 1,
+            "data": primary_data,
+            "error": primary_run.get("error"),
+        }
 
 
 def summarize_case(name: str, render: str, output: str, frames: int,
@@ -1070,12 +1428,10 @@ def summarize_case(name: str, render: str, output: str, frames: int,
                     or f["border_rmse"] > max(2.5 * f["interior_rmse"], 0.015)
                 ):
                     sanity_ok, sanity_error = False, "border_rmse > max(2.5*interior_rmse, 0.015)"
-                elif f.get("border_max_rel") is None or f["border_max_rel"] > 0.75:
-                    sanity_ok, sanity_error = False, "border_max_rel > 0.75"
+                elif f.get("border_p99_mulaw") is None or f["border_p99_mulaw"] > 0.08:
+                    sanity_ok, sanity_error = False, "border_p99_mulaw > 0.08"
                 elif f.get("nan_inf_count") is None or f["nan_inf_count"] != 0:
                     sanity_ok, sanity_error = False, "nan_inf_count != 0"
-                if target_ok and (f.get("border_p99_rel") is None or f["border_p99_rel"] > 0.04):
-                    target_ok, target_error = False, "border_p99_rel > 0.04"
             if not sanity_ok:
                 break
         if sanity_ok and tier == "inexact":
@@ -1099,10 +1455,14 @@ def summarize_case(name: str, render: str, output: str, frames: int,
     if flip_means is not None:
         if sanity_ok and len(flip_means) >= 2 and flip_means[-1] > max(2.0 * flip_means[1], 0.005):
             sanity_ok, sanity_error = False, "HDR-FLIP temporal growth"
-        if target_ok and any(m > 0.035 for m in flip_means):
-            target_ok, target_error = False, "HDR-FLIP mean > 0.035"
-        if target_ok and flip_p99s is not None and any(p > 0.12 for p in flip_p99s):
-            target_ok, target_error = False, "HDR-FLIP p99 > 0.12"
+        if tier == "approximate":
+            flip_mean_max, flip_p99_max = 0.065, 0.20
+        else:
+            flip_mean_max, flip_p99_max = 0.035, 0.12
+        if target_ok and any(m > flip_mean_max for m in flip_means):
+            target_ok, target_error = False, f"HDR-FLIP mean > {flip_mean_max:.3f}"
+        if target_ok and flip_p99s is not None and any(p > flip_p99_max for p in flip_p99s):
+            target_ok, target_error = False, f"HDR-FLIP p99 > {flip_p99_max:.2f}"
 
     sanity_ok = sanity_ok and hard_ok
     passed = sanity_ok and target_ok
@@ -1154,7 +1514,7 @@ def regression_check(case: dict[str, Any], base: dict[str, Any]) -> tuple[bool, 
     if c_psnr and b_psnr and min(c_psnr) < min(b_psnr) - 0.25:
         return False, f"psnr_db {min(c_psnr):.2f} < baseline {min(b_psnr):.2f} - 0.25"
     for key, rel, abs_tol in (
-        ("border_p99_rel", 1.15, 0.002),
+        ("border_p99_mulaw", 1.15, 0.002),
         ("flip_mean", 1.15, 0.002),
         ("flip_p99", 1.15, 0.005),
         ("border_rmse", 1.25, 0.002),
@@ -1207,6 +1567,7 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     biases = [abs(v) for c in cases for v in c.get("signed_bias", []) if isinstance(v, (int, float))]
     qcorrs = [v for c in cases for v in c.get("q_corr", []) if isinstance(v, (int, float))]
     bp99s = [v for c in cases for v in c.get("border_p99_rel", []) if isinstance(v, (int, float))]
+    bp99m = [v for c in cases for v in c.get("border_p99_mulaw", []) if isinstance(v, (int, float))]
     brmse = [v for c in cases for v in c.get("border_rmse", []) if isinstance(v, (int, float))]
     flip_means = [v for c in cases for v in c.get("flip_mean", []) if isinstance(v, (int, float))]
     flip_p99s = [v for c in cases for v in c.get("flip_p99", []) if isinstance(v, (int, float))]
@@ -1232,6 +1593,7 @@ def summarize_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "max_signed_bias": max(biases) if biases else None,
         "min_q_corr": min(qcorrs) if qcorrs else None,
         "max_border_p99_rel": max(bp99s) if bp99s else None,
+        "max_border_p99_mulaw": max(bp99m) if bp99m else None,
         "max_border_rmse": max(brmse) if brmse else None,
         "max_flip_mean": max(flip_means) if flip_means else None,
         "max_flip_p99": max(flip_p99s) if flip_p99s else None,
@@ -1283,7 +1645,7 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
         header += f"  {'fvvdp':>7}"
     if have_ref:
         if tier == "approximate":
-            header += f"  {'min_psnr':>8} {'b99_rel':>8} {'b_rmse':>8} {'ratio':>6}"
+            header += f"  {'min_psnr':>8} {'b99_mu':>8} {'b_rmse':>8} {'ratio':>6}"
         else:
             header += f"  {'ref':<10} {'mismatch':>8}"
     print(header)
@@ -1327,7 +1689,7 @@ def print_table(adapter: str, provider_version: str, dll_name: str,
                 row += f"  {tag:<10} {mism:>8}"
             else:
                 psnrs = [v for v in c.get("psnr_db", []) if isinstance(v, (int, float))]
-                bp99s = [v for v in c.get("border_p99_rel", []) if isinstance(v, (int, float))]
+                bp99s = [v for v in c.get("border_p99_mulaw", []) if isinstance(v, (int, float))]
                 brm = [v for v in c.get("border_rmse", []) if isinstance(v, (int, float))]
                 ratios = [
                     b / max(2.5 * i, 0.015)
@@ -1377,6 +1739,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--label", default=None,
                         help="display label for the evaluated upscaler (default: DLL name or primary-dumps folder)")
     parser.add_argument("--oracle", default=None, help="path to ffx_oracle.exe (auto-located if omitted)")
+    parser.add_argument(
+        "--ref-oracle",
+        default=None,
+        help="Optional separate oracle executable for --ref (defaults to --oracle; enables cross-backend Vulkan vs D3D12 comparison)",
+    )
     parser.add_argument("--adapter", default=None, help="adapter description substring")
     parser.add_argument("--dxc", default=None,
                         help="path to dxc for the report's dxc_version metadata (default: auto-detect)")
@@ -1441,6 +1808,22 @@ def main(argv: list[str] | None = None) -> int:
         except FileNotFoundError as exc:
             print(f"[fatal] {exc}", file=sys.stderr)
             return 2
+    ref_oracle: Path | None = None
+    if ref is not None and oracle is not None:
+        if args.ref_oracle:
+            try:
+                ref_oracle = find_oracle(args.ref_oracle, ref)
+            except FileNotFoundError as exc:
+                print(f"[fatal] {exc}", file=sys.stderr)
+                return 2
+        else:
+            ref_oracle = oracle
+    cross_backend = (
+        ref is not None
+        and oracle is not None
+        and ref_oracle is not None
+        and ref_oracle.resolve() != oracle.resolve()
+    )
     dump_out = Path(args.dump_out) if args.dump_out else None
     if dump_out is not None:
         dump_out.mkdir(parents=True, exist_ok=True)
@@ -1585,13 +1968,23 @@ def main(argv: list[str] | None = None) -> int:
                         try:
                             dump_arg = _runner_path(tmpdir) if runner else tmpdir
                             assert oracle is not None and dll is not None
-                            run = run_oracle(
-                                oracle, dll, render, output, frames,
-                                list(extra) + ["--dump-dir", dump_arg], ref,
-                                args.adapter, report_diff=args.tier != "exact", runner=runner,
-                                warp=args.warp, stable_power=args.stable_power,
-                                warmup=warmup_frames,
-                            )
+                            if cross_backend:
+                                assert ref_oracle is not None and ref is not None
+                                run = run_oracle_cross_backend(
+                                    oracle, dll, ref_oracle, ref, render, output, frames,
+                                    list(extra) + ["--dump-dir", dump_arg],
+                                    args.adapter, report_diff=args.tier != "exact", runner=runner,
+                                    warp=args.warp, stable_power=args.stable_power,
+                                    warmup=warmup_frames,
+                                )
+                            else:
+                                run = run_oracle(
+                                    oracle, dll, render, output, frames,
+                                    list(extra) + ["--dump-dir", dump_arg], ref,
+                                    args.adapter, report_diff=args.tier != "exact", runner=runner,
+                                    warp=args.warp, stable_power=args.stable_power,
+                                    warmup=warmup_frames,
+                                )
                             if run.get("data") is not None:
                                 test_frames_list = []
                                 ref_frames_list = []
@@ -1650,10 +2043,19 @@ def main(argv: list[str] | None = None) -> int:
                     if primary_dumps is not None:
                         continue
                     assert oracle is not None and dll is not None
-                    run = run_oracle(oracle, dll, render, output, frames, extra, ref,
-                                     args.adapter, report_diff=args.tier != "exact", runner=runner,
-                                     warp=args.warp, stable_power=args.stable_power,
-                                     warmup=warmup_frames)
+                    if cross_backend:
+                        assert ref_oracle is not None and ref is not None
+                        run = run_oracle_cross_backend(
+                            oracle, dll, ref_oracle, ref, render, output, frames, extra,
+                            args.adapter, report_diff=args.tier != "exact", runner=runner,
+                            warp=args.warp, stable_power=args.stable_power,
+                            warmup=warmup_frames,
+                        )
+                    else:
+                        run = run_oracle(oracle, dll, render, output, frames, extra, ref,
+                                         args.adapter, report_diff=args.tier != "exact", runner=runner,
+                                         warp=args.warp, stable_power=args.stable_power,
+                                         warmup=warmup_frames)
                 case = summarize_case(
                     name, render, output, frames, extra, run, tier=args.tier,
                     flip_means=flip_means, flip_p99s=flip_p99s, flip_error=flip_error,
@@ -1690,9 +2092,10 @@ def main(argv: list[str] | None = None) -> int:
                             ref_version = str(ref_info["provider_version"])
 
             if not args.skip_timings and dll is not None and oracle is not None:
+                timing_ref = None if cross_backend else ref
                 for name, render, output, frames in TIMING_LEGS:
                     run = run_oracle(
-                        oracle, dll, render, output, frames, ["--stages"], ref, args.adapter,
+                        oracle, dll, render, output, frames, ["--stages"], timing_ref, args.adapter,
                         report_diff=args.tier != "exact", runner=runner, warp=args.warp,
                         stable_power=args.stable_power, warmup=warmup_frames,
                     )

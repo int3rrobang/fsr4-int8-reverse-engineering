@@ -32,6 +32,7 @@
 #include <cstdarg>
 #include <string>
 #include <vector>
+#include <mutex>
 
 #include "ffx_api.h"
 #include "ffx_api_types.h"
@@ -39,7 +40,20 @@
 #include "ffx_upscale.h"
 #include "ffx_provider_compat.h"
 
+#ifndef FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS
+#define FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS 0x0001000aull
+struct ffxQueryDescUpscaleGetResourceRequirements
+{
+    ffxQueryDescHeader header;
+    uint64_t required_resources;
+    uint64_t optional_resources;
+};
+#endif
+
 namespace {
+
+constexpr uint64_t kFfxEffectMask = 0x00ff0000ull;
+constexpr uint64_t kFfxEffectIdUpscale = 0x00010000ull;
 
 #if FSR411_LITE_1080
 #define FSR411_SCRATCH_1080 25027392ull
@@ -65,6 +79,10 @@ static const int kT18_DRS_PRESENT = 0;
 static const int kT18_UP_PRESENT = 0;
 #endif
 
+#ifndef FSR411_FULL_412
+#define FSR411_FULL_412 0
+#endif
+
 #if FSR411_LITE_1080 && FSR411_VEGA_FAST
 #define FSR411_VER_MAJOR 4
 #define FSR411_VER_MINOR 1
@@ -80,6 +98,11 @@ static const int kT18_UP_PRESENT = 0;
 #define FSR411_VER_MINOR 1
 #define FSR411_VER_PATCH 2
 #define FSR411_PROVIDER_NAME "4.1.2-lite-reimpl"
+#elif FSR411_FULL_412 && !FSR411_LITE_1080
+#define FSR411_VER_MAJOR 4
+#define FSR411_VER_MINOR 1
+#define FSR411_VER_PATCH 2
+#define FSR411_PROVIDER_NAME "4.1.2-full-int8-reimpl"
 #else
 #define FSR411_VER_MAJOR 4
 #define FSR411_VER_MINOR 1
@@ -127,6 +150,9 @@ struct Ffx411Context {
     bool firstMsgDone = false;
     bool refuseWarned = false;
     bool devRemovedWarned = false;
+    bool warnedAe = false;
+    bool warnedRe = false;
+    bool warnedSh = false;
     int lastLoggedWeightSlot = -1;  // dispatch-log dedup for the weight slot
 };
 
@@ -155,6 +181,8 @@ void MsgA(Ffx411Context* c, const std::string& m) {
 // host's message callback (OptiScaler may never register it): one line per
 // dispatch/refusal/create/destroy with inputs + real resource geometry.
 void FileLog(const char* fmt, ...) {
+    static std::mutex logMutex;
+    std::lock_guard<std::mutex> lock(logMutex);
     char path[260];
     DWORD n = GetTempPathA((DWORD)sizeof path, path);
     if (n == 0 || n >= sizeof path) return;
@@ -236,7 +264,7 @@ bool IsFloatDxgiFormat(DXGI_FORMAT f) {
            f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_R10G10B10A2_UNORM;
 }
 
-bool ValidUpscaleDesc(const ffxDispatchDescUpscale* d, const Ffx411Context* c, std::string& why) {
+bool ValidUpscaleDesc(const ffxDispatchDescUpscale* d, Ffx411Context* c, std::string& why) {
     if (!d->commandList) { why = "null commandList"; return false; }
     if (!d->color.resource || !d->depth.resource || !d->motionVectors.resource || !d->output.resource) {
         why = "null color/depth/motionVectors/output"; return false;
@@ -307,10 +335,9 @@ bool ValidUpscaleDesc(const ffxDispatchDescUpscale* d, const Ffx411Context* c, s
     // the proven stock kernel (ae_ours, DXIL instruction-identical to the
     // official AE-5091 container modulo the toolchain stamp - see
     // bench/results/411_ae_ours_reimpl.json), NOT an approximation.
-    // P4.6: one-shot warnings (per-dispatch spam drowned the live log).
-    static bool wAe = false, wRe = false, wSh = false;
-    if (!wAe && (((c->createFlags | d->flags) & FFX_UPSCALE_ENABLE_AUTO_EXPOSURE) != 0)) {
-        wAe = true;
+    // P4.6: one-shot warnings per context (per-dispatch spam drowned the live log).
+    if (!c->warnedAe && (((c->createFlags | d->flags) & FFX_UPSCALE_ENABLE_AUTO_EXPOSURE) != 0)) {
+        c->warnedAe = true;
         FileLog("f%d AUTO_EXPOSURE: internal AE (ae_ours == official AE-5091 DXIL, ebd1c205) engaged",
                 (int)c->frameIndex);
     }
@@ -319,16 +346,16 @@ bool ValidUpscaleDesc(const ffxDispatchDescUpscale* d, const Ffx411Context* c, s
     // FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB (also 1<<1, ffx_upscale.h). Testing
     // it here refused every sRGB dispatch with a misleading reason; the contract
     // check now lives at create, where the bit means what it says.
-    if ((d->reactive.resource || d->transparencyAndComposition.resource) && !wRe) {
-        wRe = true;
+    if ((d->reactive.resource || d->transparencyAndComposition.resource) && !c->warnedRe) {
+        c->warnedRe = true;
         FileLog("warn reactive/transparency inputs ignored (not in measured graph)");
     }
     // P4.9: the CAS pass runs when enableSharpening is set AND sharpness > 0
     // (stock RCAS semantics: sharpness remaps to exp2 stops; sharpness <= 0
     // takes the bit-identical no-CAS path). Stock would still run RCAS at
     // sharpness 0 (a visible change); we deliberately skip it there.
-    if (d->enableSharpening && !(d->sharpness > 0.0f) && !wSh) {
-        wSh = true;
+    if (d->enableSharpening && !(d->sharpness > 0.0f) && !c->warnedSh) {
+        c->warnedSh = true;
         FileLog("warn sharpening requested with sharpness<=0: skipped (bit-identical no-CAS path)");
     }
     if (d->flags & (FFX_UPSCALE_FLAG_DRAW_DEBUG_VIEW)) { why = "debug view unsupported"; return false; }
@@ -376,10 +403,19 @@ static ffxReturnCode_t QueryImpl(ffxContext* context, ffxQueryDescHeader* header
         case FFX_API_QUERY_DESC_TYPE_GET_VERSIONS: {
             auto desc = reinterpret_cast<ffxQueryDescGetVersions*>(header);
             if (!desc->outputCount) return FFX_API_RETURN_ERROR_PARAMETER;
+            // Advertise this provider only for Upscale create descriptors
+            // (or wildcard 0); FrameGeneration and other effects have 0 versions.
+            if (desc->createDescType != 0 &&
+                (desc->createDescType & kFfxEffectMask) != kFfxEffectIdUpscale) {
+                *desc->outputCount = 0;
+                return FFX_API_RETURN_OK;
+            }
             const uint64_t need = 1;
-            if (!desc->versionIds && !desc->versionNames) { *desc->outputCount = need; return FFX_API_RETURN_OK; }
             const uint64_t cap = *desc->outputCount;
             *desc->outputCount = need;
+            // Capacity 0 is the count query: report the count without
+            // touching the arrays, even when pointers are supplied.
+            if (cap == 0) return FFX_API_RETURN_OK;
             if (cap < need) return FFX_API_RETURN_ERROR_PARAMETER;
             if (desc->versionIds) desc->versionIds[0] = FSR411_PROVIDER_ID;
             if (desc->versionNames) desc->versionNames[0] = FSR411_PROVIDER_NAME;
@@ -480,10 +516,26 @@ static ffxReturnCode_t QueryImpl(ffxContext* context, ffxQueryDescHeader* header
                     desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
                         FSR411_SCRATCH_1080 + fsr411::kInitializerSize + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             } else {
-                desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
-                    FSR411_SCRATCH_1080 + fsr411::kInitializerSize + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
+                const uint32_t uw = desc->maxUpscaleSize.width;
+                const uint32_t uh = desc->maxUpscaleSize.height;
+                if (uw > 3840 || uh > 2160)
+                    desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
+                        FSR411_SCRATCH_4320 + fsr411::kInitializerSize + 265420800ull + 132710400ull + 265420800ull + 35584ull + 24576ull;
+                else if (uw > 1920 || uh > 1080)
+                    desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
+                        FSR411_SCRATCH_2160 + fsr411::kInitializerSize + 66355200ull + 33177600ull + 66355200ull + 35584ull + 24576ull;
+                else
+                    desc->gpuMemoryUsageUpscaler->totalUsageInBytes =
+                        FSR411_SCRATCH_1080 + fsr411::kInitializerSize + 16588800ull + 8294400ull + 16588800ull + 35584ull + 24576ull;
             }
             desc->gpuMemoryUsageUpscaler->aliasableUsageInBytes = 0;
+            return FFX_API_RETURN_OK;
+        }
+        case FFX_API_QUERY_DESC_TYPE_UPSCALE_GET_RESOURCE_REQUIREMENTS: {
+            auto desc = reinterpret_cast<ffxQueryDescUpscaleGetResourceRequirements*>(header);
+            // COLOR | DEPTH | MV required; EXPOSURE optional.
+            desc->required_resources = (1ull << 0) | (1ull << 1) | (1ull << 2);
+            desc->optional_resources = (1ull << 3);
             return FFX_API_RETURN_OK;
         }
         default:
@@ -539,6 +591,7 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
     if (!ctx) return FFX_API_RETURN_ERROR_MEMORY;
     new (ctx) Ffx411Context();
     ctx->header.provider = &Ffx411Provider::Instance;
+    if (upscale->fpMessage) ctx->msgFn = upscale->fpMessage;
     if (memCb) {
         ctx->memCb = *memCb;
         ctx->useMemCb = memCb->alloc != nullptr && memCb->dealloc != nullptr;
@@ -687,6 +740,10 @@ static ffxReturnCode_t CreateImpl(ffxContext* context, ffxCreateContextDescHeade
     }
     g_lastProvider = &ctx->provider;
     if (getenv("ORACLE_STAGES")) ctx->provider.set_dbg_stages(true);
+    {
+        const char* dumpStage = getenv("ORACLE_DUMPSTAGE");
+        if (dumpStage && *dumpStage) ctx->provider.set_dbg_stage_copies(true);
+    }
     FileLog("create ok maxRender=%ux%u maxUpscale=%ux%u class=%s scratch=%llu flags=0x%x drs=%d up=%d t18drs=%d t18up=%d wslots=%d jmul=%.3f mvmul=%.3f",
             ctx->maxRenderW, ctx->maxRenderH, ctx->maxUpscaleW, ctx->maxUpscaleH,
             ctx->provider.img_class() == fsr411::ImgClass::C4320 ? "4320" : ctx->provider.img_class() == fsr411::ImgClass::C2160 ? "2160" : "1080",
@@ -897,7 +954,7 @@ static ffxReturnCode_t DispatchImpl(ffxContext* context, const ffxDispatchDescHe
     const float mvx = (d->motionVectorScale.x != 0.0f ? d->motionVectorScale.x / (float)prw : 1.0f) * ctx->mvScaleMul;
     const float mvy = (d->motionVectorScale.y != 0.0f ? d->motionVectorScale.y / (float)prh : 1.0f) * ctx->mvScaleMul;
     float mvjcx = 0.0f, mvjcy = 0.0f;
-    if (d->flags & FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION) {
+    if (ctx->createFlags & FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION) {
         mvjcx = (ctx->prevJitter[0] - jx) / (float)prw;
         mvjcy = (ctx->prevJitter[1] - jy) / (float)prh;
         ctx->prevJitter[0] = jx; ctx->prevJitter[1] = jy;

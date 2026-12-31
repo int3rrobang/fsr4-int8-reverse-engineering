@@ -1,0 +1,6 @@
+EXPORTS
+    ffxConfigure @1
+    ffxCreateContext @2
+    ffxDestroyContext @3
+    ffxDispatch @4
+    ffxQuery @5

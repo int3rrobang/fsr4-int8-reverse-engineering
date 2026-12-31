@@ -68,17 +68,28 @@ cbuffer MLSR_Optimized_Constants : register(b1)
     uint grid_h;
     uint steer_w;
     uint steer_h;
+#ifdef __spirv__
+    uint vk_depth_inverted;
+#endif
 };
 
 Texture2D<float3> r_history_color : register(t0);
 Texture2D<float2> r_velocity : register(t1);
 Texture2D<float> r_depth : register(t2);
 Texture2D<float3> r_input_color : register(t3);
+#ifdef __spirv__
+Texture2D<float4> r_steer : register(t10);
+#else
 Texture2D<half4> r_steer : register(t10);
+#endif
 Texture2D<float> r_auto_exposure_texture : register(t17);
 SamplerState g_history_sampler : register(s0);
 
+#ifdef __spirv__
+[[vk::image_format("rgb10a2")]] RWTexture2D<float4> rw_history_color : register(u1);
+#else
 RWTexture2D<float4> rw_history_color : register(u1);
+#endif
 RWTexture2D<float3> rw_mlsr_output_color : register(u2);
 
 float16_t hlo(uint u) { return asfloat16((uint16_t)(u & 0xFFFFu)); }
@@ -142,7 +153,11 @@ float2 LoadVelPost(int2 pos)
     const int2 pc = ok ? pos : int2(0, 0);
     const float2 raw = r_velocity[pc].xy;
     const float2 v = ok ? raw : float2(0.0f, 0.0f);
+#ifdef __spirv__
+    return v * mv_scale - fMotionVectorJitterCancellation;
+#else
     return v * mv_scale;
+#endif
 }
 
 #if VEGA_FAST_DILATE_MODE < 2
@@ -186,10 +201,14 @@ int2 DilateMvPost(uint2 px, float2 origin_offset, int2 dTileMin, bool useDepthLd
         float d = useDepthLds
             ? sDepth[((uint)(pos[i].y - dTileMin.y) << 4) | (uint)(pos[i].x - dTileMin.x)]
             : LoadDepthPost(pos[i]);
+#ifdef __spirv__
+        if ((vk_depth_inverted != 0u) ? (d > closest_depth) : (d < closest_depth))
+#else
 #if FFX_MLSR_DEPTH_INVERTED == 1
         if (d > closest_depth)
 #else
         if (d < closest_depth)
+#endif
 #endif
         {
             closest_depth = d;
@@ -278,7 +297,11 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
 
     // Issue steer + history warp fetches early to overlap with Gaussian ALU.
     float2 suv = (float2((float)ox, (float)oy) + 0.5f) * invSteer2;
+#ifdef __spirv__
+    float4 st = (float4)(half4)r_steer.SampleLevel(g_history_sampler, suv, 0.0f);
+#else
     float4 st = (float4)r_steer.SampleLevel(g_history_sampler, suv, 0.0f);
+#endif
     float corr = st.x * 2.0f - 1.0f;
     float sfx = st.y * 2.0f;
     float sfy = st.z * 2.0f;

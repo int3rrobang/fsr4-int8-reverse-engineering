@@ -43,8 +43,17 @@ cbuffer MLSR_Optimized_Constants : register(b1)
     float previous_preExposure;
     uint rcas_enabled;
 
+#ifdef __spirv__
+    float rcas_sharpness;
+    uint vk_grid_w;
+    uint vk_grid_h;
+    uint vk_steer_w;
+    uint vk_steer_h;
+    uint vk_depth_inverted;
+#else
     float rcas_sharpness;
     float pad;
+#endif
 };
 
 Texture2D<float3> r_history_color : register(t0);
@@ -54,7 +63,11 @@ Texture2D<float3> r_input_color : register(t3);
 Texture2D<float> r_auto_exposure_texture : register(t17);
 
 RWTexture2D<float3> rw_output_color : register(u0);
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]] RWTexture2D<float3> rw_history_color : register(u1);
+#else
 RWTexture2D<float3> rw_history_color : register(u1);
+#endif
 
 float3 ApplyMuLawLite(float3 x, float exposure)
 {
@@ -110,7 +123,11 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
         {
             const int2 p = clamp(lr_i + int2(dx, dy), izero, lr_max);
             const float d = r_depth[p];
+#ifdef __spirv__
+            if ((vk_depth_inverted != 0u) ? (d > bestDepth) : (d < bestDepth))
+#else
             if (d > bestDepth)
+#endif
             {
                 bestDepth = d;
                 best = p;
@@ -118,6 +135,9 @@ void fsr4_reuse_pass(uint3 DTID : SV_DispatchThreadID)
         }
     }
     float2 vel = r_velocity[best] * mv_scale;
+#ifdef __spirv__
+    vel -= fMotionVectorJitterCancellation;
+#endif
     {
         const bool special = !all(abs(vel) < asfloat(0x7F800000u));
         vel = special ? float2(0.0f, 0.0f) : vel;
