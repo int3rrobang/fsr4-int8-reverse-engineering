@@ -120,6 +120,19 @@ class TestTargetsContract(unittest.TestCase):
                     f"{cfg_path} override escapes targets directory: {rel}",
                 )
 
+            # Optional declarative SPIR-V unroll config (absent = disabled).
+            if "spirv_unroll_passes" in data:
+                passes = data["spirv_unroll_passes"]
+                self.assertIsInstance(passes, list, f"{cfg_path} spirv_unroll_passes must be a list")
+                for pix in passes:
+                    self.assertTrue(pix.startswith("FFX_FSR4_PASS_"), f"unexpected unroll pass {pix!r}")
+            if "spirv_unroll_scales" in data:
+                scales = data["spirv_unroll_scales"]
+                self.assertIsInstance(scales, list, f"{cfg_path} spirv_unroll_scales must be a list")
+                self.assertTrue(scales, f"{cfg_path} spirv_unroll_scales must not be empty")
+                self.assertTrue(set(scales).issubset({1, 2, 4}),
+                                f"{cfg_path} unsupported unroll scales {scales!r}")
+
     def test_build_script_list_targets_json(self):
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / "build_412_lite_dll.py"), "--list-targets", "--json"],
@@ -139,6 +152,16 @@ class TestTargetsContract(unittest.TestCase):
         self.assertIn("vega-opt", by_name["fp32-exact"]["aliases"])
         self.assertIn("vega_gfx9", by_name["fp32-exact"]["aliases"])
         self.assertEqual(by_name["vega-fp16"]["accuracy_tier"], "approximate")
+
+        # Declarative SPIR-V unroll config lives in target.json.
+        discovered = bld.discover_targets()
+        vega_fast = discovered["vega-fast"]
+        self.assertEqual(vega_fast["spirv_unroll_passes"], [
+            "FFX_FSR4_PASS_2", "FFX_FSR4_PASS_4", "FFX_FSR4_PASS_6",
+            "FFX_FSR4_PASS_7", "FFX_FSR4_PASS_25",
+        ])
+        self.assertEqual(vega_fast["spirv_unroll_scales"], [1, 2])
+        self.assertNotIn("spirv_unroll_passes", discovered["fp32-exact"])
 
         self.assertTrue(by_name["generic"]["release_default"])
         self.assertTrue(by_name["fp32-exact"]["release_default"])

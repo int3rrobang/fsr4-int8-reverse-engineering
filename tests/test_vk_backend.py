@@ -182,23 +182,30 @@ class TestVkSpirvProbing(unittest.TestCase):
             idx = args.index(flag)
             self.assertEqual(args[idx + 1 : idx + 3], [shift, "0"])
 
-    def test_should_unroll_spirv_selects_only_hot_vega_fast_passes(self):
-        hot_pix = (
-            "FFX_FSR4_PASS_2",
-            "FFX_FSR4_PASS_4",
-            "FFX_FSR4_PASS_6",
-            "FFX_FSR4_PASS_7",
-            "FFX_FSR4_PASS_25",
+    def test_should_unroll_spirv_reads_declarative_target_config(self):
+        vega_fast = lite_bld.discover_targets()["vega-fast"]
+        self.assertEqual(
+            vega_fast["spirv_unroll_passes"],
+            [
+                "FFX_FSR4_PASS_2",
+                "FFX_FSR4_PASS_4",
+                "FFX_FSR4_PASS_6",
+                "FFX_FSR4_PASS_7",
+                "FFX_FSR4_PASS_25",
+            ],
         )
+        self.assertEqual(vega_fast["spirv_unroll_scales"], [1, 2])
+
+        hot_pix = vega_fast["spirv_unroll_passes"]
         for pix in hot_pix:
-            self.assertTrue(lite_bld.should_unroll_spirv(("base", pix), True))
+            self.assertTrue(lite_bld.should_unroll_spirv(("base", pix), vega_fast))
             for scale in (1, 2):
                 self.assertTrue(
-                    lite_bld.should_unroll_spirv(("var", scale, pix, False), True)
+                    lite_bld.should_unroll_spirv(("var", scale, pix, False), vega_fast)
                 )
-            self.assertFalse(lite_bld.should_unroll_spirv(("var", 4, pix, False), True))
+            self.assertFalse(lite_bld.should_unroll_spirv(("var", 4, pix, False), vega_fast))
         for stem in ("post_lite", "post_lite_k2", "post_lite_k4", "pre_lite_k1", "pre_lite_k2"):
-            self.assertFalse(lite_bld.should_unroll_spirv(("color", stem, 0), True))
+            self.assertFalse(lite_bld.should_unroll_spirv(("color", stem, 0), vega_fast))
         for key in (
             ("base", "FFX_FSR4_PASS_0"),
             ("base", "FFX_FSR4_PASS_1"),
@@ -216,14 +223,47 @@ class TestVkSpirvProbing(unittest.TestCase):
             ("grid_postb_lap5", 0),
             ("grid_postb_gg_lap5", 0),
         ):
-            self.assertFalse(lite_bld.should_unroll_spirv(key, True))
-        # Non-vega-fast targets always use the base legalization args.
-        self.assertFalse(lite_bld.should_unroll_spirv(("base", "FFX_FSR4_PASS_25"), False))
-        self.assertFalse(lite_bld.should_unroll_spirv(("color", "post_lite", 0), False))
-        self.assertFalse(lite_bld.should_unroll_spirv(("var", 1, "FFX_FSR4_PASS_2", False), False))
+            self.assertFalse(lite_bld.should_unroll_spirv(key, vega_fast))
+
+        # Targets without spirv_unroll_passes/scales stay on the base args.
+        self.assertEqual(lite_bld.discover_targets()["fp32-exact"].get("spirv_unroll_passes", []), [])
+        for spec in (None, {}, lite_bld.discover_targets()["fp32-exact"]):
+            self.assertFalse(lite_bld.should_unroll_spirv(("base", "FFX_FSR4_PASS_25"), spec))
+            self.assertFalse(lite_bld.should_unroll_spirv(("var", 1, "FFX_FSR4_PASS_2", False), spec))
+
+        # A pass list without scales (or vice versa) disables unrolling.
+        self.assertFalse(lite_bld.should_unroll_spirv(
+            ("base", "FFX_FSR4_PASS_25"), {"spirv_unroll_passes": ["FFX_FSR4_PASS_25"]}))
+        self.assertFalse(lite_bld.should_unroll_spirv(
+            ("base", "FFX_FSR4_PASS_25"), {"spirv_unroll_scales": [1]}))
+
+        # Scales are honored for base (k=1) and var compiles alike.
+        only_k2 = {"spirv_unroll_passes": ["FFX_FSR4_PASS_25"], "spirv_unroll_scales": [2]}
+        self.assertFalse(lite_bld.should_unroll_spirv(("base", "FFX_FSR4_PASS_25"), only_k2))
+        self.assertFalse(lite_bld.should_unroll_spirv(("var", 1, "FFX_FSR4_PASS_25", False), only_k2))
+        self.assertTrue(lite_bld.should_unroll_spirv(("var", 2, "FFX_FSR4_PASS_25", False), only_k2))
 
 
 class TestVkBackendContracts(unittest.TestCase):
+    def test_fp32_exact_is_enabled_for_vk_and_spirv_safe_shader(self):
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ci-build.yml").read_text(encoding="utf8")
+        self.assertIn('("generic", "fp32-exact", "vega-fast")', workflow)
+        postpass = (
+            REPO_ROOT / "provider" / "shaders" / "targets" / "vega_gfx9" / "lite_postpass_vega.hlsl"
+        ).read_text(encoding="utf8")
+        # DXC rejects Texture2D<half3> for SPIR-V; the reprojected SRV must be float3.
+        self.assertNotRegex(postpass, r"Texture2D<\s*half3\s*>")
+        self.assertRegex(postpass, r"Texture2D<float3>\s+r_reprojected_color\b")
+
+    def test_vk_frame_logs_checker_guard_when_enabled(self):
+        src = (VK_DIR / "vk_frame.cpp").read_text(encoding="utf8")
+        self.assertRegex(
+            src,
+            r"if\s*\(\s*checkerAdaptLog_\s*\)\s*\n\s*fprintf\(stderr,\s*"
+            r'"\[checker-guard\] f=%u mean=%\.5f frac=%\.4f max=%\.4f full=%d\\n",\s*\n'
+            r"\s*checkerFrame_,\s*v\[0\],\s*v\[1\],\s*v\[2\],\s*guardFull\s*\?\s*1\s*:\s*0\s*\);",
+        )
+
     def test_vk_def_exports_match_abi_contract(self):
         lite_def = (VK_DIR / "ffx411_vk.def").read_text(encoding="utf8")
         full_def = (VK_DIR / "ffx411_vk_full.def").read_text(encoding="utf8")

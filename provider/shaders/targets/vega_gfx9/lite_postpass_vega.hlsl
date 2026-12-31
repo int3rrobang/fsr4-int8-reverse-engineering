@@ -63,13 +63,18 @@ cbuffer MLSR_Optimized_Constants : register(b1)
 };
 
 Texture2D<float3> r_input_color : register(t3);
-Texture2D<half3> r_reprojected_color : register(t9);
+// Float3 (not half3): DXC rejects half3 texture SRVs for SPIR-V while the
+// DX12 lowering already widens sampled R16G16B16A16_FLOAT values to FP32.
+Texture2D<float3> r_reprojected_color : register(t9);
 Texture2D<float> r_auto_exposure_texture : register(t17);
 ByteAddressBuffer InitializerBuffer : register(t18);
 
 RWTexture2D<float3> rw_history_color : register(u1);
 RWTexture2D<float3> rw_mlsr_output_color : register(u2);
-RWTexture2D<half4> rw_recurrent_0 : register(u6);
+// Float4 (not half4): DXC rejects sub-32-bit float texture storages for
+// SPIR-V. The explicit (half4) round-trip preserves the original half rounding
+// before the RGBA8_UNORM UAV quantizes the value (DX12 bit-exactness).
+RWTexture2D<float4> rw_recurrent_0 : register(u6);
 RWByteAddressBuffer ScratchBuffer : register(u11);
 
 #if !LITE_UP
@@ -410,7 +415,7 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
 
         float4 rec = float4(cr[0], cr[1], cr[2], cr[3]) * -9.765625e-04f;
         rec = 1.0f / (1.0f + exp(rec));
-        rw_recurrent_0[tid] = (half4)rec;
+        rw_recurrent_0[tid] = (float4)(half4)rec;
 
         float4 filt = float4(cf2[0], cf2[1], cf2[2], cf2[3]) * 9.765625e-04f;
 
