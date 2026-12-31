@@ -618,6 +618,7 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
     checkerFullCount_ = 0;
     neuralGridMode_ = 0;
     ghostGuardMode_ = 0;
+    histFilterMode_ = 0;
     gridActive_ = false;
     gridW_ = gridH_ = steerW_ = steerH_ = 0;
     liteOutW_ = cfg_.maxUpscaleW;
@@ -908,30 +909,20 @@ VkPipeline VkProvider::EnsureGridPostAPipe(std::string* err)
     return pipe;
 }
 
-VkPipeline VkProvider::EnsureGridPostBPipe(int cs, bool gg, std::string* err)
+VkPipeline VkProvider::EnsureGridPostBPipe(int cs, bool gg, bool lap5, std::string* err)
 {
     if (cs < 0 || cs > 3) {
         SetErr(err, "vk_provider: grid POST_B colorspace out of range");
         return VK_NULL_HANDLE;
     }
-    if (gg) {
-        if (gridPostBGgPipes_[cs] != VK_NULL_HANDLE)
-            return gridPostBGgPipes_[cs];
-        const fsr411_grid_blob& bl = ::fsr411_grid_postb_gg_blobs[cs];
-        if (!bl.dxbc || bl.size <= 4u) {
-            SetErr(err, "vk_provider: missing grid POST_B ghost-guard blob");
-            return VK_NULL_HANDLE;
-        }
-        VkPipeline pipe = VK_NULL_HANDLE;
-        if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
-                               RoleLayout::PostBGrid, &pipe, err))
-            return VK_NULL_HANDLE;
-        gridPostBGgPipes_[cs] = pipe;
-        return pipe;
-    }
-    if (gridPostBPipes_[cs] != VK_NULL_HANDLE)
-        return gridPostBPipes_[cs];
-    const fsr411_grid_blob& bl = ::fsr411_grid_postb_blobs[cs];
+    // 4 variants: bilinear / lap5 history filter x ghost-guard on/off.
+    VkPipeline* cache = lap5 ? (gg ? gridPostBGgLap5Pipes_ : gridPostBLap5Pipes_)
+                             : (gg ? gridPostBGgPipes_ : gridPostBPipes_);
+    if (cache[cs] != VK_NULL_HANDLE)
+        return cache[cs];
+    const fsr411_grid_blob& bl = lap5
+        ? (gg ? ::fsr411_grid_postb_gg_lap5_blobs[cs] : ::fsr411_grid_postb_lap5_blobs[cs])
+        : (gg ? ::fsr411_grid_postb_gg_blobs[cs] : ::fsr411_grid_postb_blobs[cs]);
     if (!bl.dxbc || bl.size <= 4u) {
         SetErr(err, "vk_provider: missing grid POST_B blob");
         return VK_NULL_HANDLE;
@@ -940,7 +931,7 @@ VkPipeline VkProvider::EnsureGridPostBPipe(int cs, bool gg, std::string* err)
     if (!CreateComputePipe(reinterpret_cast<const uint8_t*>(bl.dxbc), bl.size,
                            RoleLayout::PostBGrid, &pipe, err))
         return VK_NULL_HANDLE;
-    gridPostBPipes_[cs] = pipe;
+    cache[cs] = pipe;
     return pipe;
 }
 #endif
@@ -994,6 +985,8 @@ void VkProvider::Destroy()
         for (int i = 0; i < 4; ++i) {
             destroyPipe(gridPostBPipes_[i]);
             destroyPipe(gridPostBGgPipes_[i]);
+            destroyPipe(gridPostBLap5Pipes_[i]);
+            destroyPipe(gridPostBGgLap5Pipes_[i]);
         }
 #endif
         if (sampler_ != VK_NULL_HANDLE && vk_.DestroySampler)
@@ -1077,6 +1070,7 @@ void VkProvider::Destroy()
     checkerFullCount_ = 0;
     neuralGridMode_ = 0;
     ghostGuardMode_ = 0;
+    histFilterMode_ = 0;
     gridActive_ = false;
     gridW_ = gridH_ = steerW_ = steerH_ = 0;
     liteOutW_ = liteOutH_ = drsOutW_ = drsOutH_ = upOutW_ = upOutH_ = 0;

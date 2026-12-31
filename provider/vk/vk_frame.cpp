@@ -308,6 +308,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
     checkerAdaptLog_ = false;
     neuralGridMode_ = 0;
     ghostGuardMode_ = 0;
+    histFilterMode_ = 0;
     gridActive_ = false;
 #if FSR411_LITE_1080
     reuseMode_ = (rv.reuseMode == 1);
@@ -327,6 +328,7 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
 #if FSR411_VEGA_FAST
     neuralGridMode_ = rv.neuralGrid;
     ghostGuardMode_ = rv.ghostGuard;
+    histFilterMode_ = rv.histFilter;
 #endif
 #endif
 
@@ -1148,7 +1150,8 @@ bool VkProvider::RecordFrameDispatch(const VkFrameDispatch& d, std::string* err)
             w.Sampler(kBindS(0), sampler_);
             w.Commit(vk_, bset);
         }
-        VkPipeline bpipe = EnsureGridPostBPipe(colorspace_, ghostGuardMode_ > 0, err);
+        VkPipeline bpipe = EnsureGridPostBPipe(colorspace_, ghostGuardMode_ > 0,
+                                              histFilterMode_ > 0, err);
         if (bpipe == VK_NULL_HANDLE) {
             restoreCallerOut();
             return false;
