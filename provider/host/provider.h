@@ -380,7 +380,7 @@ public:
     // previous history/recurrent (RGB + recurrent warp, same math as mode 1).
     // Blobs are compiled against each target's own t18 layout: vega_fast uses
     // its packed-FP16 checker shaders, generic uses tile-mapped generic passes
-    // (std int8 t18), and fp32-exact uses tile-mapped vega_gfx9 passes
+    // (std int8 t18), and fp32-exact uses tile-mapped fp32_exact passes
     // (vega_fp32 t18). Targets without FSR411_CHECKER never compile this code.
     bool RecordCheckerWarp(ID3D12GraphicsCommandList* cl, const FrameBindings& b,
                            int ring, bool toCasTemp, std::string* err);

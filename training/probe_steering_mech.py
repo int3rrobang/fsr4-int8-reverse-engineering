@@ -10,7 +10,7 @@ Answers two questions on the v2 subpixel-strobe probe ROIs (static mode):
      between the FP32 EMA checkpoints (`run13`, `run11`, `run9`, `run10`), plus
      the raw FP32 50/50 `run9+run10` reference.
 
-Scene/metric semantics match `public/provider/scripts/subpixel_strobe_probe.py`:
+Scene/metric semantics match `public/eval/subpixel_strobe_probe.py`:
   - `edge_patterns.eval_probe_scene` at 0.5x render res with Halton(2,3) jitter,
     LR quantized to R11G11B10, GT supersampled `ss=4`;
   - MuLaw `dt`, `alt_strobe` (`0.5*|p_t - 2*p_{t-1} + p_{t-2}|`), `gt_mae`,

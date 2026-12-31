@@ -36,7 +36,7 @@ dependency and links the MinGW runtime statically (MSVC static CRT).
 
 ## Runtime configuration
 
-`runtime_config.h` / `runtime_config.cpp` centralize every runtime knob
+`provider/common/runtime_config.h` / `runtime_config.cpp` centralize every runtime knob
 (`reuseMode`, `checkerAdapt`, `checkerAdaptLog`, `checkerAdaptThr`,
 `checkerFeather`, `frameSkip`, `neuralGrid`) with a fixed precedence:
 
@@ -97,7 +97,7 @@ reuse/checkerboard (only `frame_skip` applies), with zero warnings.
 
 ## OptiScaler plugin and ASI
 
-- **Plugin tab:** `optiscaler_plugin.cpp` is compiled into Lite provider DLLs
+- **Plugin tab:** `provider/common/optiscaler_plugin.cpp` is compiled into Lite provider DLLs
   only and exports `OptiPluginInit` at ordinal `@6` (`ffx411.def`). It registers
   the **FSR4 Reimpl** tab under PLUGINS (Preset, Adaptive guard, Feather, Adapt
   threshold, Frame skip, Reset), persists settings in OptiScaler.ini under
@@ -105,7 +105,7 @@ reuse/checkerboard (only `frame_skip` applies), with zero warnings.
   widgets are greyed out when the target does not compile checkerboard blobs.
   Full 4.1.1 uses `ffx411_full.def` and keeps its historical exports `@1..@5`
   unchanged.
-- **ASI loader:** `asi_loader.cpp` builds `fsr4_reimpl.asi` (exports only
+- **ASI loader:** `provider/common/asi_loader.cpp` builds `fsr4_reimpl.asi` (exports only
   `OptiPluginInit`, matching the OptiScaler sample; no `InitializeASI` needed).
   It resolves its own directory via `GetModuleFileNameW`, loads
   `<asi_dir>\fsr4_reimpl\amd_fidelityfx_upscaler_dx12.dll` with fallback

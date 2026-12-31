@@ -36,7 +36,7 @@ import numpy as np
 HERE = Path(__file__).resolve()
 if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
-_TRAINING_DIR = HERE.parents[2] / "training"
+_TRAINING_DIR = HERE.parents[1] / "training"
 if str(_TRAINING_DIR) not in sys.path:
     sys.path.insert(0, str(_TRAINING_DIR))
 import verify_dll  # noqa: E402

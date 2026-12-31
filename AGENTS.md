@@ -15,7 +15,7 @@ python autoresearch/bootstrap.py --probe-only
 
 Then recommend the best existing target (`--list-targets`) and offer to either:
 
-1. Run a verification + per-pass timing report (`provider/scripts/verify_dll.py`), or
+1. Run a verification + per-pass timing report (`eval/verify_dll.py`), or
 2. Launch an autoresearch optimization pass using
    [`.agents/skills/fsr4-autoresearch/SKILL.md`](.agents/skills/fsr4-autoresearch/SKILL.md)
    — using its **3-level setup prompt** (with **Level 2** as the recommended
@@ -26,11 +26,15 @@ Then recommend the best existing target (`--list-targets`) and offer to either:
 
 ## Repository Map
 
-- `provider/host/` — Single-source C++ FFX provider DLL (`amd_fidelityfx_upscaler_dx12.dll`), CPU smoke test (`ffx411_smoke`), and GPU end-to-end synthetic verifier (`ffx_oracle`).
+- `provider/host/` — D3D12 C++ FFX provider host (`amd_fidelityfx_upscaler_dx12.dll`), CPU smoke test (`ffx411_smoke`), and GPU end-to-end synthetic verifier (`ffx_oracle`).
+- `provider/common/` — Backend-agnostic host code shared by DX12 and Vulkan: runtime config, OptiScaler plugin/ASI loader, weight slots, frame policy, and oracle helpers.
+- `provider/vk/` — Vulkan 1.3 (SPIR-V) provider host, CPU smoke test (`ffx_vk_smoke`), and GPU end-to-end verifier (`ffx_vk_oracle`).
 - `provider/shaders/reimpl411/`, `reimpl411_up/` — Pinned Full 4.1.1 / 4.1.2 kernels, parameterized by `-DFULL_K=1|2|4` for 1080/2160/4320 (`kernel_pins.json`).
 - `provider/shaders/reimpl412_lite/` — Hardware-agnostic DP4A 4.1.2 Lite kernels (canonical reference).
 - `provider/shaders/targets/<arch>/` — Architecture-specific targets auto-discovered via `target.json` (`"pipeline": "full"|"both"` for Full 4.1.1, default `"lite"`). Put per-GPU hardware notes and compiler quirks inside each target's `README.md`, not here.
-- `provider/scripts/` — Builders (`build_411_dll.py`, `build_412_lite_dll.py`), parallel DXC cache (`dxc_cache.py`), GPU verification matrix (`verify_dll.py`), and static utilities.
+- `provider/scripts/` — Builders (`build_411_dll.py`, `build_412_lite_dll.py`), codegen (`gen_*.py`), parallel DXC cache (`dxc_cache.py`), target scaffolder (`new_target.py`), and Vega DXIL auditor.
+- `eval/` — GPU verification (`verify_dll.py`), OOD matrix evaluation (`eval_ood_matrix.py`), rubric grading (`grade_model.py`), probes, clip builders, and correctness taxonomy.
+- `tools/report/` — End-user standalone GPU report bundle (`run_report.bat`/`run_report.ps1`, `validate_report.py`, `fsr4-bench-README.txt`).
 - `autoresearch/` — Hot-reload D3D12 pass-graph benchmark (`chain_bench/`), evaluator (`eval.py`), fixture generator (`prepare_fixtures.py`), zero-toolchain bootstrapper (`bootstrap.py`), live Vulkan driver stats (`vk_shader_stats/` + `profile_hlsl.py`), `omp` hook scripts (`measure.sh`, `checks.sh`), candidate `tracks/`, and `results/results.jsonl`.
 - `analysis/` — Read-only PE/DXBC inspection utilities.
 - `docs/` — Evidence records, architecture notes, and lab notebook.
@@ -54,7 +58,7 @@ python provider/scripts/build_412_lite_dll.py --list-targets
 python provider/scripts/build_412_lite_dll.py --target generic --dll <official_lite.dll> --ffx-sdk-root <SDK> --smoke
 
 # Verify a built DLL on GPU across the V3/V6 suites (legacy 14 + dev 6 + real 4 HDR-FLIP + heldout 10) + per-pass timestamps
-python provider/scripts/verify_dll.py --dll <built.dll> [--ref <ref.dll>] [--adapter <substr>] [--json-out report.json]
+python eval/verify_dll.py --dll <built.dll> [--ref <ref.dll>] [--adapter <substr>] [--json-out report.json]
 ```
 
 - **Graceful `--stable-power` fallback:** `--stable-power` never hard-fails. When Windows Developer Mode is off, `chain_bench` and `verify_dll.py` warn once and continue unlocked — lock a conservative clock with `nvidia-smi -lgc <MHz>` or use interleaved `--pairs 7` A/B instead.

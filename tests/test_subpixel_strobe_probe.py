@@ -11,9 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "provider" / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+EVAL_DIR = Path(__file__).resolve().parent.parent / "eval"
+if str(EVAL_DIR) not in sys.path:
+    sys.path.insert(0, str(EVAL_DIR))
 
 import subpixel_strobe_probe as ssp  # noqa: E402
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Tests for provider/host/runtime_config.{h,cpp}.
+"""Tests for provider/common/runtime_config.{h,cpp}.
 
 Compiles the real runtime_config.cpp with a tiny C++ harness (g++/clang++/cl)
 and verifies precedence (env > UI > ini > defaults), preset mapping, ini
@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-HOST_DIR = REPO_ROOT / "provider" / "host"
-RUNTIME_CPP = HOST_DIR / "runtime_config.cpp"
+COMMON_DIR = REPO_ROOT / "provider" / "common"
+RUNTIME_CPP = COMMON_DIR / "runtime_config.cpp"
 
 HARNESS = r'''
 #include "runtime_config.h"
@@ -489,7 +489,7 @@ class TestRuntimeConfig(unittest.TestCase):
                 cc, "-std=c++17", "-O0",
                 "-DFSR411_LITE_1080=1", "-DFSR411_VEGA_FAST=1",
                 "-DFSR411_CHECKER=1",
-                f"-I{HOST_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(exe),
+                f"-I{COMMON_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(exe),
             ]
             cwd = None
         else:
@@ -497,7 +497,7 @@ class TestRuntimeConfig(unittest.TestCase):
                 cc, "/nologo", "/std:c++17", "/EHsc",
                 "/DFSR411_LITE_1080=1", "/DFSR411_VEGA_FAST=1",
                 "/DFSR411_CHECKER=1",
-                "/I", str(HOST_DIR), str(harness), str(RUNTIME_CPP),
+                "/I", str(COMMON_DIR), str(harness), str(RUNTIME_CPP),
                 f"/Fe:{exe.name}",
             ]
             cwd = str(tmp)
@@ -521,7 +521,7 @@ class TestRuntimeConfig(unittest.TestCase):
                 "-DFSR411_LITE_1080=1", "-DFSR411_VEGA_FAST=1",
                 "-DFSR411_CHECKER=1",
                 "-DFSR411_T18_GRID_DEFAULT_SLOT=5",
-                f"-I{HOST_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(grid_exe),
+                f"-I{COMMON_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(grid_exe),
             ]
             grid_cwd = None
         else:
@@ -530,7 +530,7 @@ class TestRuntimeConfig(unittest.TestCase):
                 "/DFSR411_LITE_1080=1", "/DFSR411_VEGA_FAST=1",
                 "/DFSR411_CHECKER=1",
                 "/DFSR411_T18_GRID_DEFAULT_SLOT=5",
-                "/I", str(HOST_DIR), str(harness), str(RUNTIME_CPP),
+                "/I", str(COMMON_DIR), str(harness), str(RUNTIME_CPP),
                 f"/Fe:{grid_exe.name}",
             ]
             grid_cwd = str(tmp)

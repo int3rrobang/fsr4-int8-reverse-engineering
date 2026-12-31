@@ -28,7 +28,8 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve()
-PROVIDER_DIR = HERE.parent.parent
+REPO_ROOT = HERE.parents[2]
+PROVIDER_DIR = REPO_ROOT / "provider"
 SHADERS_DIR = PROVIDER_DIR / "shaders"
 
 EXPECTED_SCHEMA = "fsr4_gpu_verify_v1"
@@ -69,7 +70,7 @@ def compute_suite_hash(cases: list[dict[str, Any]]) -> str:
     """Deterministic SHA-256 over the ordered benchmark case list.
 
     Must stay byte-identical to `verify_dll.compute_suite_hash` and
-    `provider/scripts/run_report.ps1`: canonical JSON list of
+    `tools/report/run_report.ps1`: canonical JSON list of
     `{name, render, output, frames, flags}` objects in case order, keys sorted,
     compact separators.
     """

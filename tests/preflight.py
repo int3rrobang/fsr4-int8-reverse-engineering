@@ -3,7 +3,7 @@
 """One-command CPU preflight for contributors before opening a PR.
 
 Runs:
-  1. `py_compile` across all Python scripts in `provider/scripts/`, `autoresearch/`, and `tests/`.
+  1. `py_compile` across all Python scripts in `provider/scripts/`, `eval/`, `tools/report/`, `autoresearch/`, and `tests/`.
   2. Full stdlib `unittest` suite under `tests/` (tier gates, eval gates, DXIL audit,
      DXBC cache, target.json contracts, kernel_pins, mutant anchors, privacy/binary audit).
 
@@ -23,6 +23,8 @@ def check_py_compile() -> list[str]:
     errors: list[str] = []
     globs = (
         "provider/scripts/*.py",
+        "eval/*.py",
+        "tools/report/*.py",
         "autoresearch/*.py",
         "autoresearch/tests/*.py",
         "tests/*.py",

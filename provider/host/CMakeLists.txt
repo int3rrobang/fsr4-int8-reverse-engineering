@@ -50,7 +50,7 @@ if(FSR411_BUILD_PROVIDER)
       provider.cpp
       chain.cpp
       frame.cpp
-      runtime_config.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/../common/runtime_config.cpp
       pass_table_impl.cpp
       "${FSR411_GEN_DIR}/shader_blobs.cpp"
       "${FSR411_GEN_DIR}/cas_variants.cpp"
@@ -63,7 +63,7 @@ if(FSR411_BUILD_PROVIDER)
       # selected by build_412_lite_dll.py via -DFSR411_CHECKER=ON.
       list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/reuse_blobs.cpp")
       # OptiScaler plugin tab (exports OptiPluginInit @6, see ffx411.def).
-      list(APPEND FSR411_PROVIDER_SOURCES optiscaler_plugin.cpp)
+      list(APPEND FSR411_PROVIDER_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../common/optiscaler_plugin.cpp)
       if(FSR411_CHECKER)
           list(APPEND FSR411_PROVIDER_SOURCES "${FSR411_GEN_DIR}/checker_blobs.cpp")
       endif()
@@ -122,8 +122,10 @@ endif()
 # OptiProvider_Ffx and forwards OptiPluginInit to the DLL's plugin tab.
 # Independent of the FFX SDK and the provider build; exports only
 # OptiPluginInit (the OptiScaler sample's only required export).
-add_library(fsr4_reimpl SHARED asi_loader.cpp)
-target_include_directories(fsr4_reimpl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_library(fsr4_reimpl SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../common/asi_loader.cpp)
+target_include_directories(fsr4_reimpl PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../common)
 target_compile_definitions(fsr4_reimpl PRIVATE NOMINMAX)
 set_target_properties(fsr4_reimpl PROPERTIES PREFIX "" OUTPUT_NAME "fsr4_reimpl" SUFFIX ".asi")
 if(MSVC)

@@ -176,7 +176,7 @@ It prints a `Mutant | EXACT | INEXACT | APPROXIMATE | Status` table and exits `0
 1. Decide scope:
    - **Hardware-agnostic DP4A + standard `t18` wins** that benefit all GPUs → update `provider/shaders/reimpl412_lite/` directly.
    - **GPU-specific wins** (custom `t18` layout, non-DP4A math, architecture-specific scheduling) → create `provider/shaders/targets/<arch>/`:
-     - Add `target.json` (schema `"fsr4_lite_target_v1"`, see `provider/shaders/targets/vega_gfx9/target.json`).
+     - Add `target.json` (schema `"fsr4_lite_target_v1"`, see `provider/shaders/targets/fp32_exact/target.json`).
      - Add the override HLSL files (ensure support for `LITE_K=1,2,4`, `LITE_UP=0,1`, `FFX_MLSR_COLORSPACE=0..3`, odd output heights, and NativeAA `1.0×`).
      - Document GPU-specific hardware findings and compiler traps in `provider/shaders/targets/<arch>/README.md`.
 2. Build and smoke-test via auto-discovered `--target <name>` (if a local C++ toolchain is installed; otherwise open a PR with the `eval.py` ledger + verified HLSL and let GitHub Actions compile the DLL):
@@ -185,7 +185,7 @@ It prints a `Mutant | EXACT | INEXACT | APPROXIMATE | Status` table and exits `0
    ```
 3. Run the GPU verification suites (`legacy` 14 + `dev` 6 + `real` 4 HDR-FLIP + `heldout` 10; `--suite all` = 34) + per-pass timestamps under the target's declared `accuracy_tier`:
    ```powershell
-   python provider/scripts/verify_dll.py --dll <new.dll> --ref <generic_or_baseline.dll> `
+   python eval/verify_dll.py --dll <new.dll> --ref <generic_or_baseline.dll> `
      --tier exact --json-out <report.json>
    ```
    Confirm `matrix_passed=true`, `badexp=0`, and (for `exact`) `0` mismatched bytes vs reference. Declare `"accuracy_tier"` in `target.json` (`exact` / `inexact` / `approximate`); `--list-targets` prints it.

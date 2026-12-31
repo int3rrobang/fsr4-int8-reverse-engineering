@@ -249,7 +249,7 @@ class TestVkBackendContracts(unittest.TestCase):
         workflow = (REPO_ROOT / ".github" / "workflows" / "ci-build.yml").read_text(encoding="utf8")
         self.assertIn('("generic", "fp32-exact", "vega-fast")', workflow)
         postpass = (
-            REPO_ROOT / "provider" / "shaders" / "targets" / "vega_gfx9" / "lite_postpass_vega.hlsl"
+            REPO_ROOT / "provider" / "shaders" / "targets" / "fp32_exact" / "lite_postpass_vega.hlsl"
         ).read_text(encoding="utf8")
         # DXC rejects Texture2D<half3> for SPIR-V; the reprojected SRV must be float3.
         self.assertNotRegex(postpass, r"Texture2D<\s*half3\s*>")

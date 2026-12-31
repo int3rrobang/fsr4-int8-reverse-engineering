@@ -206,7 +206,7 @@ python gen_t18_pre_f32.py \
 
 python run_fast.py \
   --shader pre_rev_411_fast.hlsl \
-  --ref-shader provider/shaders/targets/vega_gfx9/pre_rev_411_vega.hlsl \
+  --ref-shader provider/shaders/targets/fp32_exact/pre_rev_411_vega.hlsl \
   --dxc <dxc.exe> --bench <pre_bench.exe> \
   --pre-dir <411_quality_p4/fixture> --t18 <scratch>/t18_pre_f32.bin \
   --stable-power --warmup 10 --iters 20 --pairs 5

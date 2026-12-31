@@ -29,7 +29,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 
 THIS_DIR = Path(__file__).resolve().parent
-TRAINING_DIR = THIS_DIR.parents[1] / "training"
+TRAINING_DIR = THIS_DIR.parent / "training"
 if str(TRAINING_DIR) not in sys.path:
     sys.path.insert(0, str(TRAINING_DIR))
 

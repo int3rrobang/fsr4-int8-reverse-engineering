@@ -53,7 +53,7 @@ if(FSR411_BUILD_PROVIDER)
       vk_provider.cpp
       vk_frame.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/../common/frame_policy.cpp
-      ${CMAKE_CURRENT_SOURCE_DIR}/../host/runtime_config.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/../common/runtime_config.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/../host/pass_table_impl.cpp
       "${FSR411_GEN_DIR}/shader_blobs.cpp"
       "${FSR411_GEN_DIR}/cas_variants.cpp"
@@ -65,7 +65,7 @@ if(FSR411_BUILD_PROVIDER)
       # targets with checker support and selected via -DFSR411_CHECKER=ON.
       list(APPEND FSR411_VK_SOURCES "${FSR411_GEN_DIR}/reuse_blobs.cpp")
       # OptiScaler plugin tab (exports OptiPluginInit @6, see ffx411_vk.def).
-      list(APPEND FSR411_VK_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../host/optiscaler_plugin.cpp")
+      list(APPEND FSR411_VK_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../common/optiscaler_plugin.cpp")
       if(FSR411_CHECKER)
           list(APPEND FSR411_VK_SOURCES "${FSR411_GEN_DIR}/checker_blobs.cpp")
       endif()

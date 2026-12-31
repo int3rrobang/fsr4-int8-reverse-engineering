@@ -154,7 +154,7 @@ the same targets also build for **Vulkan** (`--backend vk`, SPIR-V):
 
 | GPU Family | Recommended Target | Status | Notes |
 |---|---|---|---|
-| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target fp32-exact` *(exact, aliases `vega-opt`, `vega_gfx9`)* · `--target vega-fix` *(legacy exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `fp32-exact`: zero-DP4a portable SM6.x FP32 matmul, `~2×` faster, `0` mismatches ([`targets/vega_gfx9/`](provider/shaders/targets/vega_gfx9/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `5.94 ms` with `fast_grid` + `ghost_guard=1` (Grade B), legacy `MODE=3` checkerboard `10.35 ms`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). Builds for DX12 and Vulkan (`--backend vk`). `vega-fix`: legacy dot4 workaround, superseded. |
+| **AMD Vega / GCN5** (`Vega 8`, `RX Vega 56/64`, `Renoir/Cezanne`) | `--target vega-fast` *(approximate, fastest)* · `--target fp32-exact` *(exact, aliases `vega-opt`, `vega_gfx9`)* · `--target vega-fix` *(legacy exact)* | **Measured & verified** (`gfx902`) | Clean-room open HLSL running cleanly on Windows Vega (`badexp=0`). `fp32-exact`: zero-DP4a portable SM6.x FP32 matmul, `~2×` faster, `0` mismatches ([`targets/fp32_exact/`](provider/shaders/targets/fp32_exact/README.md)). `vega-fast`: packed-FP16 approximate tier (`13.27 ms` default, `5.94 ms` with `fast_grid` + `ghost_guard=1` (Grade B), legacy `MODE=3` checkerboard `10.35 ms`; [`targets/vega_fast/`](provider/shaders/targets/vega_fast/README.md)). Builds for DX12 and Vulkan (`--backend vk`). `vega-fix`: legacy dot4 workaround, superseded. |
 | **AMD RDNA 1** (`RX 5600/5700 XT`) | `--target fp32-exact` (alias `vega-opt`) or `--target vega-fix` *(legacy)* | **Ready to test** | Same lack of hardware `v_dot4_i32_i8` & Windows `amdxc64.dll` bug as Vega — reports & tuning PRs welcome! |
 | **AMD RDNA 2 / 3 / 3.5** (`RX 6000/7000`, `Steam Deck`, `780M/890M`) | `--target generic` | **Supported (reports welcome)** | Uses native hardware `dot4add_i8packed` + folded LDS/wave wins. Great candidate for dedicated `targets/rdna2` / `targets/rdna3` tuning! |
 | **NVIDIA GeForce** (`GTX 16xx`, `RTX 20xx–50xx`) | `--target generic` | **Supported** | Uses native hardware DP4A (`dot4add_i8packed`). Historical 4.1.1/4.0.2 GTX 1650 evidence is preserved in [`docs/evidence411/`](docs/evidence411/). |
@@ -278,7 +278,7 @@ Vulkan 1.3 end-to-end verifier, run by `--vk-oracle`) and `ffx_vk_smoke.exe`
 ### 2. Verify accuracy & time every pass on your GPU
 
 ```powershell
-python provider/scripts/verify_dll.py `
+python eval/verify_dll.py `
   --dll provider/host/build_lite_vega_opt/Release/amd_fidelityfx_upscaler_dx12.dll `
   --json-out gpu_report.json
 ```
@@ -295,7 +295,7 @@ optionally against `--ref`), reports the 3-verdict ladder (sanity / target /
 `driver_version`, `vram_mb`, `uma`, `stable_power_active`, `warmup_frames`,
 `measured_frames`, and a deterministic `suite_hash` over the case list; pass
 `--target`, `--stable-power`, `--git-sha`, and `--release-tag` as needed.
-`validate_report.py gpu_report.json --markdown` renders the summary table.
+`tools/report/validate_report.py gpu_report.json --markdown` renders the summary table.
 Vulkan providers are checked by the same script via `ffx_vk_oracle.exe` (the
 Vulkan counterpart to `ffx_oracle.exe`), alongside the CPU-only
 `ffx_vk_smoke.exe` check.
@@ -352,9 +352,12 @@ flowchart LR
 | [`provider/host/`](provider/host/README.md) | FFX-compatible DX12 provider C++ host code, CMake build, CPU smoke test (`ffx411_smoke`), and synthetic GPU verifier (`ffx_oracle`) |
 | [`provider/vk/`](provider/vk/) | Vulkan 1.3 (SPIR-V) provider host with dynamic entry points (`VK_NO_PROTOTYPES`), CPU smoke (`ffx_vk_smoke`), and headless GPU verifier (`ffx_vk_oracle`) |
 | [`provider/shaders/reimpl412_lite/`](docs/FSR412_LITE_NOTES.md) | Hardware-agnostic DP4A 10-pass **FSR 4.1.2 Lite** kernels (`1080/2160/4320 × Std/UP/DRS`) |
-| [`provider/shaders/targets/`](provider/shaders/targets/vega_gfx9/README.md) | Auto-discovered per-GPU shader targets (`target.json` + HLSL + hardware notes) |
+| [`provider/shaders/targets/`](provider/shaders/targets/fp32_exact/README.md) | Auto-discovered per-GPU shader targets (`target.json` + HLSL + hardware notes) |
 | [`provider/shaders/reimpl411/`](provider/shaders/reimpl411/README.md) | Pinned 28-pass **FSR 4.1.1 / 4.1.2 Full** kernels (`FULL_K=1/2/4` for `1080/2160/4320`, 36 parameterized sources, `*_up/`, `kernel_pins.json`) |
-| `provider/scripts/` | Builders (`build_412_lite_dll.py`, `build_411_dll.py`), parallel DXC cache (`dxc_cache.py`), GPU verifier (`verify_dll.py`), Vega DXIL auditor |
+| `provider/common/` | Backend-agnostic provider host code (`runtime_config`, OptiScaler plugin/ASI loader, `weight_slots`, `frame_policy`, `oracle_common`) |
+| `provider/scripts/` | Builders (`build_412_lite_dll.py`, `build_411_dll.py`), codegen (`gen_*.py`), parallel DXC cache (`dxc_cache.py`), target scaffolder (`new_target.py`), and Vega DXIL auditor |
+| [`eval/`](eval/) | GPU verification (`verify_dll.py`), OOD matrix evaluation (`eval_ood_matrix.py`), rubric grader (`grade_model.py`), probes, and correctness taxonomy |
+| [`tools/report/`](tools/report/) | End-user standalone GPU report bundle (`run_report.bat`/`run_report.ps1`, `validate_report.py`, `fsr4-bench-README.txt`) |
 | [`autoresearch/`](autoresearch/README.md) | D3D12 HLSL & pass-graph optimization loop (`chain_bench`, `eval.py`, `prepare_fixtures.py`, `pre_bench`, `post_bench`, `omp` hooks) |
 | [`AGENTS.md`](AGENTS.md) & [`.agents/skills/`](.agents/skills/fsr4-autoresearch/SKILL.md) | Agent orientation and autonomous GPU kernel optimization skill |
 | [`analysis/`](analysis/README.md) | Read-only PE/DXBC inspection utilities (never executes supplied DLLs) |

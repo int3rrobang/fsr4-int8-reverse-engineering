@@ -37,7 +37,7 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # (name, source dir, render (w,h), output (w,h), color dds, depth dds, mv dds, cbv file, desc)
 CASES = [
