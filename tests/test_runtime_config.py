@@ -20,6 +20,42 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 COMMON_DIR = REPO_ROOT / "provider" / "common"
 RUNTIME_CPP = COMMON_DIR / "runtime_config.cpp"
 
+NOGRID_HARNESS = r'''
+#include "runtime_config.h"
+
+#include <cstdio>
+#include <cstring>
+
+using namespace fsr411;
+
+static int g_fail = 0;
+#define CHECK(cond) do { if (!(cond)) { \
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++g_fail; } } while (0)
+
+int main(int argc, char** argv) {
+    (void)argc; (void)argv;
+    // Compiled without FSR411_NEURAL_GRID: the capability gate stays off even
+    // when env/ini request fast_grid; ghost_guard/hist_filter clamp to 0.
+    CHECK(!NeuralGridCompiled());
+    RuntimeConfig& rc = RuntimeConfig::Instance();
+    rc.ResetForTesting();
+    rc.SetIniTextForTesting("preset=fast_grid\nghost_guard=1\nhist_filter=1\n");
+    RuntimeValues v = rc.Values();
+    CHECK(v.neuralGrid == 0);
+    CHECK(v.ghostGuard == 0);
+    CHECK(v.histFilter == 0);
+    RuntimeValues rv = ResolveRuntimeValues(
+        ParseIniText("preset=fast_grid\n"), UiOverrides{}, EnvOverrides{},
+        LiteCompiled(), CheckerCompiled(), NeuralGridCompiled());
+    CHECK(rv.neuralGrid == 0);
+    CHECK(rv.ghostGuard == 0);
+    CHECK(rv.histFilter == 0);
+    if (g_fail) return 1;
+    std::printf("OK\n");
+    return 0;
+}
+'''
+
 HARNESS = r'''
 #include "runtime_config.h"
 
@@ -112,6 +148,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "weightenv") == 0) return WeightEnvCase();
     if (argc > 1 && std::strcmp(argv[1], "griddefault") == 0) return GridDefaultCase();
 
+    CHECK(NeuralGridCompiled());
     // Defaults: quality/default, all lossy modes off.
     RuntimeValues d = DefaultRuntimeValues();
     CHECK(d.reuseMode == 0);
@@ -138,6 +175,10 @@ int main(int argc, char** argv) {
     CHECK(p.reuseMode == 0);
     CHECK(p.neuralGrid == 1);
     CHECK(!p.checkerAdapt);
+    // fast_grid must never turn on ghost_guard (default off / opt-in only);
+    // hist_filter stays default ON (lap5).
+    CHECK(p.ghostGuard == 0);
+    CHECK(p.histFilter == 1);
     p = ParseIniText("preset=default\n");
     CHECK(p.reuseMode == 0);
     CHECK(p.neuralGrid == 0);
@@ -148,6 +189,8 @@ int main(int argc, char** argv) {
         RuntimeValues fg = ResolveRuntimeValues(fgIni, UiOverrides{}, EnvOverrides{}, true, true, true);
         CHECK(fg.neuralGrid == 1);
         CHECK(fg.reuseMode == 0);
+        CHECK(fg.ghostGuard == 0);
+        CHECK(fg.histFilter == 1);
         // Targets without neural-grid blobs fall back cleanly to default.
         fg = ResolveRuntimeValues(fgIni, UiOverrides{}, EnvOverrides{}, true, true, false);
         CHECK(fg.neuralGrid == 0);
@@ -472,6 +515,7 @@ class TestRuntimeConfig(unittest.TestCase):
     _tmp: tempfile.TemporaryDirectory | None = None
     _exe: Path | None = None
     _exe_griddefault: Path | None = None
+    _exe_nogrid: Path | None = None
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -488,6 +532,7 @@ class TestRuntimeConfig(unittest.TestCase):
             cmd = [
                 cc, "-std=c++17", "-O0",
                 "-DFSR411_LITE_1080=1", "-DFSR411_VEGA_FAST=1",
+                "-DFSR411_NEURAL_GRID=1",
                 "-DFSR411_CHECKER=1",
                 f"-I{COMMON_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(exe),
             ]
@@ -496,6 +541,7 @@ class TestRuntimeConfig(unittest.TestCase):
             cmd = [
                 cc, "/nologo", "/std:c++17", "/EHsc",
                 "/DFSR411_LITE_1080=1", "/DFSR411_VEGA_FAST=1",
+                "/DFSR411_NEURAL_GRID=1",
                 "/DFSR411_CHECKER=1",
                 "/I", str(COMMON_DIR), str(harness), str(RUNTIME_CPP),
                 f"/Fe:{exe.name}",
@@ -519,6 +565,7 @@ class TestRuntimeConfig(unittest.TestCase):
             grid_cmd = [
                 cc, "-std=c++17", "-O0",
                 "-DFSR411_LITE_1080=1", "-DFSR411_VEGA_FAST=1",
+                "-DFSR411_NEURAL_GRID=1",
                 "-DFSR411_CHECKER=1",
                 "-DFSR411_T18_GRID_DEFAULT_SLOT=5",
                 f"-I{COMMON_DIR}", str(harness), str(RUNTIME_CPP), "-o", str(grid_exe),
@@ -528,6 +575,7 @@ class TestRuntimeConfig(unittest.TestCase):
             grid_cmd = [
                 cc, "/nologo", "/std:c++17", "/EHsc",
                 "/DFSR411_LITE_1080=1", "/DFSR411_VEGA_FAST=1",
+                "/DFSR411_NEURAL_GRID=1",
                 "/DFSR411_CHECKER=1",
                 "/DFSR411_T18_GRID_DEFAULT_SLOT=5",
                 "/I", str(COMMON_DIR), str(harness), str(RUNTIME_CPP),
@@ -544,6 +592,43 @@ class TestRuntimeConfig(unittest.TestCase):
                 f"{grid_proc.stdout}\n{grid_proc.stderr}"
             )
         cls._exe_griddefault = grid_exe
+
+        nogrid_harness = tmp / "runtime_config_harness_nogrid.cpp"
+        nogrid_harness.write_text(NOGRID_HARNESS, encoding="utf8")
+        nogrid_exe = tmp / (
+            "runtime_config_harness_nogrid.exe"
+            if os.name == "nt"
+            else "runtime_config_harness_nogrid"
+        )
+        if kind == "gxx":
+            nogrid_cmd = [
+                cc, "-std=c++17", "-O0",
+                "-DFSR411_LITE_1080=1", "-DFSR411_NEURAL_GRID=0",
+                "-DFSR411_CHECKER=1",
+                f"-I{COMMON_DIR}", str(nogrid_harness), str(RUNTIME_CPP),
+                "-o", str(nogrid_exe),
+            ]
+            nogrid_cwd = None
+        else:
+            nogrid_cmd = [
+                cc, "/nologo", "/std:c++17", "/EHsc",
+                "/DFSR411_LITE_1080=1", "/DFSR411_NEURAL_GRID=0",
+                "/DFSR411_CHECKER=1",
+                "/I", str(COMMON_DIR), str(nogrid_harness), str(RUNTIME_CPP),
+                f"/Fe:{nogrid_exe.name}",
+            ]
+            nogrid_cwd = str(tmp)
+        nogrid_proc = subprocess.run(nogrid_cmd, capture_output=True, text=True, cwd=nogrid_cwd)
+        if nogrid_proc.returncode != 0:
+            cls._tmp.cleanup()
+            cls._tmp = None
+            cls._exe = None
+            cls._exe_griddefault = None
+            raise AssertionError(
+                "runtime_config nogrid harness compile failed:\n"
+                f"{nogrid_proc.stdout}\n{nogrid_proc.stderr}"
+            )
+        cls._exe_nogrid = nogrid_exe
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -586,6 +671,20 @@ class TestRuntimeConfig(unittest.TestCase):
                 "FSR411_CHECKER_ADAPT_THR": "0",
             },
         )
+
+    def test_neural_grid_macro_gates_capability(self) -> None:
+        assert self._exe_nogrid is not None
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FSR411_")}
+        env.update({
+            "FSR411_NEURAL_GRID": "1",
+            "FSR411_GHOST_GUARD": "1",
+            "FSR411_HIST_FILTER": "1",
+        })
+        proc = subprocess.run(
+            [str(self._exe_nogrid)], capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, f"harness failed:\n{proc.stdout}\n{proc.stderr}")
+        self.assertIn("OK", proc.stdout)
 
     def test_grid_default_slot_macro(self) -> None:
         assert self._exe_griddefault is not None

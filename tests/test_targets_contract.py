@@ -180,6 +180,43 @@ class TestTargetsContract(unittest.TestCase):
         self.assertEqual(vr.resolve_target_tier("vega_gfx9"), "exact")
         self.assertEqual(vr.resolve_target_tier("vega-fast"), "approximate")
 
+    def test_neural_grid_capability_gate_generic_and_vega_fast(self):
+        # FSR411_NEURAL_GRID is the shared capability gate for generic + vega-fast.
+        self.assertTrue(bld.neural_grid_enabled_for("generic", False))
+        self.assertTrue(bld.neural_grid_enabled_for("vega-fast", True))
+        for other in ("fp32-exact", "vega-fix", "vega-fp16"):
+            self.assertFalse(bld.neural_grid_enabled_for(other, False))
+
+        for rel in ("provider/host/CMakeLists.txt", "provider/vk/CMakeLists.txt"):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf8")
+            self.assertIn("option(FSR411_NEURAL_GRID", txt)
+            self.assertIn("FSR411_NEURAL_GRID=1", txt)
+            self.assertIn("if(FSR411_NEURAL_GRID)", txt)
+
+        rt_cpp = (REPO_ROOT / "provider/common/runtime_config.cpp").read_text(encoding="utf8")
+        self.assertIn(
+            "bool NeuralGridCompiled() { return FSR411_LITE_1080 != 0 && FSR411_NEURAL_GRID != 0; }",
+            rt_cpp,
+        )
+        rt_h = (REPO_ROOT / "provider/common/runtime_config.h").read_text(encoding="utf8")
+        self.assertIn("#ifndef FSR411_NEURAL_GRID", rt_h)
+        # ghost_guard MUST stay default off; hist_filter default on for the grid.
+        self.assertIn("int ghostGuard = 0;", rt_h)
+        self.assertIn("int histFilter = 1;", rt_h)
+
+        pre, posta, postb = bld.grid_shader_sources(False)
+        self.assertEqual(
+            [p.name for p in (pre, posta, postb)],
+            ["pre_grid05.hlsl", "lite_postpass_a_grid.hlsl", "lite_postpass_b_grid.hlsl"],
+        )
+        for p in (pre, posta, postb):
+            self.assertTrue(p.is_file(), f"missing generic grid shader {p}")
+
+        v_pre, v_posta, v_postb = bld.grid_shader_sources(True)
+        for p in (v_pre, v_posta, v_postb):
+            self.assertIn("targets/vega_fast", p.as_posix())
+            self.assertTrue(p.is_file())
+
     def test_new_target_scaffolder_and_collision_guard(self):
         with tempfile.TemporaryDirectory() as td:
             tmp_targets = Path(td)

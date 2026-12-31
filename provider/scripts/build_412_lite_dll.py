@@ -710,6 +710,95 @@ def verify_vega_dxil(dxc, dxbc_path):
         sys.exit(2)
 
 
+def neural_grid_enabled_for(target: str, vega_fast: bool) -> bool:
+    """Whether the opt-in 0.5x neural grid (FSR411_NEURAL_GRID) is built."""
+    return bool(vega_fast or target == "generic")
+
+
+def grid_shader_sources(vega_fast: bool) -> tuple[Path, Path, Path]:
+    """PRE / POST_A / POST_B grid shader sources for this target."""
+    if vega_fast:
+        return (
+            SHADERS / "targets/vega_fast/pre_grid05_vega_fast.hlsl",
+            SHADERS / "targets/vega_fast/lite_postpass_a_grid_vega_fast.hlsl",
+            SHADERS / "targets/vega_fast/lite_postpass_b_grid_vega_fast.hlsl",
+        )
+    return (
+        SHADERS / "reimpl412_lite/pre_grid05.hlsl",
+        SHADERS / "reimpl412_lite/lite_postpass_a_grid.hlsl",
+        SHADERS / "reimpl412_lite/lite_postpass_b_grid.hlsl",
+    )
+
+
+def grid_compile_jobs(dxbc_dir: Path, pre_defines_for, vega_flags, vega_fast: bool):
+    """Compile jobs for the opt-in 0.5x strided neural grid (PRE/POST_A/POST_B).
+
+    PRE (class row stride via FULL_K/FFX_MLSR_RESOLUTION) and POST_A
+    (LITE_STRIDE_16 / LITE_OFF_S1/S2 via LITE_K) carry class-dependent scratch
+    strides, so they are compiled per class k=1/2/4: 3x4 PRE cs + 3 POST_A +
+    16 POST_B cs (bilinear/lap5 history filter x ghost-guard). POST_B reads
+    grid/steer dims from b1 and is resolution-agnostic, so one shared set
+    covers every class.
+    """
+    grid_pre_src, grid_posta_src, grid_postb_src = grid_shader_sources(vega_fast)
+    jobs = []
+    for k in (1, 2, 4):
+        for cs in (0, 1, 2, 3):
+            out = dxbc_dir / f"grid_pre_k{k}_cs{cs}.dxbc"
+            cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_prepass",
+                     "-O3", "-no-warnings", "-enable-16bit-types",
+                     f"-DFFX_MLSR_COLORSPACE={cs}",
+                     *pre_defines_for(k)]
+            if vega_fast:
+                cargs += ["-DVEGA_FAST_DILATE_MODE=1",
+                          "-DVEGA_FAST_HISTORY_MODE=2"]
+            else:
+                cargs += ["-I", str(SHADERS)]
+            jobs.append(dxc_cache.CompileJob(
+                key=("grid_pre", k, cs), src=grid_pre_src,
+                args=tuple(cargs), out=out, verify_vega=False,
+                label=f"grid_pre_k{k}_cs{cs}",
+            ))
+        out = dxbc_dir / f"grid_posta_k{k}.dxbc"
+        cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
+                 "-O3", "-no-warnings", "-enable-16bit-types",
+                 f"-DLITE_K={k}", "-DLITE_UP=0", "-I", str(SHADERS)]
+        if not vega_fast:
+            cargs += list(vega_flags)
+        jobs.append(dxc_cache.CompileJob(
+            key=("grid_posta", k), src=grid_posta_src,
+            args=tuple(cargs), out=out, verify_vega=False, label=f"grid_posta_k{k}",
+        ))
+    for cs in (0, 1, 2, 3):
+        for gg, lap5, tag, key_name in (
+            (0, 0, "", "grid_postb"),
+            (1, 0, "_gg", "grid_postb_gg"),
+            (0, 1, "_lap5", "grid_postb_lap5"),
+            (1, 1, "_gg_lap5", "grid_postb_gg_lap5"),
+        ):
+            out = dxbc_dir / f"grid_postb{tag}_cs{cs}.dxbc"
+            cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
+                     "-O3", "-no-warnings", "-enable-16bit-types",
+                     f"-DFFX_MLSR_COLORSPACE={cs}", "-DLITE_K=1", "-DLITE_UP=0"]
+            if vega_fast:
+                cargs += ["-DVEGA_FAST_DILATE_MODE=1",
+                          "-DVEGA_FAST_POST_KERNEL=1",
+                          f"-DVEGA_FAST_GHOST_GUARD={gg}",
+                          f"-DVEGA_FAST_HIST_LAP5={lap5}"]
+            else:
+                cargs += [f"-DFSR4_GRID_GHOST_GUARD={gg}",
+                          f"-DFSR4_GRID_HIST_LAP5={lap5}",
+                          "-DFFX_MLSR_JITTERED_MOTION_VECTORS=0"]
+            cargs += ["-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_LOW_RES_MV=1",
+                      "-I", str(SHADERS)]
+            jobs.append(dxc_cache.CompileJob(
+                key=(key_name, cs), src=grid_postb_src,
+                args=tuple(cargs), out=out, verify_vega=False,
+                label=f"grid_postb{tag}_cs{cs}",
+            ))
+    return jobs
+
+
 def discover_targets() -> dict[str, dict]:
     """Discover plugin GPU targets from provider/shaders/targets/*/target.json."""
     targets: dict[str, dict] = {}
@@ -928,6 +1017,10 @@ def _prepare():
     # vega-fix / vega-fp16 / Full 4.1.1 stay without checker blobs and clamp
     # mode 3 to the full chain at runtime.
     checker_enabled = vega_fast or canonical_target in ("generic", "fp32-exact")
+    # Opt-in 0.5x strided neural grid (fast_grid / FSR411_NEURAL_GRID=1) blobs
+    # are emitted for generic (SM6.6 DP4A, standard t18) and vega-fast
+    # (packed-FP16, expanded t18). Other targets clamp neural_grid=0.
+    neural_grid_enabled = neural_grid_enabled_for(canonical_target, vega_fast)
 
     dxc = dxc_cache.find_dxc(args.dxc)
     if not dxc:
@@ -1047,6 +1140,7 @@ def _prepare():
         "vega_fast": vega_fast,
         "vega_mode": vega_mode,
         "checker_enabled": checker_enabled,
+        "neural_grid_enabled": neural_grid_enabled,
         "plugin_spec": plugin_spec,
         "dxc": dxc,
         "cmake": cmake,
@@ -1073,6 +1167,7 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
     vega_fast = ctx["vega_fast"]
     vega_mode = ctx["vega_mode"]
     checker_enabled = ctx["checker_enabled"]
+    neural_grid_enabled = ctx["neural_grid_enabled"]
     plugin_spec = ctx["plugin_spec"]
     dxc = ctx["dxc"]
     cache_dir = ctx["cache_dir"]
@@ -1431,60 +1526,11 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
         ))
 
     # Opt-in 0.5x strided neural grid (fast_grid / FSR411_NEURAL_GRID=1):
-    # vega-fast only. PRE (kRowStride via FFX_MLSR_RESOLUTION) and POST_A
-    # (LITE_STRIDE_16 / LITE_OFF_S1/S2 via LITE_K) carry class-dependent
-    # scratch strides, so they are compiled per class k=1/2/4
-    # (1080/2160/4320): 3x4 PRE cs + 3 POST_A + 8 POST_B cs (bilinear/lap5
-    # history filter x ghost-guard). POST_B reads grid/steer dims from b1 and
-    # is resolution-agnostic, so one shared set covers every class.
-    if vega_fast:
-        grid_pre_src = SHADERS / "targets/vega_fast/pre_grid05_vega_fast.hlsl"
-        grid_posta_src = SHADERS / "targets/vega_fast/lite_postpass_a_grid_vega_fast.hlsl"
-        grid_postb_src = SHADERS / "targets/vega_fast/lite_postpass_b_grid_vega_fast.hlsl"
-        for k in (1, 2, 4):
-            for cs in (0, 1, 2, 3):
-                out = dxbc_dir / f"grid_pre_k{k}_cs{cs}.dxbc"
-                cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_prepass",
-                         "-O3", "-no-warnings", "-enable-16bit-types",
-                         f"-DFFX_MLSR_COLORSPACE={cs}",
-                         *pre_defines_for(k),
-                         "-DVEGA_FAST_DILATE_MODE=1",
-                         "-DVEGA_FAST_HISTORY_MODE=2"]
-                jobs.append(dxc_cache.CompileJob(
-                    key=("grid_pre", k, cs), src=grid_pre_src,
-                    args=tuple(cargs), out=out, verify_vega=False,
-                    label=f"grid_pre_k{k}_cs{cs}",
-                ))
-            out = dxbc_dir / f"grid_posta_k{k}.dxbc"
-            cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
-                     "-O3", "-no-warnings", "-enable-16bit-types",
-                     f"-DLITE_K={k}", "-DLITE_UP=0", "-I", str(SHADERS)]
-            jobs.append(dxc_cache.CompileJob(
-                key=("grid_posta", k), src=grid_posta_src,
-                args=tuple(cargs), out=out, verify_vega=False, label=f"grid_posta_k{k}",
-            ))
-        for cs in (0, 1, 2, 3):
-            for gg, lap5, tag, key_name in (
-                (0, 0, "", "grid_postb"),
-                (1, 0, "_gg", "grid_postb_gg"),
-                (0, 1, "_lap5", "grid_postb_lap5"),
-                (1, 1, "_gg_lap5", "grid_postb_gg_lap5"),
-            ):
-                out = dxbc_dir / f"grid_postb{tag}_cs{cs}.dxbc"
-                cargs = ["-T", "cs_6_6", "-E", "fsr4_model_v07_fp8_no_scale_postpass",
-                         "-O3", "-no-warnings", "-enable-16bit-types",
-                         f"-DFFX_MLSR_COLORSPACE={cs}", "-DLITE_K=1", "-DLITE_UP=0",
-                         "-DVEGA_FAST_DILATE_MODE=1",
-                         "-DVEGA_FAST_POST_KERNEL=1",
-                         f"-DVEGA_FAST_GHOST_GUARD={gg}",
-                         f"-DVEGA_FAST_HIST_LAP5={lap5}",
-                         "-DFFX_MLSR_DEPTH_INVERTED=1", "-DFFX_MLSR_LOW_RES_MV=1",
-                         "-I", str(SHADERS)]
-                jobs.append(dxc_cache.CompileJob(
-                    key=(key_name, cs), src=grid_postb_src,
-                    args=tuple(cargs), out=out, verify_vega=False,
-                    label=f"grid_postb{tag}_cs{cs}",
-                ))
+    # generic (SM6.6 DP4A, standard t18) + vega-fast (packed FP16, expanded
+    # t18). Class-dependent PRE/POST_A strides compiled per k=1/2/4;
+    # resolution-agnostic POST_B shared.
+    if neural_grid_enabled:
+        jobs += grid_compile_jobs(dxbc_dir, pre_defines_for, vega_flags, vega_fast)
 
     if is_vk:
         # Same job set, compiled to SPIR-V with the register-shift binding map.
@@ -1832,9 +1878,10 @@ def _compile_and_codegen(ctx: dict, backend: str, gen: Path) -> int:
         ]
         (gen / "checker_blobs.h").write_text("\n".join(checker_hdr), encoding="utf8")
 
-    # Opt-in 0.5x strided neural grid blobs (fast_grid / FSR411_NEURAL_GRID=1, vega-fast only).
-    # Index 0/1/2 = C1080/C2160/C4320 (k=1/2/4) for PRE/POST_A; POST_B is shared.
-    if vega_fast:
+    # Opt-in 0.5x strided neural grid blobs (fast_grid / FSR411_NEURAL_GRID=1,
+    # generic + vega-fast). Index 0/1/2 = C1080/C2160/C4320 (k=1/2/4) for
+    # PRE/POST_A; POST_B is shared.
+    if neural_grid_enabled:
         grid_cpp = ["// GENERATED by provider/scripts/build_412_lite_dll.py - do not edit.",
                     '#include "grid_blobs.h"', ""]
 
@@ -2050,6 +2097,7 @@ def _build_dx12(ctx: dict) -> int:
     target = ctx["target"]
     vega_opt = ctx["vega_opt"]
     checker_enabled = ctx["checker_enabled"]
+    neural_grid_enabled = ctx["neural_grid_enabled"]
     plugin_spec = ctx["plugin_spec"]
     # 4. CMake build
     toolchain = Path(args.toolchain).resolve() if args.toolchain else (MINGW_TOOLCHAIN if args.mingw else None)
@@ -2058,6 +2106,7 @@ def _build_dx12(ctx: dict) -> int:
         print(f"toolchain file not found: {toolchain}")
         return 2
     cmake_defs = {"FSR411_VEGA_OPT": "ON" if vega_opt else "OFF",
+                  "FSR411_NEURAL_GRID": "ON" if neural_grid_enabled else "OFF",
                   "FSR411_CHECKER": "ON" if checker_enabled else "OFF"}
     if plugin_spec:
         cmake_defs.update(plugin_spec.get("cmake_defines", {}))
@@ -2123,6 +2172,7 @@ def _build_vk(ctx: dict) -> int:
     vega_opt = ctx["vega_opt"]
     vega_fast = ctx["vega_fast"]
     checker_enabled = ctx["checker_enabled"]
+    neural_grid_enabled = ctx["neural_grid_enabled"]
     plugin_spec = ctx["plugin_spec"]
     toolchain = Path(args.toolchain).resolve() if args.toolchain else (MINGW_TOOLCHAIN if args.mingw else None)
     mingw_mode = bool(args.mingw or (toolchain is not None and "mingw" in toolchain.name.lower()))
@@ -2133,6 +2183,7 @@ def _build_vk(ctx: dict) -> int:
     vk_cmake_defs.update({
         "FSR411_LITE_1080": "ON",
         "FSR411_VEGA_FAST": "ON" if vega_fast else "OFF",
+        "FSR411_NEURAL_GRID": "ON" if neural_grid_enabled else "OFF",
         "FSR411_VEGA_OPT": "ON" if vega_opt else "OFF",
         "FSR411_CHECKER": "ON" if checker_enabled else "OFF",
     })

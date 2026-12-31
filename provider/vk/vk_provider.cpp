@@ -21,7 +21,7 @@
 #if FSR411_LITE_1080 && FSR411_CHECKER
 #include "checker_blobs.h"
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
 #include "grid_blobs.h"
 #endif
 
@@ -244,7 +244,7 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
                      CheckStorageFormat(VK_FORMAT_R8G8B8A8_UNORM, "VK_FORMAT_R8G8B8A8_UNORM") &&
                      CheckStorageFormat(VK_FORMAT_R32_SFLOAT, "VK_FORMAT_R32_SFLOAT") &&
                      CheckStorageFormat(VK_FORMAT_R32_UINT, "VK_FORMAT_R32_UINT");
-#if FSR411_VEGA_FAST
+#if FSR411_NEURAL_GRID
     if (formatsOk)
         formatsOk = CheckStorageFormat(VK_FORMAT_A2B10G10R10_UNORM_PACK32, "VK_FORMAT_A2B10G10R10_UNORM_PACK32");
 #endif
@@ -633,7 +633,7 @@ bool VkProvider::Init(VkDevice device, VkPhysicalDevice physDevice, PFN_vkGetDev
 #if FSR411_LITE_1080 && FSR411_CHECKER
     guardHave_ = false;
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     gridShellsBuilt_ = false;
 #endif
     return true;
@@ -866,7 +866,7 @@ VkPipeline VkProvider::EnsureGuardPipe(std::string* err)
 }
 #endif
 
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
 VkPipeline VkProvider::EnsureGridPrePipe(int cs, std::string* err)
 {
     if (cs < 0 || cs > 3) {
@@ -978,7 +978,7 @@ void VkProvider::Destroy()
             }
         destroyPipe(guardPipe_);
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
         for (int i = 0; i < 4; ++i)
             destroyPipe(gridPrePipes_[i]);
         destroyPipe(gridPostAPipe_);
@@ -1019,7 +1019,7 @@ void VkProvider::Destroy()
     for (int i = 0; i < 16; ++i)
         DestroyBuffer(vk_, &dbgStageBuf_[i]);
     dbgStageEnabled_ = false;
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     DestroyImage2D(vk_, &steerTex_);
     DestroyImage2D(vk_, &recGridTex_);
     DestroyImage2D(vk_, &recGrid2Tex_);
@@ -1077,7 +1077,7 @@ void VkProvider::Destroy()
 #if FSR411_LITE_1080 && FSR411_CHECKER
     guardHave_ = false;
 #endif
-#if FSR411_LITE_1080 && FSR411_VEGA_FAST
+#if FSR411_LITE_1080 && FSR411_NEURAL_GRID
     gridShellsBuilt_ = false;
 #endif
 }

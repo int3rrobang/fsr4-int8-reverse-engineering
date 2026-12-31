@@ -522,7 +522,7 @@ RuntimeValues ResolveRuntimeValues(const RuntimeValues& ini, const UiOverrides& 
 
 bool LiteCompiled() { return FSR411_LITE_1080 != 0; }
 bool CheckerCompiled() { return FSR411_LITE_1080 != 0 && FSR411_CHECKER != 0; }
-bool NeuralGridCompiled() { return FSR411_LITE_1080 != 0 && FSR411_VEGA_FAST != 0; }
+bool NeuralGridCompiled() { return FSR411_LITE_1080 != 0 && FSR411_NEURAL_GRID != 0; }
 
 struct RuntimeConfig::Impl {
     mutable SpinLock lock;

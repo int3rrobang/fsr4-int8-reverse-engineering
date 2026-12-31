@@ -24,6 +24,9 @@
 #ifndef FSR411_VEGA_FAST
 #define FSR411_VEGA_FAST 0
 #endif
+#ifndef FSR411_NEURAL_GRID
+#define FSR411_NEURAL_GRID 0
+#endif
 #ifndef FSR411_CHECKER
 #define FSR411_CHECKER 0
 #endif
@@ -48,9 +51,9 @@ struct RuntimeValues {
     float checkerAdaptThr = kDefaultCheckerAdaptThr;
     uint32_t checkerFeather = 0;   // 0..4; warp blob selector uses low 2 bits
     int frameSkip = 0;             // skip every (frameSkip+1)-th frame; 0 = off
-    int neuralGrid = 0;            // 0 = off, 1 = 0.5x strided neural grid (vega-fast)
-    int ghostGuard = 0;            // 0 = off (untouched POST_B), 1 = 9-tap 3x3 ghost-guard PSO (fast_grid)
-    int histFilter = 1;            // 0 = bilinear history resample (baseline), 1 = lap5 5-tap unsharp (fast_grid)
+    int neuralGrid = 0;            // 0 = off, 1 = 0.5x strided neural grid (generic + vega-fast)
+    int ghostGuard = 0;            // 0 = off (default; untouched POST_B), 1 = 9-tap 3x3 ghost-guard PSO (fast_grid)
+    int histFilter = 1;            // 0 = bilinear history resample, 1 = lap5 5-tap unsharp (default on with neural_grid)
     int weights = 0;               // embedded weight-table slot (0 = default/stock; multi-slot test builds)
     bool weightsExplicit = false;  // set when a layer explicitly supplied a weight slot
                                    // (ini key / UI selection / env); controls whether
