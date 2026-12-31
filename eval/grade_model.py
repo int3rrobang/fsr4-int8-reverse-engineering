@@ -21,6 +21,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+_EVAL_DIR = Path(__file__).resolve().parent
+if str(_EVAL_DIR) not in sys.path:
+    sys.path.insert(0, str(_EVAL_DIR))
+
+import metrics as eval_metrics  # noqa: E402
 
 GRADE_ORDER: tuple[str, ...] = ("S", "A", "B+", "B", "C", "D")
 GRADE_RANK: dict[str, int] = {g: i for i, g in enumerate(GRADE_ORDER)}
@@ -33,16 +38,36 @@ class AxisRule:
     thresholds: dict[str, float | bool]  # grade -> threshold for grades S..C
 
 
-# Single source of truth matching `docs/QUALITY_RUBRIC.md` Table 1.
+# Single source of truth matching `docs/QUALITY_RUBRIC.md` Table 1 (Rubric v2).
+# `cvvdp_jod_min` is the preferred perceptual-video anchor (legacy `fvvdp_jod_min`
+# is still accepted and mapped with a warning). Tail/attribution axes are
+# provisional-when-missing: they never silently inflate a grade.
 AXIS_RULES: tuple[AxisRule, ...] = (
     AxisRule("exact", "bool", {"S": True}),
     AxisRule("legacy_passed", "min", {"S": 14, "A": 13, "B+": 12, "B": 12}),
     AxisRule("motion_hf_ratio", "min", {"S": 0.995, "A": 0.95, "B+": 0.95, "B": 0.92, "C": 0.75}),
     AxisRule("idle_shim", "max", {"S": 0.00025, "A": 0.00035, "B+": 0.00040, "B": 0.00075, "C": 0.00150}),
     AxisRule("real_flip_max", "max", {"S": 0.001, "A": 0.06, "B+": 0.16, "B": 0.20, "C": 0.28}),
-    AxisRule("fvvdp_jod_min", "min", {"S": 9.99, "A": 9.70, "B+": 9.10, "B": 8.80, "C": 8.00}),
+    AxisRule("real_flip_p99_max", "max", {"S": 0.02, "A": 0.40, "B+": 0.60, "B": 0.75, "C": 1.00}),
+    AxisRule("cvvdp_jod_min", "min", {"S": 9.99, "A": 9.70, "B+": 9.10, "B": 8.80, "C": 8.00}),
+    AxisRule("pu21_bias_abs_max", "max", {"S": 0.05, "A": 0.70, "B+": 1.40, "B": 2.10, "C": 4.00}),
     AxisRule("t_mae_ratio", "max", {"S": 1.005, "A": 1.10, "B+": 1.15, "B": 1.35, "C": 2.00}),
-    AxisRule("real0_flip_di", "max", {"S": 0.001, "A": 0.08, "B+": 0.20, "B": 0.30, "C": 0.45}),
+    AxisRule("disocc_flip_max", "max", {"S": 0.001, "A": 0.08, "B+": 0.20, "B": 0.30, "C": 0.45}),
+    AxisRule("depth_edge_flip_max", "max", {"S": 0.01, "A": 0.15, "B+": 0.30, "B": 0.40, "C": 0.60}),
+    AxisRule("highlight_flip_max", "max", {"S": 0.01, "A": 0.18, "B+": 0.35, "B": 0.45, "C": 0.65}),
+)
+
+# Table 1B (fine-tuned weight PRs) safety floors and regression tolerances.
+WEIGHT_DELTA_DEFAULTS: dict[str, float] = {
+    "flip_tolerance": 0.015,
+    "jod_tolerance": 0.25,
+    "pu21_tolerance": 0.25,
+}
+WEIGHT_DELTA_SAFETY_FLOORS: tuple[tuple[str, str, float], ...] = (
+    ("motion_hf_ratio", "min", 0.92),
+    ("plaster_idle_shim", "max", 0.00075),
+    ("t_mae_ratio", "max", 1.35),
+    ("pu21_bias_abs_max", "max", 2.10),
 )
 
 
@@ -77,27 +102,92 @@ def _format_req(rule: AxisRule, grade: str) -> str:
     return f"{op} {thr}"
 
 
+def _prepare_grade_values(metrics: dict[str, Any]) -> tuple[dict[str, Any], list[str], str | None]:
+    """Resolve legacy aliases and typed probes into canonical Table 1 axis values."""
+    values: dict[str, Any] = {}
+    warnings: list[str] = []
+    vdp_backend: str | None = metrics.get("vdp_backend")
+    if metrics.get("cvvdp_jod_min") is not None:
+        values["cvvdp_jod_min"] = metrics["cvvdp_jod_min"]
+        vdp_backend = "cvvdp"
+        if metrics.get("fvvdp_jod_min") is not None:
+            warnings.append(
+                "both cvvdp_jod_min and legacy fvvdp_jod_min supplied; using cvvdp_jod_min"
+            )
+    elif metrics.get("fvvdp_jod_min") is not None:
+        values["cvvdp_jod_min"] = metrics["fvvdp_jod_min"]
+        vdp_backend = "fvvdp_legacy"
+        warnings.append(
+            "fvvdp_jod_min is legacy/uncalibrated (vdp_backend != cvvdp); "
+            "cvvdp JOD cutoffs are to be re-anchored on stock Vega 8 runs"
+        )
+    if metrics.get("disocc_flip_max") is not None:
+        values["disocc_flip_max"] = metrics["disocc_flip_max"]
+        if metrics.get("real0_flip_di") is not None:
+            warnings.append(
+                "real0_flip_di is deprecated in favor of disocc_flip_max; using disocc_flip_max"
+            )
+    elif metrics.get("real0_flip_di") is not None:
+        values["disocc_flip_max"] = metrics["real0_flip_di"]
+        warnings.append("real0_flip_di is a deprecated alias; mapped to disocc_flip_max")
+    idle_val = None
+    idle_key: str | None = None
+    if metrics.get("plaster_idle_shim") is not None:
+        idle_val = metrics["plaster_idle_shim"]
+        idle_key = "plaster_idle_shim"
+    elif metrics.get("idle_shim") is not None:
+        idle_val = metrics["idle_shim"]
+        idle_key = "idle_shim"
+    idle_src = metrics.get("idle_shim_source")
+    if idle_val is not None:
+        if idle_src is not None and str(idle_src) != "plaster":
+            warnings.append(
+                f"idle_shim_source={idle_src!r} is incompatible with the Table 1 plaster "
+                "probe; idle_shim axis excluded from grading"
+            )
+        else:
+            if idle_key == "idle_shim" and idle_src is None:
+                warnings.append(
+                    "legacy idle_shim supplied without idle_shim_source; "
+                    "assuming canonical plaster probe"
+                )
+            values["idle_shim"] = idle_val
+    for rule in AXIS_RULES:
+        if rule.name in ("cvvdp_jod_min", "disocc_flip_max", "idle_shim"):
+            continue
+        if metrics.get(rule.name) is not None:
+            values[rule.name] = metrics[rule.name]
+    return values, warnings, vdp_backend
+
+
 def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Compute the objective floor grade and limiting axes from a metric dict.
+    """Compute the objective floor grade (Rubric v2 Table 1) from a metric dict.
 
     Supported keys in `metrics`:
       Hard gates (any failure forces grade "D"):
         - `badexp` (int, default 0; must be 0)
         - `nan_inf` (int, default 0; must be 0)
         - `removed` (bool, default False; must be False)
-      Graded axes (omit or set None if unmeasured):
+      Graded axes (omit or set None if unmeasured -> grade becomes provisional):
         - `exact` (bool)
         - `legacy_passed` (int, out of 14)
         - `motion_hf_ratio` (float, candidate hf_mean / ref_fp32 hf_mean)
-        - `idle_shim` (float, static-camera Halton-jitter probe shimmer)
+        - `plaster_idle_shim` (canonical) or `idle_shim` (legacy key, times
+          `idle_shim_source`; non-`"plaster"` sources are excluded + warned)
         - `real_flip_max` (float, worst-clip HDR-FLIP mean vs fp32-exact)
-        - `fvvdp_jod_min` (float, worst-clip FovVideoVDP JOD vs fp32-exact)
+        - `real_flip_p99_max` (float, worst-clip P99 FLIP tail vs fp32-exact)
+        - `cvvdp_jod_min` (float, worst-clip ColorVideoVDP JOD vs fp32-exact;
+          legacy alias `fvvdp_jod_min` mapped with a warning)
+        - `pu21_bias_abs_max` (float, worst-clip `|pu21_bias_mean|`)
         - `t_mae_ratio` (float, mean warped t_mae / ref_fp32 t_mae)
-        - `real0_flip_di` (float, real_0 disocclusion-masked HDR-FLIP vs fp32-exact)
+        - `disocc_flip_max` (float, worst-clip disocclusion FLIP vs fp32-exact;
+          legacy alias `real0_flip_di` mapped with a warning)
+        - `depth_edge_flip_max`, `highlight_flip_max` (attribution buckets)
       Optional metadata carried into the summary:
-        - `gpu_ms` (float)
-        - `wall_ms` (float)
+        - `gpu_ms` (float), `wall_ms` (float)
     """
+    values, warnings, vdp_backend = _prepare_grade_values(metrics)
+
     hard_failures: list[str] = []
     if int(metrics.get("badexp", 0) or 0) > 0:
         hard_failures.append(f"badexp={metrics['badexp']} > 0")
@@ -110,7 +200,7 @@ def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = No
     missing_axes: list[str] = []
 
     for rule in AXIS_RULES:
-        val = metrics.get(rule.name)
+        val = values.get(rule.name)
         if val is None:
             missing_axes.append(rule.name)
             continue
@@ -136,7 +226,7 @@ def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = No
                 continue
             if GRADE_RANK[axis_grades[rule.name]] >= GRADE_RANK[overall]:
                 if next_grade in rule.thresholds:
-                    val = metrics[rule.name]
+                    val = values[rule.name]
                     if not _passes_threshold(val, rule.direction, rule.thresholds[next_grade]):
                         limiting_axes.append({
                             "axis": rule.name,
@@ -145,8 +235,7 @@ def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = No
                             "requirement": _format_req(rule, next_grade),
                         })
 
-    # A grade is provisional if any axis that has a threshold at `overall` was unmeasured
-    # (except `exact`, which only gates S).
+    # A grade is provisional if any axis that has a threshold at `overall` was unmeasured.
     provisional_missing = [
         rule.name
         for rule in AXIS_RULES
@@ -155,8 +244,9 @@ def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = No
     provisional = bool(provisional_missing) and not hard_failures
 
     parts = [overall + (" (provisional)" if provisional else "")]
-    if metrics.get("fvvdp_jod_min") is not None:
-        parts.append(f"{float(metrics['fvvdp_jod_min']):.2f} JOD")
+    if values.get("cvvdp_jod_min") is not None:
+        tag = "JOD" if vdp_backend == "cvvdp" else "JOD(legacy)"
+        parts.append(f"{float(values['cvvdp_jod_min']):.2f} {tag}")
     ms = metrics.get("gpu_ms") if metrics.get("gpu_ms") is not None else metrics.get("wall_ms")
     ms_str = f" @ {float(ms):.2f} ms" if ms is not None else ""
     summary = " · ".join(parts) + ms_str
@@ -175,6 +265,7 @@ def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = No
 
     result = {
         "schema": "fsr4_quality_grade_v1",
+        "rubric_version": "v2",
         "grade": overall,
         "provisional": provisional,
         "provisional_missing_axes": provisional_missing,
@@ -182,6 +273,8 @@ def grade_metrics(metrics: dict[str, Any], telemetry: dict[str, Any] | None = No
         "hard_failures": hard_failures,
         "axis_grades": axis_grades,
         "limiting_axes": limiting_axes,
+        "vdp_backend": vdp_backend,
+        "warnings": warnings,
         "gpu_ms": metrics.get("gpu_ms"),
         "wall_ms": metrics.get("wall_ms"),
         "summary": summary,
@@ -205,8 +298,19 @@ def extract_from_verify_report(report: dict[str, Any], ref_t_mae: float | None =
     legacy_passed = 0
     all_exact = bool(cases)
     real_flips: list[float] = []
+    real_p99s: list[float] = []
+    disoccs: list[float] = []
+    depth_edges: list[float] = []
+    highlights: list[float] = []
+    pu21_biases: list[float] = []
     jods: list[float] = []
+    cvjods: list[float] = []
     t_maes: list[float] = []
+
+    def _num_list(vals: Any) -> list[float]:
+        if isinstance(vals, (int, float)):
+            return [float(vals)]
+        return [float(x) for x in (vals or []) if isinstance(x, (int, float))]
 
     for c in cases:
         if not isinstance(c, dict):
@@ -225,17 +329,47 @@ def extract_from_verify_report(report: dict[str, Any], ref_t_mae: float | None =
             if bool(c.get("sanity_passed", c.get("passed", False))):
                 legacy_passed += 1
         if name.startswith("real_"):
-            fm = [float(x) for x in (c.get("flip_mean") or []) if x is not None]
+            gm = c.get("gt_metrics") if isinstance(c.get("gt_metrics"), dict) else None
+
+            def _mlist(key: str) -> list[float]:
+                vals = _num_list(gm.get(key)) if gm is not None else []
+                if not vals:
+                    vals = _num_list(c.get(key))
+                return vals
+
+            fm = _mlist("flip_mean")
             if fm:
                 real_flips.append(max(fm))
-            if name == "real_0":
-                fdi = [float(x) for x in (c.get("flip_disocc") or []) if x is not None]
-                if fdi:
-                    out["real0_flip_di"] = max(fdi)
-            jod = c.get("fvvdp_jod")
-            if jod is not None:
+            p99s = _mlist("flip_p99")
+            if p99s:
+                real_p99s.append(max(p99s))
+            dis = _mlist("flip_disocc")
+            if dis:
+                disoccs.append(max(dis))
+                if name == "real_0":
+                    out["real0_flip_di"] = max(dis)
+            des = _mlist("flip_depth_edge")
+            if des:
+                depth_edges.append(max(des))
+            his = _mlist("flip_highlight")
+            if his:
+                highlights.append(max(his))
+            bias_vals = _num_list(gm.get("pu21_bias_mean")) if gm is not None else []
+            if not bias_vals:
+                bias_vals = _num_list(c.get("pu21_bias_mean"))
+            if bias_vals:
+                pu21_biases.append(abs(sum(bias_vals) / len(bias_vals)))
+            cvj = (gm.get("cvvdp_jod") if gm is not None else None)
+            if cvj is None:
+                cvj = c.get("cvvdp_jod")
+            if isinstance(cvj, (int, float)):
+                cvjods.append(float(cvj))
+            jod = (gm.get("fvvdp_jod") if gm is not None else None)
+            if jod is None:
+                jod = c.get("fvvdp_jod")
+            if isinstance(jod, (int, float)):
                 jods.append(float(jod))
-            tm = [float(x) for x in (c.get("t_mae") or []) if x is not None]
+            tm = _mlist("t_mae")
             if tm:
                 t_maes.append(sum(tm) / len(tm))
 
@@ -245,8 +379,20 @@ def extract_from_verify_report(report: dict[str, Any], ref_t_mae: float | None =
         out["legacy_passed"] = legacy_passed
     if real_flips:
         out["real_flip_max"] = max(real_flips)
+    if real_p99s:
+        out["real_flip_p99_max"] = max(real_p99s)
+    if disoccs:
+        out["disocc_flip_max"] = max(disoccs)
+    if depth_edges:
+        out["depth_edge_flip_max"] = max(depth_edges)
+    if highlights:
+        out["highlight_flip_max"] = max(highlights)
+    if pu21_biases:
+        out["pu21_bias_abs_max"] = max(pu21_biases)
     if jods:
         out["fvvdp_jod_min"] = min(jods)
+    if cvjods:
+        out["cvvdp_jod_min"] = min(cvjods)
     if t_maes and ref_t_mae and ref_t_mae > 0.0:
         out["t_mae_ratio"] = (sum(t_maes) / len(t_maes)) / float(ref_t_mae)
 
@@ -294,8 +440,13 @@ def extract_from_ood_report(report: dict[str, Any], leg: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
     perf_p99: list[float] = []
     all_p99: list[float] = []
+    gt_p99s: list[float] = []
     alt_p99: list[float] = []
     t_mae_p99: list[float] = []
+    disoccs: list[float] = []
+    depth_edges: list[float] = []
+    highlights: list[float] = []
+    pu21_biases: list[float] = []
     for cname, case in cases.items():
         if not isinstance(case, dict):
             continue
@@ -318,6 +469,23 @@ def extract_from_ood_report(report: dict[str, Any], leg: str) -> dict[str, Any]:
             ratio = _parse_ratio(case)
             if ratio is not None and abs(ratio - 2.0) < 0.15:
                 perf_p99.append(v)
+        if m.get("vs_gt_flip_p99") is not None:
+            gt_p99s.append(float(m["vs_gt_flip_p99"]))
+        for gt_key, ref_key, bucket in (
+            ("vs_gt_flip_disocc", "vs_ref_flip_disocc", disoccs),
+            ("vs_gt_flip_depth_edge", "vs_ref_flip_depth_edge", depth_edges),
+            ("vs_gt_flip_highlight", "vs_ref_flip_highlight", highlights),
+        ):
+            val = m.get(gt_key)
+            if val is None:
+                val = m.get(ref_key)
+            if isinstance(val, (int, float)):
+                bucket.append(float(val))
+        bias_abs = m.get("pu21_bias_abs_vs_gt")
+        if bias_abs is None:
+            bias_abs = m.get("pu21_bias_abs_vs_ref")
+        if isinstance(bias_abs, (int, float)):
+            pu21_biases.append(float(bias_abs))
         alt = m.get("alt_strobe_warped_p99")
         if alt is None:
             alt = m.get("alt_strobe_p99")
@@ -331,10 +499,20 @@ def extract_from_ood_report(report: dict[str, Any], leg: str) -> dict[str, Any]:
         out["ood_perf_flip_p99"] = max(perf_p99)
     if all_p99:
         out["ood_flip_p99_max"] = max(all_p99)
+    if gt_p99s:
+        out["ood_gt_flip_p99_max"] = max(gt_p99s)
     if alt_p99:
         out["ood_alt_strobe_p99_max"] = max(alt_p99)
     if t_mae_p99:
         out["ood_t_mae_p99_max"] = max(t_mae_p99)
+    if disoccs:
+        out["ood_flip_disocc_max"] = max(disoccs)
+    if depth_edges:
+        out["ood_depth_edge_flip_max"] = max(depth_edges)
+    if highlights:
+        out["ood_highlight_flip_max"] = max(highlights)
+    if pu21_biases:
+        out["ood_pu21_bias_abs_max"] = max(pu21_biases)
     return out
 
 
@@ -346,6 +524,10 @@ def extract_from_real_content_report(report: dict[str, Any], leg: str) -> dict[s
     flip_p99s: list[float] = []
     dt_p99s: list[float] = []
     alt_p99s: list[float] = []
+    disoccs: list[float] = []
+    depth_edges: list[float] = []
+    highlights: list[float] = []
+    pu21_biases: list[float] = []
     for _cname, case in cases.items():
         if not isinstance(case, dict):
             continue
@@ -364,6 +546,15 @@ def extract_from_real_content_report(report: dict[str, Any], leg: str) -> dict[s
             dt_p99s.append(float(m["d_temp_p99"]))
         if m.get("alt_strobe_p99") is not None:
             alt_p99s.append(float(m["alt_strobe_p99"]))
+        for key, bucket in (
+            ("vs_ref_flip_disocc", disoccs),
+            ("vs_ref_flip_depth_edge", depth_edges),
+            ("vs_ref_flip_highlight", highlights),
+            ("pu21_bias_abs_vs_ref", pu21_biases),
+        ):
+            val = m.get(key)
+            if isinstance(val, (int, float)):
+                bucket.append(float(val))
     if not found:
         raise KeyError(f"Real-content leg {leg!r} not found (have cases: {sorted(cases)})")
     out: dict[str, Any] = {}
@@ -375,6 +566,14 @@ def extract_from_real_content_report(report: dict[str, Any], leg: str) -> dict[s
         out["real_content_dt_p99_max"] = max(dt_p99s)
     if alt_p99s:
         out["real_content_alt_strobe_p99_max"] = max(alt_p99s)
+    if disoccs:
+        out["real_content_flip_disocc_max"] = max(disoccs)
+    if depth_edges:
+        out["real_content_depth_edge_flip_max"] = max(depth_edges)
+    if highlights:
+        out["real_content_highlight_flip_max"] = max(highlights)
+    if pu21_biases:
+        out["real_content_pu21_bias_abs_max"] = max(pu21_biases)
     return out
 
 
@@ -407,6 +606,367 @@ def extract_from_strobe_report(report: dict[str, Any], leg: str) -> dict[str, An
     return out
 
 
+_TABLE1_KEYS = (
+    "exact", "legacy_passed", "real_flip_max", "real_flip_p99_max",
+    "cvvdp_jod_min", "fvvdp_jod_min", "disocc_flip_max", "real0_flip_di",
+    "depth_edge_flip_max", "highlight_flip_max",
+)
+
+
+def _table1_grade_of(d: dict[str, Any]) -> str | None:
+    explicit = d.get("table1_grade")
+    if isinstance(explicit, str) and explicit in GRADE_RANK:
+        return explicit
+    if any(k in d for k in _TABLE1_KEYS):
+        return grade_metrics(d).get("grade")
+    return None
+
+
+def _safety_observed(d: dict[str, Any], name: str) -> float | None:
+    if name == "plaster_idle_shim":
+        if d.get("plaster_idle_shim") is not None:
+            return float(d["plaster_idle_shim"])
+        if d.get("idle_shim") is not None:
+            src = d.get("idle_shim_source")
+            if src is not None and str(src) != "plaster":
+                return None
+            return float(d["idle_shim"])
+        return None
+    v = d.get(name)
+    return float(v) if isinstance(v, (int, float)) else None
+
+
+def _paired_values(d: dict[str, Any], keys: tuple[str, ...]) -> list[float] | None:
+    for k in keys:
+        vals = d.get(k)
+        if isinstance(vals, (list, tuple)) and vals:
+            out = [float(v) for v in vals if isinstance(v, (int, float))]
+            if out:
+                return out
+    return None
+
+
+def _delta_gate_status(
+    summary: dict[str, Any], tolerance: float, higher_is_better: bool,
+) -> tuple[str, str]:
+    worst = summary["worst_delta"]
+    worst_ok = worst >= -tolerance if higher_is_better else worst <= tolerance
+    if not worst_ok:
+        return (
+            "failed",
+            f"worst-clip delta {worst:+.4f} exceeds tolerance "
+            f"{'-' if higher_is_better else '+'}{tolerance:g}",
+        )
+    if summary["verdict"] == "improved":
+        return "passed", "paired 95% CI excludes 0 in the improvement direction"
+    if higher_is_better:
+        if summary["ci95_low"] >= -tolerance:
+            return (
+                "non_inferior",
+                "paired 95% CI lower bound lies within the non-inferiority margin",
+            )
+        return (
+            "failed",
+            f"paired 95% CI lower bound {summary['ci95_low']:+.4f} below -{tolerance:g}",
+        )
+    if summary["ci95_high"] <= tolerance:
+        return (
+            "non_inferior",
+            "paired 95% CI upper bound lies within the non-inferiority margin",
+        )
+    return (
+        "failed",
+        f"paired 95% CI upper bound {summary['ci95_high']:+.4f} above {tolerance:g}",
+    )
+
+
+def grade_weight_delta(
+    cand: dict[str, Any],
+    stock: dict[str, Any],
+    *,
+    flip_tolerance: float = WEIGHT_DELTA_DEFAULTS["flip_tolerance"],
+    jod_tolerance: float = WEIGHT_DELTA_DEFAULTS["jod_tolerance"],
+    pu21_tolerance: float = WEIGHT_DELTA_DEFAULTS["pu21_tolerance"],
+    n_boot: int = 2000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Table 1B paired-delta grading for fine-tuned weight PRs vs `stock`.
+
+    Primary gate axes are per-clip lists paired between candidate and stock:
+      - `flip_gt`: per-clip HDR-FLIP mean vs native GT (lower is better).
+      - `cvvdp_gt` (alias `jod_gt`): per-clip ColorVideoVDP JOD vs GT (higher).
+      - `pu21_gt`: per-clip PU21 PSNR vs GT (higher).
+    Each axis requires a paired bootstrap 95% CI that shows improvement or
+    non-inferiority AND a worst-clip regression cap (`flip_tolerance`,
+    `jod_tolerance`, `pu21_tolerance`).
+
+    Safety floors (hard): `badexp == 0`, `nan_inf == 0`, `removed is False`,
+    plus `motion_hf_ratio >= 0.92`, `plaster_idle_shim <= 0.00075`,
+    `t_mae_ratio <= 1.35`, `pu21_bias_abs_max <= 2.10`; plus a Table 1 grade
+    non-regression guardrail.
+    """
+    blockers: list[str] = []
+    warnings: list[str] = []
+    limiting_axes: list[dict[str, Any]] = []
+
+    primary: dict[str, dict[str, Any]] = {}
+    primary_specs = (
+        ("flip_gt", ("flip_gt",), False, flip_tolerance),
+        ("cvvdp_gt", ("cvvdp_gt", "jod_gt"), True, jod_tolerance),
+        ("pu21_gt", ("pu21_gt",), True, pu21_tolerance),
+    )
+    primary_failures: list[str] = []
+    primary_inconclusive: list[str] = []
+    for axis, keys, higher, tol in primary_specs:
+        cvals = _paired_values(cand, keys)
+        bvals = _paired_values(stock, keys)
+        if cvals is None or bvals is None:
+            warnings.append(f"primary paired metric {axis} not supplied")
+            continue
+        if len(cvals) != len(bvals):
+            primary_failures.append(
+                f"{axis}: paired sample length mismatch ({len(cvals)} != {len(bvals)})"
+            )
+            continue
+        summary = eval_metrics.paired_bootstrap_delta(
+            cvals, bvals,
+            higher_is_better=higher, n_boot=n_boot, seed=seed,
+        )
+        status, reason = _delta_gate_status(summary, tol, higher)
+        entry = dict(summary)
+        entry.update({"tolerance": tol, "status": status, "reason": reason})
+        primary[axis] = entry
+        if status == "failed":
+            primary_failures.append(f"{axis}: {reason}")
+        elif status == "inconclusive":
+            primary_inconclusive.append(f"{axis}: {reason}")
+
+    # Safety floors.
+    safety: dict[str, dict[str, Any]] = {}
+    safety_failures: list[str] = []
+    for key in ("badexp", "nan_inf"):
+        val = int(cand.get(key, 0) or 0)
+        ok = val == 0
+        safety[key] = {"observed": val, "requirement": "== 0", "passed": ok}
+        if not ok:
+            safety_failures.append(f"{key}={val} > 0")
+    removed = bool(cand.get("removed", False))
+    safety["removed"] = {"observed": removed, "requirement": "== False", "passed": not removed}
+    if removed:
+        safety_failures.append("removed=True")
+    safety_missing: list[str] = []
+    for name, direction, limit in WEIGHT_DELTA_SAFETY_FLOORS:
+        val = _safety_observed(cand, name)
+        req = f"{direction} {limit:g}"
+        if val is None:
+            safety[name] = {"observed": None, "requirement": req, "passed": None}
+            safety_missing.append(name)
+            warnings.append(f"safety floor {name} not supplied; verdict cannot be PASS")
+            continue
+        ok = val >= limit if direction == "min" else val <= limit
+        safety[name] = {"observed": val, "requirement": req, "passed": ok}
+        if not ok:
+            safety_failures.append(f"{name}={val:g} violates {req}")
+
+    # Table 1 non-regression guardrail.
+    cand_grade = _table1_grade_of(cand)
+    stock_grade = _table1_grade_of(stock)
+    table1_failures: list[str] = []
+    table1: dict[str, Any] = {
+        "candidate_grade": cand_grade,
+        "stock_grade": stock_grade,
+        "passed": None,
+    }
+    if cand_grade is not None and stock_grade is not None:
+        table1["passed"] = GRADE_RANK[cand_grade] <= GRADE_RANK[stock_grade]
+        if not table1["passed"]:
+            table1_failures.append(
+                f"Table 1 grade drops from stock {stock_grade} to candidate {cand_grade}"
+            )
+    else:
+        warnings.append("Table 1 grade guardrail unavailable (supply Table 1 axes or table1_grade)")
+
+    hard_fail = bool(primary_failures or safety_failures or table1_failures)
+    soft_issue = bool(
+        primary_inconclusive or safety_missing or (table1["passed"] is None)
+        or (not primary and not primary_failures)
+    )
+    if hard_fail:
+        verdict = "FAIL"
+    elif soft_issue:
+        verdict = "CONDITIONAL"
+    else:
+        verdict = "PASS"
+
+    blockers.extend(primary_failures)
+    blockers.extend(primary_inconclusive)
+    blockers.extend(safety_failures)
+    blockers.extend(table1_failures)
+    for name in safety_missing:
+        blockers.append(f"safety floor {name} not supplied")
+    if table1["passed"] is None:
+        blockers.append("Table 1 grade guardrail unavailable")
+    if not primary and not primary_failures:
+        blockers.append("no primary vs-GT paired metrics supplied")
+
+    for axis, entry in primary.items():
+        if entry["status"] in ("failed", "inconclusive"):
+            limiting_axes.append({
+                "axis": axis,
+                "status": entry["status"],
+                "detail": entry["reason"],
+                "mean_delta": entry["mean_delta"],
+                "worst_delta": entry["worst_delta"],
+                "ci95": [entry["ci95_low"], entry["ci95_high"]],
+            })
+    for reason in safety_failures:
+        limiting_axes.append({"axis": "safety_floor", "status": "failed", "detail": reason})
+    for reason in table1_failures:
+        limiting_axes.append({"axis": "table1_grade", "status": "failed", "detail": reason})
+
+    worst_clip_delta = {
+        axis: entry["worst_delta"] for axis, entry in primary.items()
+    }
+
+    parts = [f"Table 1B weight-delta: {verdict}"]
+    for axis, entry in primary.items():
+        parts.append(
+            f"{axis} {entry['mean_delta']:+.4f} "
+            f"[{entry['ci95_low']:+.4f}, {entry['ci95_high']:+.4f}] "
+            f"worst {entry['worst_delta']:+.4f} ({entry['status']})"
+        )
+    if hard_fail:
+        parts.append("blocked by " + "; ".join(blockers))
+    summary_str = " · ".join(parts)
+
+    return {
+        "schema": "fsr4_weight_delta_grade_v1",
+        "rubric_version": "v2",
+        "verdict": verdict,
+        "primary": primary,
+        "worst_clip_delta": worst_clip_delta,
+        "safety": safety,
+        "safety_failures": safety_failures,
+        "table1": table1,
+        "limiting_axes": limiting_axes,
+        "blockers": blockers,
+        "warnings": warnings,
+        "tolerances": {
+            "flip_gt": flip_tolerance,
+            "cvvdp_gt": jod_tolerance,
+            "pu21_gt": pu21_tolerance,
+        },
+        "n_boot": n_boot,
+        "seed": seed,
+        "summary": summary_str,
+    }
+
+
+def extract_weight_delta_metrics(report: dict[str, Any], leg: str) -> dict[str, Any]:
+    """Extract Table 1B candidate/stock metric dict from an OOD/real-content report leg."""
+    cases = report.get("cases") or {}
+    found = False
+    flip_gt: list[float] = []
+    jod_gt: list[float] = []
+    pu21_gt: list[float] = []
+    hf_ratios: list[float] = []
+    t_maes: list[float] = []
+    idles: list[float] = []
+    biases: list[float] = []
+    badexp = 0
+    nan_inf = 0
+    removed = False
+    for _cname, case in cases.items():
+        if not isinstance(case, dict):
+            continue
+        legs = case.get("legs") or {}
+        m = legs.get(leg)
+        if not isinstance(m, dict):
+            continue
+        found = True
+        flip_v = m.get("vs_gt_flip_mean")
+        if flip_v is None:
+            flip_v = m.get("vs_ref_flip_mean")
+        if isinstance(flip_v, (int, float)):
+            flip_gt.append(float(flip_v))
+        for key in ("cvvdp_jod_vs_gt", "vs_gt_cvvdp_jod", "cvvdp_jod",
+                    "cvvdp_jod_vs_ref", "vs_ref_cvvdp_jod"):
+            if isinstance(m.get(key), (int, float)):
+                jod_gt.append(float(m[key]))
+                break
+        if isinstance(m.get("pu21_psnr_vs_gt_db"), (int, float)):
+            pu21_gt.append(float(m["pu21_psnr_vs_gt_db"]))
+        badexp += int(m.get("badexp") or 0)
+        nan_inf += int(m.get("nan_inf") or 0)
+        if m.get("removed"):
+            removed = True
+        hf_v = m.get("motion_hf_ratio")
+        if hf_v is None:
+            hf_v = m.get("hf_ratio_vs_ref")
+        if isinstance(hf_v, (int, float)):
+            hf_ratios.append(float(hf_v))
+        if isinstance(m.get("t_mae_ratio"), (int, float)):
+            t_maes.append(float(m["t_mae_ratio"]))
+        if isinstance(m.get("plaster_idle_shim"), (int, float)):
+            idles.append(float(m["plaster_idle_shim"]))
+        bias_v = m.get("pu21_bias_abs_vs_gt")
+        if bias_v is None:
+            bias_v = m.get("pu21_bias_abs_vs_ref")
+        if isinstance(bias_v, (int, float)):
+            biases.append(float(bias_v))
+    if not found:
+        raise KeyError(f"Weight-delta leg {leg!r} not found (have cases: {sorted(cases)})")
+    out: dict[str, Any] = {
+        "badexp": badexp,
+        "nan_inf": nan_inf,
+        "removed": removed,
+    }
+    if flip_gt:
+        out["flip_gt"] = flip_gt
+    if jod_gt:
+        out["cvvdp_gt"] = jod_gt
+    if pu21_gt:
+        out["pu21_gt"] = pu21_gt
+    if hf_ratios:
+        out["motion_hf_ratio"] = sum(hf_ratios) / len(hf_ratios)
+    if t_maes:
+        out["t_mae_ratio"] = sum(t_maes) / len(t_maes)
+    if idles:
+        out["plaster_idle_shim"] = max(idles)
+        out["idle_shim_source"] = "plaster"
+    if biases:
+        out["pu21_bias_abs_max"] = max(biases)
+    return out
+
+
+def _load_weight_delta_inputs(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
+    if args.weight_delta_json is not None:
+        doc = json.loads(args.weight_delta_json.read_text(encoding="utf-8"))
+        cand = doc.get("candidate", doc.get("cand"))
+        stock = doc.get("stock")
+        if not isinstance(cand, dict) or not isinstance(stock, dict):
+            raise SystemExit(
+                "--weight-delta-json requires {'candidate'|'cand': {...}, 'stock': {...}}"
+            )
+        return cand, stock
+    if args.cand_json is None or args.stock_json is None:
+        raise SystemExit(
+            "--weight-delta requires --weight-delta-json or both --cand-json and --stock-json"
+        )
+
+    def _load(path: Path, leg: str | None) -> dict[str, Any]:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if leg is not None and isinstance(doc.get("cases"), dict):
+            return extract_weight_delta_metrics(doc, leg)
+        if isinstance(doc.get("cases"), dict):
+            raise SystemExit(f"{path.name} looks like a report; pass its leg selector")
+        if isinstance(doc.get("metrics"), dict):
+            return doc["metrics"]
+        return doc
+
+    return _load(args.cand_json, args.cand_leg), _load(args.stock_json, args.stock_leg)
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Grade an FSR 4.1.2 Lite model under QUALITY_RUBRIC.md.")
     ap.add_argument("--verify-json", type=Path, default=None, help="verify_dll.py JSON report")
@@ -424,18 +984,57 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--legacy-passed", type=int, default=None)
     ap.add_argument("--motion-hf-ratio", type=float, default=None)
     ap.add_argument("--idle-shim", type=float, default=None)
+    ap.add_argument("--plaster-idle-shim", type=float, default=None,
+                    help="Canonical plaster-probe idle shimmer")
+    ap.add_argument("--idle-shim-source", type=str, default=None,
+                    help="Probe source for idle_shim ('plaster' is the Table 1 probe)")
     ap.add_argument("--real-flip-max", type=float, default=None)
-    ap.add_argument("--fvvdp-jod-min", type=float, default=None)
+    ap.add_argument("--real-flip-p99-max", type=float, default=None)
+    ap.add_argument("--cvvdp-jod-min", type=float, default=None,
+                    help="Worst-clip ColorVideoVDP JOD vs fp32-exact (preferred anchor)")
+    ap.add_argument("--fvvdp-jod-min", type=float, default=None,
+                    help="Legacy worst-clip FovVideoVDP JOD (tagged legacy/uncalibrated)")
+    ap.add_argument("--pu21-bias-abs-max", type=float, default=None)
     ap.add_argument("--t-mae-ratio", type=float, default=None)
-    ap.add_argument("--real0-flip-di", type=float, default=None)
+    ap.add_argument("--disocc-flip-max", type=float, default=None)
+    ap.add_argument("--real0-flip-di", type=float, default=None,
+                    help="Deprecated alias mapped to --disocc-flip-max")
+    ap.add_argument("--depth-edge-flip-max", type=float, default=None)
+    ap.add_argument("--highlight-flip-max", type=float, default=None)
     ap.add_argument("--gpu-ms", type=float, default=None)
     ap.add_argument("--wall-ms", type=float, default=None)
+    ap.add_argument("--weight-delta", action="store_true",
+                    help="Grade a fine-tuned weight PR vs stock using Table 1B paired-delta gates")
+    ap.add_argument("--weight-delta-json", type=Path, default=None,
+                    help="JSON containing {'candidate'|'cand': {...}, 'stock': {...}} metric dicts")
+    ap.add_argument("--cand-json", type=Path, default=None,
+                    help="Candidate metric dict or report JSON (with --cand-leg)")
+    ap.add_argument("--stock-json", type=Path, default=None,
+                    help="Stock metric dict or report JSON (with --stock-leg)")
+    ap.add_argument("--cand-leg", type=str, default=None)
+    ap.add_argument("--stock-leg", type=str, default=None)
+    ap.add_argument("--flip-tolerance", type=float, default=WEIGHT_DELTA_DEFAULTS["flip_tolerance"])
+    ap.add_argument("--jod-tolerance", type=float, default=WEIGHT_DELTA_DEFAULTS["jod_tolerance"])
+    ap.add_argument("--pu21-tolerance", type=float, default=WEIGHT_DELTA_DEFAULTS["pu21_tolerance"])
     ap.add_argument("--json-out", type=Path, default=None)
     return ap
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
+    if args.weight_delta:
+        cand, stock = _load_weight_delta_inputs(args)
+        result = grade_weight_delta(
+            cand, stock,
+            flip_tolerance=args.flip_tolerance,
+            jod_tolerance=args.jod_tolerance,
+            pu21_tolerance=args.pu21_tolerance,
+        )
+        print(result["summary"])
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        return 0 if result["verdict"] != "FAIL" else 1
     metrics: dict[str, Any] = {}
     if args.verify_json is not None:
         rep = json.loads(args.verify_json.read_text(encoding="utf-8"))
@@ -464,8 +1063,11 @@ def main(argv: list[str] | None = None) -> int:
 
     for key in (
         "exact", "legacy_passed", "motion_hf_ratio", "idle_shim",
-        "real_flip_max", "fvvdp_jod_min", "t_mae_ratio", "real0_flip_di",
-        "gpu_ms", "wall_ms",
+        "plaster_idle_shim", "real_flip_max", "real_flip_p99_max",
+        "cvvdp_jod_min", "fvvdp_jod_min", "pu21_bias_abs_max",
+        "t_mae_ratio", "disocc_flip_max", "real0_flip_di",
+        "depth_edge_flip_max", "highlight_flip_max",
+        "idle_shim_source", "gpu_ms", "wall_ms",
     ):
         val = getattr(args, key)
         if val is not None:
