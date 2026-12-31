@@ -145,7 +145,8 @@ if(FSR411_BUILD_PROVIDER)
   # (zero vulkan-1.lib link; Vulkan entry points loaded dynamically).
   # vk_formats.cpp provides the out-of-line format/state/barrier helpers the
   # oracle calls directly (no vulkan-1.lib dependency).
-  add_executable(ffx_vk_oracle vk_oracle.cpp vk_formats.cpp)
+  add_executable(ffx_vk_oracle vk_oracle.cpp vk_formats.cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/../common/oracle_common.cpp)
   target_include_directories(ffx_vk_oracle PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/third_party
       ${CMAKE_CURRENT_SOURCE_DIR}/../common
