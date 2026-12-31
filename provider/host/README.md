@@ -65,6 +65,13 @@ and precedence comments. Values are clamped (`reuse_mode` in `{0,1,3}`,
 `checker_feather` 0..4, `frame_skip >= 0`, `checker_adapt_thr > 0`,
 `neural_grid` in `{0,1}`).
 
+`hist_filter` selects the fast_grid POST_B history resample: `1` (default) =
+lap5, a phase-weighted 5-tap unsharp on the warped history (sharper temporal
+history, ~+2.4% frame time, no-op at 3x UP); `0` = the bilinear baseline.
+`FSR411_HIST_FILTER` / `hist_filter = N` / the **Sharp history (lap5)**
+checkbox override it independently of `ghost_guard`.
+
+`weights` selects an embedded weight-table slot in multi-slot builds. Any
 Checkerboard blobs are compiled for `FSR411_LITE_1080 && FSR411_CHECKER`
 (`generic`, `fp32-exact`, and `vega-fast`), each against its own t18 layout.
 Requesting mode 3 or `adaptive_checkerboard` on any other Lite target

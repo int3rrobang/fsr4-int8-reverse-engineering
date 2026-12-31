@@ -20,6 +20,9 @@
 #ifndef VEGA_FAST_GHOST_GUARD
 #define VEGA_FAST_GHOST_GUARD 0
 #endif
+#ifndef VEGA_FAST_HIST_LAP5
+#define VEGA_FAST_HIST_LAP5 0
+#endif
 #ifndef FFX_MLSR_DEPTH_INVERTED
 #define FFX_MLSR_DEPTH_INVERTED 1
 #endif
@@ -110,6 +113,28 @@ float3 RemoveMuLawLite(float3 x)
     return max((exp(8.51788f * x) - 1.0f) * 0.006666666828095913f, 0.0f);
 #endif
 }
+
+#if VEGA_FAST_HIST_LAP5
+// Phase-weighted 5-tap unsharp on the temporal history sample (POST_B
+// reproj fetch). k = 4f(1-f) per axis, f = bilinear phase; sequential
+// accumulation keeps one float3 live (no register-pressure cliff).
+float3 HistoryLap5Seq(float2 uv)
+{
+    const float2 fp = uv * tex_size - 0.5f;
+    const float2 fr = fp - floor(fp);
+    const float2 d = 1.0f / tex_size;
+    const float kx = 1.0f - (2.0f * fr.x - 1.0f) * (2.0f * fr.x - 1.0f);
+    const float ky = 1.0f - (2.0f * fr.y - 1.0f) * (2.0f * fr.y - 1.0f);
+    const float cx = 0.25f * kx;
+    const float cy = 0.25f * ky;
+    float3 r = r_history_color.SampleLevel(g_history_sampler, uv, 0.0f) * (1.0f + cx + cy);
+    r -= r_history_color.SampleLevel(g_history_sampler, uv - float2(d.x, 0.0f), 0.0f) * (0.5f * cx);
+    r -= r_history_color.SampleLevel(g_history_sampler, uv + float2(d.x, 0.0f), 0.0f) * (0.5f * cx);
+    r -= r_history_color.SampleLevel(g_history_sampler, uv - float2(0.0f, d.y), 0.0f) * (0.5f * cy);
+    r -= r_history_color.SampleLevel(g_history_sampler, uv + float2(0.0f, d.y), 0.0f) * (0.5f * cy);
+    return r;
+}
+#endif
 
 float2 LoadVelPost(int2 pos)
 {
@@ -282,7 +307,11 @@ void fsr4_model_v07_fp8_no_scale_postpass(uint3 DTID : SV_DispatchThreadID, uint
         if (onscreen)
         {
             float2 huv = (hxy + 0.5f) / tex_size;
+#if VEGA_FAST_HIST_LAP5
+            reproj = max(HistoryLap5Seq(huv) * 2.0f, 0.0f);
+#else
             reproj = max(r_history_color.SampleLevel(g_history_sampler, huv, 0.0f) * 2.0f, 0.0f);
+#endif
         }
 #if FFX_MLSR_COLORSPACE == FFX_MLSR_COLORSPACE_LINEAR
         float prevExp = r_auto_exposure_texture[int2(1, 0)].r / previous_preExposure;

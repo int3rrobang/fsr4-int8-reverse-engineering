@@ -175,6 +175,34 @@ int main(int argc, char** argv) {
         fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nghost_guard=1\n"),
                                   UiOverrides{}, envGg, true, true, true);
         CHECK(fg.ghostGuard == 0);
+        // hist_filter: default 1 (lap5), parses 0/1/bool, clamps >1 -> 1,
+        // zeroes without neuralGridCompiled, env > UI > ini.
+        CHECK(DefaultRuntimeValues().histFilter == 1);
+        CHECK(ParseIniText("").histFilter == 1);
+        CHECK(ParseIniText("hist_filter=0\n").histFilter == 0);
+        CHECK(ParseIniText("hist_filter=9\n").histFilter == 1);
+        CHECK(ParseIniText("hist_filter=on\n").histFilter == 1);
+        CHECK(ParseIniText("hist_filter=off\n").histFilter == 0);
+        fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nhist_filter=0\n"),
+                                  UiOverrides{}, EnvOverrides{}, true, true, true);
+        CHECK(fg.histFilter == 0);
+        fg = ResolveRuntimeValues(ParseIniText("preset=fast_grid\nhist_filter=1\n"),
+                                  UiOverrides{}, EnvOverrides{}, true, true, false);
+        CHECK(fg.histFilter == 0);
+        {
+            UiOverrides uiHist;
+            uiHist.hasHistFilter = true;
+            uiHist.histFilter = 0;
+            fg = ResolveRuntimeValues(ParseIniText("hist_filter=1\n"),
+                                      uiHist, EnvOverrides{}, true, true, true);
+            CHECK(fg.histFilter == 0);
+            EnvOverrides envHist;
+            envHist.hasHistFilter = true;
+            envHist.histFilter = 1;
+            fg = ResolveRuntimeValues(ParseIniText("hist_filter=0\n"),
+                                      uiHist, envHist, true, true, true);
+            CHECK(fg.histFilter == 1);
+        }
         // weights: default 0, int parse, clamps, ini < UI < env precedence.
         CHECK(DefaultRuntimeValues().weights == 0);
         CHECK(ParseIniText("weights=2\n").weights == 2);

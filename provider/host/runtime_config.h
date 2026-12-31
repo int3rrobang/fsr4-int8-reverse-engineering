@@ -50,6 +50,7 @@ struct RuntimeValues {
     int frameSkip = 0;             // skip every (frameSkip+1)-th frame; 0 = off
     int neuralGrid = 0;            // 0 = off, 1 = 0.5x strided neural grid (vega-fast)
     int ghostGuard = 0;            // 0 = off (untouched POST_B), 1 = 9-tap 3x3 ghost-guard PSO (fast_grid)
+    int histFilter = 1;            // 0 = bilinear history resample (baseline), 1 = lap5 5-tap unsharp (fast_grid)
     int weights = 0;               // embedded weight-table slot (0 = default/stock; multi-slot test builds)
 };
 
@@ -74,6 +75,8 @@ struct UiOverrides {
     int neuralGrid = 0;
     bool hasGhostGuard = false;
     int ghostGuard = 0;
+    bool hasHistFilter = false;
+    int histFilter = 1;
     bool hasWeights = false;
     int weights = 0;
 };
@@ -96,6 +99,8 @@ struct EnvOverrides {
     int neuralGrid = 0;
     bool hasGhostGuard = false;
     int ghostGuard = 0;
+    bool hasHistFilter = false;
+    int histFilter = 1;
     bool hasWeights = false;
     int weights = 0;
 };
@@ -147,6 +152,7 @@ public:
     void SetUiFrameSkip(int skip);
     void SetUiNeuralGrid(int grid);
     void SetUiGhostGuard(int mode);
+    void SetUiHistFilter(int mode);
     void SetUiWeights(int weights);
     void ClearUiOverrides();
     bool UiOverridesActive() const;
@@ -161,6 +167,7 @@ public:
     bool EnvLocksFrameSkip() const;
     bool EnvLocksNeuralGrid() const;
     bool EnvLocksGhostGuard() const;
+    bool EnvLocksHistFilter() const;
     bool EnvLocksWeights() const;
 
     // Test hooks: inject an ini document without touching the filesystem and

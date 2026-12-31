@@ -63,6 +63,10 @@ preset = default
 # (vega-fast only; 0 = off / zero-overhead untouched POST_B, 1 = 9-tap 3x3 clamp)
 #ghost_guard = 0
 #
+# hist_filter: fast_grid POST_B history resample (vega-fast only; 0 = bilinear
+# baseline, 1 = lap5 phase-weighted 5-tap unsharp; default 1)
+#hist_filter = 1
+#
 # weights: embedded weight-table slot (multi-slot test builds only; default 0 =
 # first/stock table). The host swaps the bound t18 SRV on the next frame, so
 # switching slots is instant (same scene, no restart). UP/DRS contexts keep
@@ -78,4 +82,5 @@ preset = default
 #   FSR411_FRAME_SKIP=<int >= 0>
 #   FSR411_NEURAL_GRID=0|1
 #   FSR411_GHOST_GUARD=0|1
+#   FSR411_HIST_FILTER=0|1
 #   FSR411_WEIGHTS=<slot int >= 0>
