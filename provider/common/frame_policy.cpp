@@ -571,8 +571,13 @@ bool IsSupportedDepthFormat(uint32_t fmt) {
 }
 
 bool IsSupportedMvFormat(uint32_t fmt) {
+    // Velocity is read as .xy only (Texture2D<float2> r_velocity), so wider
+    // float surfaces are equivalent: e.g. Deadlock (Source 2) passes
+    // R16G16B16A16_FLOAT motion vectors with the velocity in the first two
+    // channels. Stock FSR4 does not gate the MV surface format either.
     return fmt == FFX_API_SURFACE_FORMAT_R16G16_FLOAT ||
-           fmt == FFX_API_SURFACE_FORMAT_R32G32_FLOAT;
+           fmt == FFX_API_SURFACE_FORMAT_R32G32_FLOAT ||
+           fmt == FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT;
 }
 
 bool IsSupportedOutputFormat(uint32_t fmt) {
